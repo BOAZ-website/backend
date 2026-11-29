@@ -54,6 +54,7 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.boaz.backend.global.util.S3Service;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -61,6 +62,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -84,6 +86,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -1130,7 +1133,11 @@ public class RecruitmentService {
                                     .category(q.getCategory())
                                     .type(q.getType())
                                     .content(content)
+                                    .description(q.getDescription())
+                                    .limitLength(q.getType() == ApplicationQuestion.Type.TEXT ? q.getLimitLength() : null)
+                                    .metadata(toMetadataNode(q))
                                     .orderNum(q.getOrderNum())
+                                    .isRequired(q.getIsRequired())
                                     .answer(toAnswerNode(aa))
                                     .build();
                         })
@@ -1152,6 +1159,21 @@ public class RecruitmentService {
             }
         }
         return objectMapper.nullNode();
+    }
+
+    // TABLE 문항만 metadata(JSON) 반환, TEXT는 null. QuestionResponse와 같은 규칙이지만
+    // 비어 있거나 파싱 실패 시 예외 대신 null (평가 화면 전체가 500이 되는 것을 방지)
+    private JsonNode toMetadataNode(ApplicationQuestion q) {
+        if (q.getType() != ApplicationQuestion.Type.TABLE || q.getMetadata() == null) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(q.getMetadata());
+        } catch (JsonProcessingException e) {
+            // metadata 원문·지원자·답변은 남기지 않고 문항 ID만 기록
+            log.warn("문항 metadata 파싱 실패: questionId={}", q.getId());
+            return null;
+        }
     }
 
     private void validateRecruitmentExists(Long recruitmentId) {
