@@ -264,6 +264,39 @@ class ApplicantEvaluationAdminControllerTest {
         }
 
         @Test
+        @DisplayName("[정상] 신규 필드 snake_case 직렬화 + null도 키가 생략되지 않고 null로 내려감")
+        void newFieldsSerializedWithNulls() throws Exception {
+            ObjectMapper om = new ObjectMapper();
+            ApplicantAnswersResponse.AnswerDetailResponse text = ApplicantAnswersResponse.AnswerDetailResponse.builder()
+                    .questionId(1L).label("공통1").content("동기")
+                    .description(null).limitLength(500).metadata(null).isRequired(true)
+                    .orderNum(1).answer(om.getNodeFactory().textNode("답")).build();
+            ApplicantAnswersResponse.AnswerDetailResponse table = ApplicantAnswersResponse.AnswerDetailResponse.builder()
+                    .questionId(2L).label("엔지1").content("표")
+                    .description("보조 설명").limitLength(null)
+                    .metadata(om.readTree("{\"rows\":[\"a\"]}")).isRequired(false)
+                    .orderNum(2).answer(om.readTree("{\"a\":\"b\"}")).build();
+            given(recruitmentService.getApplicantAnswers(eq(101L), any()))
+                    .willReturn(ApplicantAnswersResponse.of(101L, List.of(text, table)));
+
+            mockMvc.perform(get("/api/v1/admin/recruitment/applicants/101/answers").with(authentication(adminAuth())))
+                    .andExpect(status().isOk())
+                    // TEXT: description/metadata는 키가 있고 null
+                    .andExpect(jsonPath("$.data.answers[0]", org.hamcrest.Matchers.hasKey("description")))
+                    .andExpect(jsonPath("$.data.answers[0].description").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.data.answers[0]", org.hamcrest.Matchers.hasKey("metadata")))
+                    .andExpect(jsonPath("$.data.answers[0].metadata").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.data.answers[0].limit_length").value(500))
+                    .andExpect(jsonPath("$.data.answers[0].is_required").value(true))
+                    // TABLE: limit_length는 키가 있고 null, metadata는 객체
+                    .andExpect(jsonPath("$.data.answers[1]", org.hamcrest.Matchers.hasKey("limit_length")))
+                    .andExpect(jsonPath("$.data.answers[1].limit_length").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.data.answers[1].description").value("보조 설명"))
+                    .andExpect(jsonPath("$.data.answers[1].metadata.rows[0]").value("a"))
+                    .andExpect(jsonPath("$.data.answers[1].is_required").value(false));
+        }
+
+        @Test
         @DisplayName("[예외] 존재하지 않는 지원자 → 404")
         void notFound() throws Exception {
             given(recruitmentService.getApplicantAnswers(eq(999L), any()))

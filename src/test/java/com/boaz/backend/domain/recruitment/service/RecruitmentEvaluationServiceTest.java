@@ -21,10 +21,20 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeType;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -96,6 +106,15 @@ class RecruitmentEvaluationServiceTest {
         ApplicationQuestion q = ApplicationQuestion.create(
                 mock(Recruitment.class), "label" + id, ApplicationQuestion.Category.COMMON,
                 type, content, null, 500, null, orderNum, true);
+        ReflectionTestUtils.setField(q, "id", id);
+        return q;
+    }
+
+    private ApplicationQuestion question(Long id, Integer orderNum, ApplicationQuestion.Type type, String content,
+                                         String description, Integer limitLength, String metadata, boolean required) {
+        ApplicationQuestion q = ApplicationQuestion.create(
+                mock(Recruitment.class), "label" + id, ApplicationQuestion.Category.COMMON,
+                type, content, description, limitLength, metadata, orderNum, required);
         ReflectionTestUtils.setField(q, "id", id);
         return q;
     }
@@ -598,6 +617,189 @@ class RecruitmentEvaluationServiceTest {
         }
 
         @Test
+        @DisplayName("[정상] TEXT 문항 → description·limit_length·is_required 값, metadata null")
+        void textQuestionInfo() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+            Applicant a = applicant(101L, Applicant.ApplicantStatus.SUBMITTED, Track.ENGINEERING);
+            ApplicationQuestion q = question(1L, 1, ApplicationQuestion.Type.TEXT, "동기",
+                    "500자 이내로 작성", 500, null, true);
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, "답", null)));
+
+            ApplicantAnswersResponse.AnswerDetailResponse r =
+                    recruitmentService.getApplicantAnswers(101L, viewer).getAnswers().get(0);
+
+            assertThat(r.getDescription()).isEqualTo("500자 이내로 작성");
+            assertThat(r.getLimitLength()).isEqualTo(500);
+            assertThat(r.getMetadata()).isNull();
+            assertThat(r.getIsRequired()).isTrue();
+        }
+
+        @Test
+        @DisplayName("[정상] TABLE 문항 → metadata 값, limit_length null(저장값이 있어도), description 없으면 null, 필수 아님 false")
+        void tableQuestionInfo() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+            Applicant a = applicant(101L, Applicant.ApplicantStatus.SUBMITTED, Track.ENGINEERING);
+            ApplicationQuestion q = question(2L, 2, ApplicationQuestion.Type.TABLE, "기술 스택",
+                    null, 300, "{\"rows\":[\"Python\"],\"columns\":[\"숙련도\"]}", false);
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, null, "{\"Python\":\"능숙\"}")));
+
+            ApplicantAnswersResponse.AnswerDetailResponse r =
+                    recruitmentService.getApplicantAnswers(101L, viewer).getAnswers().get(0);
+
+            assertThat(r.getDescription()).isNull();
+            assertThat(r.getLimitLength()).isNull();
+            assertThat(r.getMetadata().get("rows").get(0).asText()).isEqualTo("Python");
+            assertThat(r.getIsRequired()).isFalse();
+        }
+
+        @Test
+        @DisplayName("[예외 방지] TABLE metadata가 null이거나 깨진 JSON → 500 없이 metadata null, 답변은 정상")
+        void tableMetadataNullOrInvalid() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+            Applicant a = applicant(101L, Applicant.ApplicantStatus.SUBMITTED, Track.ENGINEERING);
+            ApplicationQuestion nullMeta = question(2L, 2, ApplicationQuestion.Type.TABLE, "표1",
+                    null, null, null, true);
+            ApplicationQuestion badMeta = question(3L, 3, ApplicationQuestion.Type.TABLE, "표2",
+                    null, null, "{not-json", true);
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L)).willReturn(List.of(
+                    answer(a, nullMeta, null, "{\"a\":\"b\"}"),
+                    answer(a, badMeta, null, "{\"c\":\"d\"}")));
+
+            List<ApplicantAnswersResponse.AnswerDetailResponse> list =
+                    recruitmentService.getApplicantAnswers(101L, viewer).getAnswers();
+
+            assertThat(list).hasSize(2);
+            assertThat(list.get(0).getMetadata()).isNull();
+            assertThat(list.get(1).getMetadata()).isNull();
+            assertThat(list.get(1).getAnswer().get("c").asText()).isEqualTo("d");
+        }
+
+        // QuestionResponse와 같은 규칙: 형식 검증 없이 readTree 결과를 그대로 사용 (객체가 아니어도 통과)
+        @ParameterizedTest(name = "TABLE metadata 저장값 [{0}] → {1}")
+        @CsvSource({
+                "'[1,2]', ARRAY",
+                "'\"str\"', STRING",
+                "123, NUMBER",
+                "true, BOOLEAN",
+                "null, NULL",
+                "'', MISSING",
+                "' ', MISSING"
+        })
+        @DisplayName("[경계] TABLE metadata가 객체가 아닌 JSON/빈 값이어도 예외 없이 그대로 반환, 답변은 정상")
+        void tableMetadataNonObject(String raw, JsonNodeType expected) throws Exception {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+            Applicant a = applicant(101L, Applicant.ApplicantStatus.SUBMITTED, Track.ENGINEERING);
+            ApplicationQuestion q = question(2L, 2, ApplicationQuestion.Type.TABLE, "표",
+                    null, null, raw, true);
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, null, "{\"a\":\"b\"}")));
+
+            ApplicantAnswersResponse.AnswerDetailResponse r =
+                    recruitmentService.getApplicantAnswers(101L, viewer).getAnswers().get(0);
+
+            assertThat(r.getMetadata().getNodeType()).isEqualTo(expected);
+            if (expected == JsonNodeType.NULL || expected == JsonNodeType.MISSING) {
+                // JSON 응답에서는 null로 나간다
+                assertThat(objectMapper.writeValueAsString(r.getMetadata())).isEqualTo("null");
+            } else {
+                assertThat(r.getMetadata()).isEqualTo(objectMapper.readTree(raw));
+            }
+            assertThat(r.getAnswer().get("a").asText()).isEqualTo("b");
+        }
+
+        @Test
+        @DisplayName("[정상] TEXT 문항에 metadata가 저장돼 있어도 응답 metadata는 null, 나머지 문항 정보·답변은 그대로")
+        void textWithStoredMetadata() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+            Applicant a = applicant(101L, Applicant.ApplicantStatus.SUBMITTED, Track.ENGINEERING);
+            ApplicationQuestion q = question(1L, 1, ApplicationQuestion.Type.TEXT, "{Track} 동기",
+                    "보조 설명", 500, "{\"rows\":[\"x\"]}", true);
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, "저는 ~~", null)));
+
+            ApplicantAnswersResponse.AnswerDetailResponse r =
+                    recruitmentService.getApplicantAnswers(101L, viewer).getAnswers().get(0);
+
+            assertThat(r.getMetadata()).isNull();
+            assertThat(r.getLimitLength()).isEqualTo(500);
+            assertThat(r.getDescription()).isEqualTo("보조 설명");
+            assertThat(r.getIsRequired()).isTrue();
+            assertThat(r.getQuestionId()).isEqualTo(1L);
+            assertThat(r.getContent()).isEqualTo("엔지니어링 동기"); // {Track} 치환 유지
+            assertThat(r.getOrderNum()).isEqualTo(1);
+            assertThat(r.getAnswer().asText()).isEqualTo("저는 ~~");
+        }
+
+        @Test
+        @DisplayName("[정상] TABLE 문항에 limitLength가 저장돼 있어도 응답 limit_length는 null, 나머지 문항 정보·답변은 그대로")
+        void tableWithStoredLimitLength() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+            Applicant a = applicant(101L, Applicant.ApplicantStatus.SUBMITTED, Track.ENGINEERING);
+            ApplicationQuestion q = question(2L, 2, ApplicationQuestion.Type.TABLE, "{Track} 스택",
+                    "표를 채워주세요", 300, "{\"rows\":[\"Python\"]}", false);
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, null, "{\"Python\":\"능숙\"}")));
+
+            ApplicantAnswersResponse.AnswerDetailResponse r =
+                    recruitmentService.getApplicantAnswers(101L, viewer).getAnswers().get(0);
+
+            assertThat(r.getLimitLength()).isNull();
+            assertThat(r.getMetadata().get("rows").get(0).asText()).isEqualTo("Python");
+            assertThat(r.getDescription()).isEqualTo("표를 채워주세요");
+            assertThat(r.getIsRequired()).isFalse();
+            assertThat(r.getQuestionId()).isEqualTo(2L);
+            assertThat(r.getContent()).isEqualTo("엔지니어링 스택"); // {Track} 치환 유지
+            assertThat(r.getOrderNum()).isEqualTo(2);
+            assertThat(r.getAnswer().get("Python").asText()).isEqualTo("능숙");
+        }
+
+        @Test
+        @DisplayName("[장애 격리] 정상 TEXT·깨진 TABLE·정상 TABLE 혼합 → 깨진 문항만 metadata null, 순서·나머지 문항·답변 정상")
+        void mixedBrokenMetadataIsolated() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+            Applicant a = applicant(101L, Applicant.ApplicantStatus.SUBMITTED, Track.ENGINEERING);
+            ApplicationQuestion text = question(1L, 1, ApplicationQuestion.Type.TEXT, "{Track} 동기",
+                    "설명1", 500, null, true);
+            ApplicationQuestion broken = question(2L, 2, ApplicationQuestion.Type.TABLE, "깨진 표",
+                    null, null, "{not-json", true);
+            ApplicationQuestion table = question(3L, 3, ApplicationQuestion.Type.TABLE, "정상 표",
+                    "설명3", null, "{\"rows\":[\"Python\"],\"columns\":[\"능숙\"]}", false);
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            // 가운데 문항이 깨져 있어도 앞뒤 문항 처리가 끊기지 않는지 확인 (Repository가 order_num 정렬해 반환)
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L)).willReturn(List.of(
+                    answer(a, text, "저는 ~~", null),
+                    answer(a, broken, null, "{\"k\":\"깨진표답\"}"),
+                    answer(a, table, null, "{\"Python\":\"능숙\"}")));
+
+            List<ApplicantAnswersResponse.AnswerDetailResponse> list =
+                    recruitmentService.getApplicantAnswers(101L, viewer).getAnswers();
+
+            assertThat(list).extracting(ApplicantAnswersResponse.AnswerDetailResponse::getQuestionId)
+                    .containsExactly(1L, 2L, 3L);
+            // 정상 TEXT
+            assertThat(list.get(0).getContent()).isEqualTo("엔지니어링 동기");
+            assertThat(list.get(0).getLimitLength()).isEqualTo(500);
+            assertThat(list.get(0).getMetadata()).isNull();
+            assertThat(list.get(0).getAnswer().asText()).isEqualTo("저는 ~~");
+            // 깨진 TABLE: metadata만 null, 문항 정보·답변은 유지
+            assertThat(list.get(1).getMetadata()).isNull();
+            assertThat(list.get(1).getContent()).isEqualTo("깨진 표");
+            assertThat(list.get(1).getAnswer().get("k").asText()).isEqualTo("깨진표답");
+            // 정상 TABLE
+            assertThat(list.get(2).getMetadata().get("rows").get(0).asText()).isEqualTo("Python");
+            assertThat(list.get(2).getIsRequired()).isFalse();
+            assertThat(list.get(2).getAnswer().get("Python").asText()).isEqualTo("능숙");
+        }
+
+        @Test
         @DisplayName("[정상] 답변 없음 → 빈 배열")
         void empty() {
             Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ANALYSIS);
@@ -727,6 +929,70 @@ class RecruitmentEvaluationServiceTest {
             assertThatThrownBy(() -> recruitmentService.getApplicantInterviewQuestions(999L, viewer))
                     .isInstanceOf(CustomException.class)
                     .extracting("errorCode").isEqualTo(ErrorCode.APPLICATION_NOT_FOUND);
+        }
+    }
+
+    // metadata 파싱 실패 WARN 로그: 문항 ID만 남기고 원문·지원자·답변은 남기지 않는다
+    @Nested
+    @DisplayName("getApplicantAnswers - metadata 파싱 실패 로그")
+    class GetApplicantAnswersLogging {
+
+        private final Logger logger = (Logger) LoggerFactory.getLogger(RecruitmentService.class);
+        private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+
+        @BeforeEach
+        void attach() {
+            logger.setLevel(Level.WARN);
+            appender.start();
+            logger.addAppender(appender);
+        }
+
+        @AfterEach
+        void detach() {
+            logger.detachAppender(appender);
+            appender.stop();
+            logger.setLevel(null);
+        }
+
+        @Test
+        @DisplayName("[로그] 깨진 metadata → WARN 1줄(questionId 포함), metadata 원문·지원자 정보·답변·스택트레이스 미포함")
+        void warnWithoutSensitiveData() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+            Applicant a = applicant(101L, Applicant.ApplicantStatus.SUBMITTED, Track.ENGINEERING);
+            ApplicationQuestion broken = question(77L, 1, ApplicationQuestion.Type.TABLE, "표",
+                    null, null, "{SECRET-METADATA-RAW", true);
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, broken, null, "{\"k\":\"SECRET-ANSWER\"}")));
+
+            recruitmentService.getApplicantAnswers(101L, viewer);
+
+            assertThat(appender.list).hasSize(1);
+            ILoggingEvent event = appender.list.get(0);
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            String message = event.getFormattedMessage();
+            assertThat(message).contains("questionId=77");
+            assertThat(message).doesNotContain("SECRET-METADATA-RAW", "SECRET-ANSWER",
+                    "name101", "101@example.com", "01000000000", "nick101");
+            // 예외 객체를 넘기면 파서 메시지에 metadata 원문 일부가 실릴 수 있어 남기지 않는다
+            assertThat(event.getThrowableProxy()).isNull();
+        }
+
+        @Test
+        @DisplayName("[로그] 정상 metadata(TEXT·TABLE) 조회 → 로그 없음")
+        void noLogOnValidMetadata() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+            Applicant a = applicant(101L, Applicant.ApplicantStatus.SUBMITTED, Track.ENGINEERING);
+            ApplicationQuestion text = question(1L, 1, ApplicationQuestion.Type.TEXT, "동기");
+            ApplicationQuestion table = question(2L, 2, ApplicationQuestion.Type.TABLE, "표",
+                    null, null, "{\"rows\":[\"a\"]}", true);
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L)).willReturn(List.of(
+                    answer(a, text, "답", null), answer(a, table, null, "{\"a\":\"b\"}")));
+
+            recruitmentService.getApplicantAnswers(101L, viewer);
+
+            assertThat(appender.list).isEmpty();
         }
     }
 }
