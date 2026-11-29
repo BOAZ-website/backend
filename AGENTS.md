@@ -28,6 +28,17 @@
 - AI 도구는 위 확인 기준을 만족하지 못하면 개발 작업(코드 수정, 커밋, 이슈·PR 생성)을 시작하지 않고 사용자에게 알린다. playbook 없이 AI로 개발할 수 없다.
 <!-- playbook-block:end -->
 
+## 협업 규칙
+
+브랜치·이슈·PR·리뷰는 engineering-playbook을 따른다.
+- 공통: conventions/issue-pr.md, conventions/git.md, conventions/code-review.md
+- 이 저장소의 차이: conventions/repos.md의 backend 행
+- 이슈 생성: engineering-playbook 저장소의 tools/new-issue.sh(playbook을 클론해 실행, 필수 6값), PR은 Closes 1개
+- AI 도구 사용: conventions/ai-usage.md
+이 저장소 고유 규칙(여기에만 둠):
+- 커밋: `type: 설명 (#이슈번호)`(type은 feat fix docs style refactor test chore), 훅 있음(`commit-msg`. `git config core.hooksPath .githooks`)
+- PR 저장소별 확인: 엔티티 변경 시 마이그레이션 파일과 `./gradlew test`
+
 <!-- playbook-block:start 2026-11-29b -->
 ## 작업별로 먼저 읽을 playbook 문서
 
