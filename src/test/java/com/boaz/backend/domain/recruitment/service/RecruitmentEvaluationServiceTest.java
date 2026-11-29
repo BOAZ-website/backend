@@ -939,9 +939,11 @@ class RecruitmentEvaluationServiceTest {
 
         private final Logger logger = (Logger) LoggerFactory.getLogger(RecruitmentService.class);
         private final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        private Level originalLevel;
 
         @BeforeEach
         void attach() {
+            originalLevel = logger.getLevel(); // 다른 테스트에 영향이 없도록 원래 레벨(null 포함)을 기억
             logger.setLevel(Level.WARN);
             appender.start();
             logger.addAppender(appender);
@@ -951,7 +953,7 @@ class RecruitmentEvaluationServiceTest {
         void detach() {
             logger.detachAppender(appender);
             appender.stop();
-            logger.setLevel(null);
+            logger.setLevel(originalLevel);
         }
 
         @Test
