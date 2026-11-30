@@ -3,6 +3,7 @@ package com.boaz.backend.domain.member.dto.request;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.BaseRequest;
 import com.boaz.backend.global.common.enums.Track;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Min;
@@ -22,6 +23,7 @@ import java.time.LocalDate;
 public class MemberUpdateRequest extends BaseRequest {
 
     @NotNull(message = "version은 필수입니다.")
+    @JsonDeserialize(using = MemberRequestValueDeserializer.class)
     @Schema(description = "조회 때 받은 version", example = "3")
     private Long version;
 
@@ -30,13 +32,16 @@ public class MemberUpdateRequest extends BaseRequest {
     private JsonNullable<String> name = JsonNullable.undefined();
 
     @Min(value = 1, message = "term은 1 이상이어야 합니다.")
+    @JsonDeserialize(using = MemberRequestValueDeserializer.class)
     @Schema(description = "입부 기수 오기입 정정. ACTIVE 회원은 바꿀 수 없음", example = "25")
     private JsonNullable<Integer> term = JsonNullable.undefined();
 
+    @JsonDeserialize(using = MemberRequestValueDeserializer.class)
     @Schema(description = "부문 오기입 정정 (ALL 제외). ACTIVE 회원은 바꿀 수 없음", example = "ANALYSIS",
             allowableValues = {"ANALYSIS", "VISUALIZATION", "ENGINEERING"})
     private JsonNullable<Track> track = JsonNullable.undefined();
 
+    @JsonDeserialize(using = MemberRequestValueDeserializer.class)
     @Schema(description = "회원 상태", example = "WITHDRAWN")
     private JsonNullable<Member.Status> status = JsonNullable.undefined();
 

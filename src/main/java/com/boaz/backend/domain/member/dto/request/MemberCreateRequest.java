@@ -3,6 +3,7 @@ package com.boaz.backend.domain.member.dto.request;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.BaseRequest;
 import com.boaz.backend.global.common.enums.Track;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Min;
@@ -27,15 +28,18 @@ public class MemberCreateRequest extends BaseRequest {
 
     @NotNull(message = "term은 필수입니다.")
     @Min(value = 1, message = "term은 1 이상이어야 합니다.")
+    @JsonDeserialize(using = MemberRequestValueDeserializer.class)
     @Schema(description = "입부 기수", example = "25")
     private Integer term;
 
     @NotNull(message = "track은 필수입니다.")
+    @JsonDeserialize(using = MemberRequestValueDeserializer.class)
     @Schema(description = "부문 (ALL 제외)", example = "ENGINEERING",
             allowableValues = {"ANALYSIS", "VISUALIZATION", "ENGINEERING"})
     private Track track;
 
     @NotNull(message = "status는 필수입니다.")
+    @JsonDeserialize(using = MemberRequestValueDeserializer.class)
     @Schema(description = "회원 상태", example = "COMPLETED")
     private Member.Status status;
 

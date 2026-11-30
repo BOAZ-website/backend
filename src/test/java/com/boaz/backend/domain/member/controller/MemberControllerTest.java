@@ -287,6 +287,22 @@ class MemberControllerTest {
                         .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
             }
         }
+
+        @Test
+        @DisplayName("TC-015 [예외] 정수가 아닌 기수와 숫자로 보낸 부문·상태 → 400 INVALID_INPUT_VALUE")
+        void rejectsCoercedValues() throws Exception {
+            for (String body : List.of(
+                    VALID.replace("\"term\":25", "\"term\":25.8"),
+                    VALID.replace("\"term\":25", "\"term\":\"25\""),
+                    VALID.replace("\"ENGINEERING\"", "1"),
+                    VALID.replace("\"COMPLETED\"", "0"),
+                    VALID.replace("\"COMPLETED\"", "\"0\""))) {
+                mockMvc.perform(json(post(BASE), body))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            }
+            verifyNoInteractions(memberService);
+        }
     }
 
     // ──────────────────────────────────────────────
@@ -337,6 +353,22 @@ class MemberControllerTest {
             }
             verifyNoInteractions(memberService);
         }
+
+        @Test
+        @DisplayName("TC-024 [예외] 소수 version·기수와 숫자로 보낸 부문·상태 → 400 INVALID_INPUT_VALUE")
+        void rejectsCoercedValues() throws Exception {
+            for (String body : List.of(
+                    "{\"version\":3.8,\"phone\":\"010-0000-0000\"}",
+                    "{\"version\":3,\"term\":25.8}",
+                    "{\"version\":3,\"track\":1}",
+                    "{\"version\":3,\"status\":0}",
+                    "{\"version\":3,\"status\":\"\",\"phone\":\"010-0000-0000\"}")) {
+                mockMvc.perform(json(patch(BASE + "/100"), body))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            }
+            verifyNoInteractions(memberService);
+        }
     }
 
     // ──────────────────────────────────────────────
@@ -358,6 +390,15 @@ class MemberControllerTest {
     @Nested
     @DisplayName("MEM-08 POST /api/v1/admin/members/completion")
     class CompleteTerm {
+
+        @Test
+        @DisplayName("TC-007 [예외] 소수 기수 → 400 INVALID_INPUT_VALUE")
+        void rejectsFractionalTerm() throws Exception {
+            mockMvc.perform(json(post(BASE + "/completion"), "{\"term\":27.8}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            verifyNoInteractions(memberService);
+        }
 
         @Test
         @DisplayName("TC-004 정상 처리 → 200 + term, completed_count")
