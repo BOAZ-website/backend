@@ -59,7 +59,13 @@ public enum Permission {
     EVALUATION_OWN_TRACK_WRITE("본인 부문 서류 평가 (CRUD)"),
     EVALUATION_ALL_TRACK_WRITE("다른 부문 서류 평가 (CRUD)"),
     FINAL_DECISION_WRITE("최종 합불 관리 (CUD)"),
-    FINAL_DECISION_READ("최종 합불 조회 (R)");
+    FINAL_DECISION_READ("최종 합불 조회 (R)"),
+
+    // ── 동아리원 ──────────────────────────────────────────────────
+    MEMBER_ALL_READ("전체 기수 동아리원 조회 (R)"),
+    MEMBER_ALL_WRITE("전체 기수 동아리원 관리 (CUD)"),
+    MEMBER_ACTIVE_READ("활동 기수 동아리원 조회 (R)"),
+    MEMBER_ACTIVE_WRITE("활동 기수 동아리원 관리 (CUD)");
 
     private final String displayName;
 

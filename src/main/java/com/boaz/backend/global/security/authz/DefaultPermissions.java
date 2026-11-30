@@ -50,7 +50,8 @@ public final class DefaultPermissions {
                     ATTENDANCE_STUDY_ENTRY_READ, ATTENDANCE_STUDY_ENTRY_WRITE,
                     HOST_ACCOUNT_READ, HOST_ACCOUNT_WRITE,
                     SCORE_RULE_READ, SCORE_RULE_WRITE,
-                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ),
+                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ,
+                    MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ, MEMBER_ACTIVE_WRITE),
 
             // 대표진 (SUPER)
             key(Role.SUPER, TeamName.대표진), set(
@@ -62,7 +63,8 @@ public final class DefaultPermissions {
                     HOST_ACCOUNT_READ,
                     SCORE_RULE_READ, SCORE_RULE_WRITE,
                     EVALUATION_OWN_TRACK_WRITE,
-                    FINAL_DECISION_READ, FINAL_DECISION_WRITE),
+                    FINAL_DECISION_READ, FINAL_DECISION_WRITE,
+                    MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ),
 
             // 차기대표진 (SUPER)
             key(Role.SUPER, TeamName.차기대표진), set(
@@ -74,7 +76,8 @@ public final class DefaultPermissions {
                     HOST_ACCOUNT_READ,
                     SCORE_RULE_READ, SCORE_RULE_WRITE,
                     EVALUATION_OWN_TRACK_WRITE, EVALUATION_ALL_TRACK_WRITE,
-                    FINAL_DECISION_READ, FINAL_DECISION_WRITE),
+                    FINAL_DECISION_READ, FINAL_DECISION_WRITE,
+                    MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ),
 
             // 서비스운영팀 (TEAM)
             key(Role.TEAM, TeamName.서비스운영팀), set(
@@ -84,7 +87,8 @@ public final class DefaultPermissions {
                     RECRUITMENT_NOTICE_READ, RECRUITMENT_NOTICE_WRITE, APPLICANT_CSV_READ,
                     APPLICATION_DELETE_ALL, PRE_NOTIFICATION_READ, PRE_NOTIFICATION_DELETE,
                     MEMBER_PROMOTION_WRITE,
-                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ),
+                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ,
+                    MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ, MEMBER_ACTIVE_WRITE),
 
             // 운영지원팀 (TEAM)
             key(Role.TEAM, TeamName.운영지원팀), set(
@@ -98,7 +102,8 @@ public final class DefaultPermissions {
                     ATTENDANCE_STUDY_ENTRY_READ, ATTENDANCE_STUDY_ENTRY_WRITE,
                     HOST_ACCOUNT_READ, HOST_ACCOUNT_WRITE,
                     SCORE_RULE_READ, SCORE_RULE_WRITE,
-                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ),
+                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ,
+                    MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ, MEMBER_ACTIVE_WRITE),
 
             // 스터디장, ADV 팀장 (HOST)
             key(Role.HOST, TeamName.그룹리더), set(
@@ -108,7 +113,8 @@ public final class DefaultPermissions {
     /** 기타 운영진 기본 권한. */
     private static final Map<Role, Set<Permission>> FALLBACK = Map.of(
             Role.TEAM, set(ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_SELF_WRITE,
-                           EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ)
+                           EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ,
+                           MEMBER_ACTIVE_READ)
     );
 
     /** 기타 운영진에 속하는 팀. 이 밖의 TEAM 계정은 폴백을 받지 않는다. */

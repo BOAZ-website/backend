@@ -45,7 +45,8 @@ class DefaultPermissionsTest {
                     ATTENDANCE_STUDY_ENTRY_READ, ATTENDANCE_STUDY_ENTRY_WRITE,
                     HOST_ACCOUNT_READ, HOST_ACCOUNT_WRITE,
                     SCORE_RULE_READ, SCORE_RULE_WRITE,
-                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ);
+                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ,
+                    MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ, MEMBER_ACTIVE_WRITE);
         }
 
         @Test
@@ -70,7 +71,8 @@ class DefaultPermissionsTest {
                     HOST_ACCOUNT_READ,
                     SCORE_RULE_READ, SCORE_RULE_WRITE,
                     EVALUATION_OWN_TRACK_WRITE,
-                    FINAL_DECISION_READ, FINAL_DECISION_WRITE);
+                    FINAL_DECISION_READ, FINAL_DECISION_WRITE,
+                    MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ);
         }
 
         @Test
@@ -97,7 +99,8 @@ class DefaultPermissionsTest {
                     RECRUITMENT_NOTICE_READ, RECRUITMENT_NOTICE_WRITE, APPLICANT_CSV_READ,
                     APPLICATION_DELETE_ALL, PRE_NOTIFICATION_READ, PRE_NOTIFICATION_DELETE,
                     MEMBER_PROMOTION_WRITE,
-                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ);
+                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ,
+                    MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ, MEMBER_ACTIVE_WRITE);
 
             assertThat(actual).noneMatch(p -> p.name().startsWith("ATTENDANCE_"));
         }
@@ -118,7 +121,8 @@ class DefaultPermissionsTest {
                     ATTENDANCE_STUDY_ENTRY_READ, ATTENDANCE_STUDY_ENTRY_WRITE,
                     HOST_ACCOUNT_READ, HOST_ACCOUNT_WRITE,
                     SCORE_RULE_READ, SCORE_RULE_WRITE,
-                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ);
+                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ,
+                    MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ, MEMBER_ACTIVE_WRITE);
 
             assertThat(actual).doesNotContain(ADMIN_ACCOUNT_READ);
         }
@@ -143,7 +147,8 @@ class DefaultPermissionsTest {
         void otherTeams(TeamName teamName) {
             assertThat(DefaultPermissions.of(Role.TEAM, teamName)).containsExactlyInAnyOrder(
                     ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_SELF_WRITE,
-                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ);
+                    EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ,
+                    MEMBER_ACTIVE_READ);
         }
 
         @Test
