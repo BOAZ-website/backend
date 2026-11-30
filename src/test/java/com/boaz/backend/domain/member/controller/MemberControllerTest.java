@@ -1,6 +1,7 @@
 package com.boaz.backend.domain.member.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.member.dto.request.MemberUpdateRequest;
 import com.boaz.backend.domain.member.dto.response.MemberCompletionResponse;
 import com.boaz.backend.domain.member.dto.response.MemberDetailResponse;
 import com.boaz.backend.domain.member.dto.response.MemberIdResponse;
@@ -17,6 +18,8 @@ import com.boaz.backend.support.TestSecurityConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.openapitools.jackson.nullable.JsonNullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
@@ -36,9 +39,11 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -303,6 +308,17 @@ class MemberControllerTest {
             }
             verifyNoInteractions(memberService);
         }
+
+        @Test
+        @DisplayName("TC-016 [예외] 생년월일에 날짜 배열·빈 문자열·존재하지 않는 날짜를 보내면 400 INVALID_INPUT_VALUE")
+        void rejectsInvalidBirthDate() throws Exception {
+            for (String date : List.of("[1998,3,15]", "\"\"", "\"1998-02-29\"")) {
+                mockMvc.perform(json(post(BASE), VALID.replace("\"1998-03-15\"", date)))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            }
+            verifyNoInteractions(memberService);
+        }
     }
 
     // ──────────────────────────────────────────────
@@ -368,6 +384,37 @@ class MemberControllerTest {
                         .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
             }
             verifyNoInteractions(memberService);
+        }
+
+        @Test
+        @DisplayName("TC-025 [예외] 생년월일에 빈 문자열이나 배열을 보내면 다른 수정 필드가 있어도 전체 요청을 거부한다")
+        void rejectsInvalidBirthDate() throws Exception {
+            for (String date : List.of("\"\"", "\" \"", "[1998,3,15]")) {
+                mockMvc.perform(json(patch(BASE + "/100"),
+                                "{\"version\":3,\"phone\":\"010-0000-0000\",\"birth_date\":" + date + "}"))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            }
+            verifyNoInteractions(memberService);
+        }
+
+        @Test
+        @DisplayName("TC-026 생년월일 필드 생략·null·날짜를 구분해 서비스에 넘긴다")
+        void distinguishesBirthDateValues() throws Exception {
+            when(memberService.updateMember(eq(100L), any(), any())).thenReturn(new MemberVersionResponse(100L, 4L));
+
+            for (String body : List.of(
+                    "{\"version\":3,\"phone\":\"010-0000-0000\"}",
+                    "{\"version\":3,\"birth_date\":null}",
+                    "{\"version\":3,\"birth_date\":\"1998-03-15\"}")) {
+                mockMvc.perform(json(patch(BASE + "/100"), body)).andExpect(status().isOk());
+            }
+
+            ArgumentCaptor<MemberUpdateRequest> requests = ArgumentCaptor.forClass(MemberUpdateRequest.class);
+            verify(memberService, times(3)).updateMember(eq(100L), requests.capture(), any());
+            assertThat(requests.getAllValues()).extracting(MemberUpdateRequest::getBirthDate)
+                    .containsExactly(JsonNullable.undefined(), JsonNullable.of(null),
+                            JsonNullable.of(LocalDate.of(1998, 3, 15)));
         }
     }
 

@@ -56,6 +56,7 @@ public class MemberUpdateRequest extends BaseRequest {
     @Schema(description = "이메일. null이면 지움", example = "member@example.com")
     private JsonNullable<String> email = JsonNullable.undefined();
 
+    @JsonDeserialize(using = MemberRequestValueDeserializer.class)
     @Schema(description = "생년월일 (YYYY-MM-DD). null이면 지움(동명이인 구분에 필요하면 거부)", example = "1998-03-15")
     private JsonNullable<LocalDate> birthDate = JsonNullable.undefined();
 

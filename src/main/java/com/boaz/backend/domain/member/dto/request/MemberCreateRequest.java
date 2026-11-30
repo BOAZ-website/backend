@@ -54,6 +54,7 @@ public class MemberCreateRequest extends BaseRequest {
     @Schema(description = "이메일", example = "member@example.com")
     private String email;
 
+    @JsonDeserialize(using = MemberRequestValueDeserializer.class)
     @Schema(description = "생년월일 (YYYY-MM-DD). 동명이인 구분에 필요할 수 있음", example = "1998-03-15")
     private LocalDate birthDate;
 
