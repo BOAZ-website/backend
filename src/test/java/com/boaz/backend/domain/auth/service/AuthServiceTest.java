@@ -250,8 +250,8 @@ class AuthServiceTest {
         }
 
         @Test
-        @DisplayName("TC-007 DB 토큰은 있으나 계정이 존재하지 않음(soft delete 포함) → ADMIN_NOT_FOUND")
-        void admin_not_found_or_deleted() {
+        @DisplayName("TC-007 DB 토큰은 있으나 계정이 존재하지 않음 → INVALID_TOKEN")
+        void admin_not_found() {
             RefreshToken saved = buildAdminRefreshToken(1L, "valid-refresh-token");
             doNothing().when(jwtProvider).validateToken("valid-refresh-token");
             when(refreshTokenRepository.findByAccountTypeAndToken(AccountType.ADMIN, "valid-refresh-token"))
@@ -260,7 +260,25 @@ class AuthServiceTest {
 
             assertThatThrownBy(() -> authService.adminRefresh("valid-refresh-token"))
                     .isInstanceOf(CustomException.class)
-                    .extracting("errorCode").isEqualTo(ErrorCode.ADMIN_NOT_FOUND);
+                    .extracting("errorCode").isEqualTo(ErrorCode.INVALID_TOKEN);
+
+            verify(jwtProvider, never()).generateAdminAccessToken(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("TC-008 DB 토큰은 있으나 계정이 soft delete됨 → INVALID_TOKEN")
+        void admin_soft_deleted() {
+            Admin admin = buildAdmin(1L, "boaz_team", "ENCODED");
+            admin.softDelete();
+            RefreshToken saved = buildAdminRefreshToken(1L, "valid-refresh-token");
+            doNothing().when(jwtProvider).validateToken("valid-refresh-token");
+            when(refreshTokenRepository.findByAccountTypeAndToken(AccountType.ADMIN, "valid-refresh-token"))
+                    .thenReturn(Optional.of(saved));
+            when(adminRepository.findById(1L)).thenReturn(Optional.of(admin));
+
+            assertThatThrownBy(() -> authService.adminRefresh("valid-refresh-token"))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.INVALID_TOKEN);
 
             verify(jwtProvider, never()).generateAdminAccessToken(any(), any(), any());
         }

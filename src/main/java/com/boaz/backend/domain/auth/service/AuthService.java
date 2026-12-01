@@ -62,9 +62,10 @@ public class AuthService {
                 .findByAccountTypeAndToken(AccountType.ADMIN, refreshToken)
                 .orElseThrow(() -> new CustomException(ErrorCode.INVALID_TOKEN));
 
+        // 계정이 없거나 삭제됐으면 그 계정의 토큰은 유효하지 않은 토큰으로 본다. 인증 필터와 같은 401이다.
         Admin admin = adminRepository.findById(saved.getAccountId())
                 .filter(a -> !a.isDeleted())
-                .orElseThrow(() -> new CustomException(ErrorCode.ADMIN_NOT_FOUND));
+                .orElseThrow(() -> new CustomException(ErrorCode.INVALID_TOKEN));
 
         return new TokenRefreshResponse(jwtProvider.generateAdminAccessToken(
                 admin.getId(), admin.getUsername(), admin.getRole().name()));
