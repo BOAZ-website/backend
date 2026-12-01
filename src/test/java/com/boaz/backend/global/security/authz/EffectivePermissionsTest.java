@@ -121,7 +121,8 @@ class EffectivePermissionsTest {
                     admin(2L, Admin.Role.TEAM, Admin.TeamName.기획팀),
                     admin(3L, Admin.Role.TEAM, Admin.TeamName.운영지원팀),
                     admin(4L, Admin.Role.SUPER, Admin.TeamName.대표진));
-            when(overrideRepository.findByAdminIdIn(List.of(1L, 2L, 3L, 4L))).thenReturn(List.of());
+            // MASTER(1)는 커스텀 대상이 아니라 조회 대상에서 빠진다.
+            when(overrideRepository.findByAdminIdIn(List.of(2L, 3L, 4L))).thenReturn(List.of());
 
             effectivePermissions.of(admins);
 
@@ -134,7 +135,7 @@ class EffectivePermissionsTest {
         void matchesSingleComputation() {
             Admin master = admin(1L, Admin.Role.MASTER, Admin.TeamName.서비스운영팀);
             Admin planner = admin(2L, Admin.Role.TEAM, Admin.TeamName.기획팀);
-            when(overrideRepository.findByAdminIdIn(List.of(1L, 2L))).thenReturn(List.of());
+            when(overrideRepository.findByAdminIdIn(List.of(2L))).thenReturn(List.of());
 
             Map<Long, Set<Permission>> actual = effectivePermissions.of(List.of(master, planner));
 
@@ -168,6 +169,41 @@ class EffectivePermissionsTest {
             assertThat(effectivePermissions.of(List.of())).isEmpty();
 
             verify(overrideRepository, never()).findByAdminIdIn(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("커스텀 대상이 아닌 MASTER·HOST")
+    class NotCustomizable {
+
+        @Test
+        @DisplayName("TC-010 단건: MASTER·HOST는 override를 읽지 않고 기본 권한만 돌려준다")
+        void singleIgnoresOverrides() {
+            Admin master = AuthFixtures.admin(1L, Admin.Role.MASTER, Admin.TeamName.서비스운영팀);
+            Admin host = AuthFixtures.admin(2L, Admin.Role.HOST, Admin.TeamName.그룹리더);
+
+            assertThat(effectivePermissions.of(master))
+                    .isEqualTo(DefaultPermissions.of(Admin.Role.MASTER, Admin.TeamName.서비스운영팀));
+            assertThat(effectivePermissions.of(host)).containsExactly(ADMIN_ACCOUNT_SELF_WRITE);
+            verify(overrideRepository, never()).findByAdminId(anyLong());
+        }
+
+        @Test
+        @DisplayName("TC-011 다건: SUPER·TEAM 계정의 override만 조회하고, MASTER·HOST는 기본 권한 그대로다")
+        void bulkIgnoresOverrides() {
+            Admin master = AuthFixtures.admin(1L, Admin.Role.MASTER, Admin.TeamName.서비스운영팀);
+            Admin host = AuthFixtures.admin(2L, Admin.Role.HOST, Admin.TeamName.그룹리더);
+            Admin team = AuthFixtures.admin(3L, Admin.Role.TEAM, Admin.TeamName.기획팀);
+            AdminPermissionOverride teamGrant = AdminPermissionOverride.builder()
+                    .adminId(3L).permission(CONTENT_WRITE)
+                    .effect(AdminPermissionOverride.Effect.GRANT).grantedBy(99L).build();
+            when(overrideRepository.findByAdminIdIn(List.of(3L))).thenReturn(List.of(teamGrant));
+
+            Map<Long, Set<Permission>> actual = effectivePermissions.of(List.of(master, host, team));
+
+            assertThat(actual.get(1L)).isEqualTo(DefaultPermissions.of(Admin.Role.MASTER, Admin.TeamName.서비스운영팀));
+            assertThat(actual.get(2L)).containsExactly(ADMIN_ACCOUNT_SELF_WRITE);
+            assertThat(actual.get(3L)).contains(CONTENT_WRITE);
         }
     }
 }

@@ -36,7 +36,7 @@ public final class DefaultPermissions {
             key(Role.MASTER, TeamName.서비스운영팀), set(
                     ADMIN_ACCOUNT_READ, ADMIN_ACCOUNT_SELF_READ,
                     ADMIN_ACCOUNT_SELF_WRITE, ADMIN_ACCOUNT_WRITE,
-                    ADMIN_ACCOUNT_CREATE_DELETE, ADMIN_PERMISSION_WRITE, AUDIT_LOG_READ,
+                    ADMIN_ACCOUNT_CREATE_DELETE, ADMIN_PERMISSION_READ, ADMIN_PERMISSION_WRITE, AUDIT_LOG_READ,
                     CONTENT_WRITE,
                     RECRUITMENT_NOTICE_READ, RECRUITMENT_NOTICE_WRITE, APPLICANT_CSV_READ,
                     APPLICATION_DELETE_ALL, PRE_NOTIFICATION_READ, PRE_NOTIFICATION_DELETE,
@@ -56,6 +56,7 @@ public final class DefaultPermissions {
             // 대표진 (SUPER)
             key(Role.SUPER, TeamName.대표진), set(
                     ADMIN_ACCOUNT_READ, ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_SELF_WRITE,
+                    ADMIN_PERMISSION_READ,
                     RECRUITMENT_NOTICE_READ, PRE_NOTIFICATION_READ,
                     ATTENDANCE_BASE_READ, ATTENDANCE_ADV_READ, ATTENDANCE_STUDY_READ,
                     ATTENDANCE_EVENT_READ, ATTENDANCE_SCORE_READ,
@@ -69,6 +70,7 @@ public final class DefaultPermissions {
             // 차기대표진 (SUPER)
             key(Role.SUPER, TeamName.차기대표진), set(
                     ADMIN_ACCOUNT_READ, ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_SELF_WRITE,
+                    ADMIN_PERMISSION_READ,
                     RECRUITMENT_NOTICE_READ, PRE_NOTIFICATION_READ,
                     ATTENDANCE_BASE_READ, ATTENDANCE_ADV_READ, ATTENDANCE_STUDY_READ,
                     ATTENDANCE_EVENT_READ, ATTENDANCE_SCORE_READ,
@@ -82,7 +84,7 @@ public final class DefaultPermissions {
             // 서비스운영팀 (TEAM)
             key(Role.TEAM, TeamName.서비스운영팀), set(
                     ADMIN_ACCOUNT_READ, ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_SELF_WRITE,
-                    AUDIT_LOG_READ,
+                    ADMIN_PERMISSION_READ, ADMIN_PERMISSION_WRITE, AUDIT_LOG_READ,
                     CONTENT_WRITE,
                     RECRUITMENT_NOTICE_READ, RECRUITMENT_NOTICE_WRITE, APPLICANT_CSV_READ,
                     APPLICATION_DELETE_ALL, PRE_NOTIFICATION_READ, PRE_NOTIFICATION_DELETE,
@@ -93,6 +95,7 @@ public final class DefaultPermissions {
             // 운영지원팀 (TEAM)
             key(Role.TEAM, TeamName.운영지원팀), set(
                     ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_SELF_WRITE,
+                    ADMIN_PERMISSION_READ,
                     ATTENDANCE_BASE_READ, ATTENDANCE_BASE_WRITE,
                     ATTENDANCE_ADV_READ, ATTENDANCE_ADV_WRITE,
                     ATTENDANCE_STUDY_READ, ATTENDANCE_STUDY_WRITE,

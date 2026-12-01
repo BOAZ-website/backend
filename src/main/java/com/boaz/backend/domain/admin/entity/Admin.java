@@ -120,4 +120,12 @@ public class Admin extends BaseEntity {
     public boolean isOperator() {
         return role != Role.HOST;
     }
+
+    /**
+     * 계정별 권한 커스텀(override)을 적용하는 계정인지. SUPER·TEAM만이다. MASTER는 계정 관리 기본 권한을 항상
+     * 유지하고, HOST는 운영진이 아니라 기본 권한과 그룹 리더 권한만 쓴다.
+     */
+    public boolean isPermissionCustomizable() {
+        return role == Role.SUPER || role == Role.TEAM;
+    }
 }
