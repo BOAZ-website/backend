@@ -261,6 +261,91 @@ class AdminRepositoryTest extends TestcontainersBase {
         }
     }
 
+    /** V2.2.5~V2.2.6: 삭제되지 않은 계정끼리만 아이디가 겹치지 않는다. */
+    @Nested
+    @DisplayName("live_username 제약")
+    class LiveUsername {
+
+        private Object liveUsername(Long adminId) {
+            return em.getEntityManager()
+                    .createNativeQuery("SELECT live_username FROM admin WHERE id = ?1")
+                    .setParameter(1, adminId)
+                    .getSingleResult();
+        }
+
+        @Test
+        @DisplayName("TC-015 [예외] 삭제되지 않은 계정 두 개가 같은 username → uk_admin_live_username 위반")
+        void liveUsernameUnique() {
+            persistAdmin("same_name", Admin.Role.TEAM, Track.ANALYSIS, "가", Admin.TeamName.기획팀);
+
+            assertThatThrownBy(() -> persistAdmin("same_name", Admin.Role.TEAM, Track.ANALYSIS, "나", Admin.TeamName.기획팀))
+                    .isInstanceOf(PersistenceException.class)
+                    .rootCause().hasMessageContaining("uk_admin_live_username");
+        }
+
+        @Test
+        @DisplayName("TC-016 soft delete하면 live_username이 NULL → 같은 username으로 새 계정 저장 가능(기존 username UNIQUE 제거)")
+        void deletedUsernameReusable() {
+            Admin old = persistDeletedAdmin("reused", Admin.Role.TEAM, Track.ANALYSIS, "가", Admin.TeamName.기획팀);
+            Admin renewed = persistAdmin("reused", Admin.Role.TEAM, Track.ANALYSIS, "나", Admin.TeamName.기획팀);
+            em.clear();
+
+            assertThat(liveUsername(old.getId())).isNull();
+            assertThat(liveUsername(renewed.getId())).isEqualTo("reused");
+            assertThat(adminRepository.findByUsernameAndDeletedAtIsNull("reused"))
+                    .map(Admin::getId).contains(renewed.getId());
+        }
+    }
+
+    @Nested
+    @DisplayName("계정 수정·생성의 잠금 조회")
+    class LockQueries {
+
+        private Long persistMember() {
+            return em.persistAndFlush(Member.builder()
+                    .term(25).track(Track.ANALYSIS).name("회원").status(Member.Status.ACTIVE)
+                    .build()).getId();
+        }
+
+        @Test
+        @DisplayName("TC-017 findLiveRefById: 삭제되지 않은 계정의 member_id와 role만 꺼내고, 삭제된 계정은 empty")
+        void liveRef() {
+            Long memberId = persistMember();
+            Admin live = em.persistFlushFind(Admin.builder()
+                    .username("ref_live").password("ENC").role(Admin.Role.SUPER).name("회원")
+                    .track(Track.ANALYSIS).term(25).teamName(Admin.TeamName.대표진).memberId(memberId)
+                    .build());
+            Admin deleted = persistDeletedAdmin("ref_deleted", Admin.Role.TEAM, Track.ANALYSIS, "가", Admin.TeamName.기획팀);
+            em.clear();
+
+            AdminRepository.LiveAdminRef ref = adminRepository.findLiveRefById(live.getId()).orElseThrow();
+            assertThat(ref.getMemberId()).isEqualTo(memberId);
+            assertThat(ref.getRole()).isEqualTo(Admin.Role.SUPER);
+            assertThat(adminRepository.findLiveRefById(deleted.getId())).isEmpty();
+        }
+
+        @Test
+        @DisplayName("TC-018 findLiveByIdForUpdate·findLiveByMemberIdForUpdate: 삭제된 계정은 잠그지 않고 empty")
+        void forUpdateExcludesDeleted() {
+            Long memberId = persistMember();
+            Admin deleted = em.persistAndFlush(Admin.builder()
+                    .username("old_host").password("ENC").role(Admin.Role.HOST).name("회원")
+                    .track(Track.ANALYSIS).term(25).teamName(Admin.TeamName.그룹리더).memberId(memberId)
+                    .build());
+            deleted.softDelete();
+            em.flush();
+            Admin live = em.persistAndFlush(Admin.builder()
+                    .username("new_host").password("ENC").role(Admin.Role.HOST).name("회원")
+                    .track(Track.ANALYSIS).term(25).teamName(Admin.TeamName.그룹리더).memberId(memberId)
+                    .build());
+            em.clear();
+
+            assertThat(adminRepository.findLiveByIdForUpdate(deleted.getId())).isEmpty();
+            assertThat(adminRepository.findLiveByIdForUpdate(live.getId())).map(Admin::getId).contains(live.getId());
+            assertThat(adminRepository.findLiveByMemberIdForUpdate(memberId)).map(Admin::getId).contains(live.getId());
+        }
+    }
+
     @Nested
     @DisplayName("회원으로 계정 조회")
     class FindByMember {

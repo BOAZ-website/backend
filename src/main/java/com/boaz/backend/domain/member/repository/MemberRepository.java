@@ -45,6 +45,14 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
             + " ORDER BY m.term, " + TRACK_ORDER + ", m.name, m.id")
     List<Member> findAllByStatusesOrderByTerm(@Param("statuses") Collection<Member.Status> statuses);
 
+    /**
+     * 운영진 계정 생성·팀 변경(ADMIN-02, ADMIN-04)이 회원 상태를 검사하는 동안 상태 변경·삭제·인적사항 정정을 막는다
+     * ({@code FOR SHARE}). 같은 회원을 잠그는 다른 쓰기는 {@link #findLiveByIdForUpdate}로 기다린다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT m FROM Member m WHERE m.id = :id AND m.deletedAt IS NULL")
+    Optional<Member> findLiveByIdForShare(@Param("id") Long id);
+
     /** 상태 변경이 같은 회원의 계정 생성, 반기 등록과 겹치지 않도록 회원 행을 잠근다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT m FROM Member m WHERE m.id = :id AND m.deletedAt IS NULL")

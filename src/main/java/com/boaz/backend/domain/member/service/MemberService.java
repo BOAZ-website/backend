@@ -198,7 +198,7 @@ public class MemberService {
         member.assignNameSuffix(nameSuffix);
         if (identityChanged && liveAdmin != null) {
             // admin에 복사해 둔 인적사항도 고친다. 대상이 ACTIVE가 아니므로 이 계정은 HOST다.
-            liveAdmin.update(null, name, track, term, null);
+            liveAdmin.copyIdentity(name, track, term);
         }
         memberRepository.flush();
         return new MemberVersionResponse(member.getId(), member.getVersion());

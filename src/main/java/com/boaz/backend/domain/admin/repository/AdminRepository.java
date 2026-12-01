@@ -30,10 +30,28 @@ public interface AdminRepository extends JpaRepository<Admin, Long> {
     /** 삭제된 계정도 포함한다. */
     boolean existsByMemberId(Long memberId);
 
+    /**
+     * 계정 수정(ADMIN-04)이 잠금 없이 먼저 읽는 값. 엔티티가 아니라 값만 꺼내서, 뒤에 같은 계정을
+     * {@link #findLiveByIdForUpdate}로 다시 읽을 때 영속성 컨텍스트에 남은 낡은 엔티티를 받지 않게 한다.
+     */
+    @Query("SELECT a.memberId AS memberId, a.role AS role FROM Admin a WHERE a.id = :id AND a.deletedAt IS NULL")
+    Optional<LiveAdminRef> findLiveRefById(@Param("id") Long id);
+
+    interface LiveAdminRef {
+        Long getMemberId();
+
+        Admin.Role getRole();
+    }
+
     /** 대상 계정 한 행만 잠근다. member를 먼저 잠근 경우 그 뒤에 부른다(member → admin 순서). */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM Admin a WHERE a.id = :id AND a.deletedAt IS NULL")
     Optional<Admin> findLiveByIdForUpdate(@Param("id") Long id);
+
+    /** 회원당 최대 하나다({@code uk_admin_live_member}). member를 먼저 잠근 뒤에 부른다(member → admin 순서). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM Admin a WHERE a.memberId = :memberId AND a.deletedAt IS NULL")
+    Optional<Admin> findLiveByMemberIdForUpdate(@Param("memberId") Long memberId);
     
     /**
      * 살아 있는 계정 전원을 <b>잠그면서</b> 읽는다 ({@code SELECT ... FOR UPDATE}).
