@@ -33,7 +33,8 @@ import java.util.Set;
  *   <li>축 ② 담당 그룹 — <b>이번 범위 밖.</b> {@code admin_group_leader ⋈ activity_group}으로 그룹 타입까지
  *       확인하고 주차 경과 조건이 딸리는 판정인데, 출결 도메인과 {@code activity_group}이 아직 없어 호출부가
  *       없다 </li>
- *   <li>축 ③ 본인 — {@link #checkAccountWrite}</li>
+ *   <li>축 ③ 본인과 대상 계정의 role — {@link #checkAccountRead}, {@link #checkPasswordWrite},
+ *       {@link #checkOperatorTeamWrite}, {@link #checkPermissionWrite}</li>
  *   <li>축 ④ 대상 회원 상태: {@link #checkMemberRead}, {@link #checkMemberWrite}</li>
  * </ul>
  */
@@ -56,34 +57,66 @@ public class ScopeGuard {
     }
 
     /**
-     * 축 ③ 본인 — 계정 정보 수정 / 비밀번호 변경. 2층에서
-     * {@code hasAnyAuthority('ADMIN_ACCOUNT_SELF_WRITE','ADMIN_ACCOUNT_WRITE')}로 통과시킨 뒤,
-     * 어느 쪽으로 통과했는지를 여기서 가른다 — 타 계정 권한이 없으면 본인 계정일 때만 통과한다.
+     * 축 ③ 본인 — 계정 단건 조회(ADMIN-03). 2층에서 {@code ADMIN_ACCOUNT_READ}·{@code HOST_ACCOUNT_READ}·
+     * {@code ADMIN_ACCOUNT_SELF_READ} 중 하나로 통과시킨 뒤, 서비스가 읽은 대상 계정의 role로 판정한다.
+     * 운영진을 겸하는 그룹 리더는 role이 운영진이라 {@code ADMIN_ACCOUNT_READ}가 필요하다.
+     * {@code GET /accounts/me}에는 붙이지 않는다. 주체 자신을 돌려주는 엔드포인트라 대상 판정이 없다.
      *
      * @param permissions 주체의 유효 권한. {@code AdminUserDetails.getPermissions()}를 그대로 넘긴다
+     * @param target      삭제되지 않은 대상 계정. 서비스가 DB에서 읽은 값이다
      */
-    public void checkAccountWrite(Admin admin, Set<Permission> permissions, Long targetAdminId) {
-        if (permissions.contains(Permission.ADMIN_ACCOUNT_WRITE)) {
+    public void checkAccountRead(Admin admin, Set<Permission> permissions, Admin target) {
+        if (admin.getId().equals(target.getId()) && permissions.contains(Permission.ADMIN_ACCOUNT_SELF_READ)) {
             return;
         }
-        if (!admin.getId().equals(targetAdminId)) {
+        Permission required = target.isOperator() ? Permission.ADMIN_ACCOUNT_READ : Permission.HOST_ACCOUNT_READ;
+        if (!permissions.contains(required)) {
             throw new CustomException(ErrorCode.ACCESS_DENIED);
         }
     }
 
     /**
-     * 축 ③ 본인 — 계정 단건 조회. 2층에서
-     * {@code hasAnyAuthority('ADMIN_ACCOUNT_SELF_READ','ADMIN_ACCOUNT_READ')}로 통과시킨 뒤,
-     * 어느 쪽으로 통과했는지를 여기서 가른다 — 계정 조회 권한이 없으면 본인 계정일 때만 통과한다.
-     * {@code GET /accounts/me}에는 붙이지 않는다. 주체 자신을 돌려주는 엔드포인트라 대상 판정이 없다.
+     * 비밀번호 변경·초기화(ADMIN-06). 2층에서 {@code ADMIN_ACCOUNT_WRITE}·{@code HOST_ACCOUNT_WRITE}·
+     * {@code ADMIN_ACCOUNT_SELF_WRITE} 중 하나로 통과시킨 뒤, 가진 권한 중 하나라도 대상을 허용하면 통과한다.
+     * {@code HOST_ACCOUNT_WRITE}는 role이 HOST인 계정만 허용한다. 운영진을 겸하는 그룹 리더의 계정은 운영진이다.
      *
      * @param permissions 주체의 유효 권한. {@code AdminUserDetails.getPermissions()}를 그대로 넘긴다
+     * @param target      삭제되지 않은 대상 계정. 서비스가 DB에서 읽은 값이다
      */
-    public void checkAccountRead(Admin admin, Set<Permission> permissions, Long targetAdminId) {
-        if (permissions.contains(Permission.ADMIN_ACCOUNT_READ)) {
+    public void checkPasswordWrite(Admin admin, Set<Permission> permissions, Admin target) {
+        if (permissions.contains(Permission.ADMIN_ACCOUNT_WRITE)) {
             return;
         }
-        if (!admin.getId().equals(targetAdminId)) {
+        if (permissions.contains(Permission.HOST_ACCOUNT_WRITE) && target.getRole() == Admin.Role.HOST) {
+            return;
+        }
+        if (permissions.contains(Permission.ADMIN_ACCOUNT_SELF_WRITE) && admin.getId().equals(target.getId())) {
+            return;
+        }
+        throw new CustomException(ErrorCode.ACCESS_DENIED);
+    }
+
+    /**
+     * 운영진 팀·팀장 여부 수정(ADMIN-04)의 대상 role. MASTER 이관은 SQL로만 하고, HOST 계정의 운영진 전환은
+     * ADMIN-02에서 하므로 둘 다 거부한다. 본인 계정 판정은 에러 코드가 달라서({@code CANNOT_MODIFY_OWN_ROLE})
+     * 서비스가 따로 한다.
+     *
+     * @param targetRole 삭제되지 않은 대상 계정의 role. 서비스가 DB에서 읽은 값이다
+     */
+    public void checkOperatorTeamWrite(Admin.Role targetRole) {
+        if (targetRole == Admin.Role.MASTER || targetRole == Admin.Role.HOST) {
+            throw new CustomException(ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    /**
+     * 계정별 커스텀 권한 저장(ADMIN-12). 다른 사람의 SUPER·TEAM 계정만 바꿀 수 있다. 본인 계정과 MASTER·HOST 계정은
+     * 빈 목록으로 초기화하는 요청도 거부한다.
+     *
+     * @param target 삭제되지 않은 대상 계정. 서비스가 DB에서 읽은 값이다
+     */
+    public void checkPermissionWrite(Admin admin, Admin target) {
+        if (admin.getId().equals(target.getId()) || !target.isPermissionCustomizable()) {
             throw new CustomException(ErrorCode.ACCESS_DENIED);
         }
     }
@@ -112,18 +145,6 @@ public class ScopeGuard {
         boolean touchesActive = statuses.stream().anyMatch(status -> status == Member.Status.ACTIVE);
         Permission required = touchesActive ? Permission.MEMBER_ACTIVE_WRITE : Permission.MEMBER_ALL_WRITE;
         if (!permissions.contains(required)) {
-            throw new CustomException(ErrorCode.ACCESS_DENIED);
-        }
-    }
-
-    /**
-     * 계정별 커스텀 권한 저장(ADMIN-12). 다른 사람의 SUPER·TEAM 계정만 바꿀 수 있다. 본인 계정과 MASTER·HOST 계정은
-     * 빈 목록으로 초기화하는 요청도 거부한다.
-     *
-     * @param target 삭제되지 않은 대상 계정. 서비스가 DB에서 읽은 값이다
-     */
-    public void checkPermissionWrite(Admin admin, Admin target) {
-        if (admin.getId().equals(target.getId()) || !target.isPermissionCustomizable()) {
             throw new CustomException(ErrorCode.ACCESS_DENIED);
         }
     }

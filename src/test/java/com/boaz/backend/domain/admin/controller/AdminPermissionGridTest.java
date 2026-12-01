@@ -3,7 +3,10 @@ package com.boaz.backend.domain.admin.controller;
 import com.boaz.backend.domain.admin.dto.response.AdminAccountResponse;
 import com.boaz.backend.domain.admin.dto.response.AdminIdResponse;
 import com.boaz.backend.domain.admin.dto.response.AdminMeResponse;
+import com.boaz.backend.domain.admin.dto.response.AdminPermissionDefaultsResponse;
+import com.boaz.backend.domain.admin.dto.response.AdminPermissionResponse;
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.admin.service.AdminPermissionService;
 import com.boaz.backend.domain.admin.service.AdminService;
 import com.boaz.backend.global.config.JacksonConfig;
 import com.boaz.backend.support.AuthFixtures;
@@ -26,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -38,6 +42,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -54,7 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @ActiveProfiles("test")
 @WebMvcTest(
-    value = AdminController.class,
+    value = {AdminController.class, AdminPermissionController.class},
     excludeAutoConfiguration = {SecurityAutoConfiguration.class, SecurityFilterAutoConfiguration.class}
 )
 @Import({PermissionTestSecurityConfig.class, JacksonConfig.class})
@@ -63,13 +68,15 @@ class AdminPermissionGridTest {
     @Autowired MockMvc mockMvc;
 
     @MockitoBean AdminService adminService;
+    @MockitoBean AdminPermissionService adminPermissionService;
 
     private static final Long SELF_ID = 1L;
 
     private static final String CREATE_BODY =
-            "{\"username\":\"boaz_team2\",\"password\":\"Boaz1234!\",\"role\":\"TEAM\","
-            + "\"name\":\"김보아즈\",\"track\":\"ANALYSIS\",\"term\":25,\"team_name\":\"기획팀\"}";
-    private static final String UPDATE_BODY = "{\"name\":\"새이름\"}";
+            "{\"member_id\":100,\"username\":\"boaz_team2\",\"password\":\"Boaz1234!\","
+            + "\"team_name\":\"기획팀\",\"is_leader\":false}";
+    private static final String UPDATE_BODY = "{\"is_leader\":true}";
+    private static final String PERMISSION_BODY = "{\"overrides\":[]}";
     private static final String PASSWORD_BODY =
             "{\"current_password\":\"Boaz1234!\",\"new_password\":\"NewBoaz1234!\"}";
 
@@ -117,34 +124,44 @@ class AdminPermissionGridTest {
                     .contentType(MediaType.APPLICATION_JSON).content(UPDATE_BODY)),
             new Endpoint("DELETE /accounts/{id}", () -> delete("/api/v1/admin/accounts/2")),
             new Endpoint("PATCH /accounts/{id}/password", () -> patch("/api/v1/admin/accounts/2/password")
-                    .contentType(MediaType.APPLICATION_JSON).content(PASSWORD_BODY))
+                    .contentType(MediaType.APPLICATION_JSON).content(PASSWORD_BODY)),
+            new Endpoint("GET /teams", () -> get("/api/v1/admin/teams")),
+            new Endpoint("GET /permissions/defaults", () -> get("/api/v1/admin/permissions/defaults")),
+            new Endpoint("GET /accounts/{id}/permissions", () -> get("/api/v1/admin/accounts/2/permissions")),
+            new Endpoint("PUT /accounts/{id}/permissions", () -> put("/api/v1/admin/accounts/2/permissions")
+                    .contentType(MediaType.APPLICATION_JSON).content(PERMISSION_BODY))
     );
 
     /**
-     * 매트릭스 전사. O = 2층 통과, X = 403.
+     * 명세서 권한 표 전사. O = 2층 통과, X = 403.
      *
      * <pre>
-     *                        POST  GET   GET   GET   PATCH  DEL   PATCH
-     *                        /acc  /acc  /me   /{id} /{id}  /{id} /pw
+     *                        POST  GET   GET   GET   PATCH  DEL   PATCH  GET    GET    GET     PUT
+     *                        /acc  /acc  /me   /{id} /{id}  /{id} /pw    /teams /dflt  /perm   /perm
      * 계정 생성/삭제(CD)       ●                             ●
-     * 계정 목록 조회(R)              ●
-     * 본인 계정 조회(R)                          ●                        (SELF_READ 또는 READ)
-     * 본인/타 계정 수정(U)                               ●            ●   (SELF_WRITE 또는 WRITE)
+     * 계정 목록 조회(R)              ●           ●                                               (ADMIN-03은 셋 중 하나)
+     * 본인 계정 조회(R)                          ●
+     * HOST 계정 조회(R)                          ●
+     * 타 계정 수정(U)                                    ●            ●
+     * 본인 계정 수정(U)                                               ●
+     * HOST 계정 발급(CUD)                                             ●
+     * 계정별 권한 조회(R)                                                                  ●
+     * 계정별 권한 부여(CUD)                                                                       ●
      * </pre>
      *
-     * {@code /accounts/me}는 주체 자신을 돌려주는 엔드포인트라 2층을 붙이지 않았다.
+     * {@code /accounts/me}, {@code /teams}, {@code /permissions/defaults}는 2층을 붙이지 않았다.
      * 그래서 권한 0인 주체도 O다.
      */
     private static final String[] GRID = {
-            //                      POST  GET  /me  {id} PTCH  DEL   pw
-            "(MASTER,서비스운영팀)      O     O    O    O    O    O    O",
-            "(SUPER,대표진)            X     O    O    O    O    X    O",
-            "(SUPER,차기대표진)         X     O    O    O    O    X    O",
-            "(TEAM,서비스운영팀)        X     O    O    O    O    X    O",
-            "(TEAM,운영지원팀)          X     X    O    O    O    X    O",
-            "(TEAM,기획팀)폴백          X     X    O    O    O    X    O",
-            "(HOST,그룹리더)           X     X    O    X    O    X    O",
-            "(SUPER,그룹리더)권한0      X     X    O    X    X    X    X",
+            //                      POST  GET  /me  {id} PTCH  DEL   pw  teams dflt perm  PUT
+            "(MASTER,서비스운영팀)      O     O    O    O    O    O    O    O    O    O    O",
+            "(SUPER,대표진)            X     O    O    O    X    X    O    O    O    O    X",
+            "(SUPER,차기대표진)         X     O    O    O    X    X    O    O    O    O    X",
+            "(TEAM,서비스운영팀)        X     O    O    O    X    X    O    O    O    O    O",
+            "(TEAM,운영지원팀)          X     X    O    O    X    X    O    O    O    O    X",
+            "(TEAM,기획팀)폴백          X     X    O    O    X    X    O    O    O    X    X",
+            "(HOST,그룹리더)           X     X    O    X    X    X    O    O    O    X    X",
+            "(SUPER,그룹리더)권한0      X     X    O    X    X    X    X    O    O    X    X",
     };
 
     static Stream<Arguments> grid() {
@@ -172,13 +189,18 @@ class AdminPermissionGridTest {
         Admin target = AuthFixtures.admin(2L, Admin.Role.TEAM, Admin.TeamName.기획팀);
         when(adminService.getAccounts()).thenReturn(List.of());
         when(adminService.createAccount(any(), any())).thenReturn(new AdminIdResponse(2L));
-        when(adminService.getMe(any())).thenReturn(AdminMeResponse.from(target));
-        when(adminService.getAccount(any(), any(), any())).thenReturn(AdminAccountResponse.from(target));
-        when(adminService.updateAccount(any(), any(), any(), any())).thenReturn(new AdminIdResponse(2L));
+        AdminPermissionResponse permissions = AdminPermissionResponse.of(target, null, Set.of(), List.of(), Set.of());
+        when(adminService.getMe(any(), any())).thenReturn(AdminMeResponse.of(target, null, Set.of()));
+        when(adminService.getAccount(any(), any(), any())).thenReturn(AdminAccountResponse.of(target, null));
+        when(adminService.updateAccount(any(), any(), any())).thenReturn(new AdminIdResponse(2L));
+        when(adminService.getTeams()).thenReturn(List.of());
+        when(adminPermissionService.getDefaults()).thenReturn(new AdminPermissionDefaultsResponse(List.of(), List.of()));
+        when(adminPermissionService.getPermissions(any())).thenReturn(permissions);
+        when(adminPermissionService.updatePermissions(any(), any(), any())).thenReturn(permissions);
     }
 
     @ParameterizedTest(name = "{0}, {1}: {2}")
-    @DisplayName("TC-001 계정 API 2층 격자: 기본 세트 주체와 엔드포인트")
+    @DisplayName("TC-001 계정·권한 API 2층 격자: 기본 세트 주체와 엔드포인트")
     @MethodSource("grid")
     void grid(Subject subject, Endpoint endpoint, boolean allowed) throws Exception {
         var result = mockMvc.perform(endpoint.request().get().with(authentication(subject.auth())));
@@ -189,7 +211,7 @@ class AdminPermissionGridTest {
             result.andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
             // 2층에서 끊겼는지 확인한다. 서비스가 불렸다면 판정이 3층으로 새어나간 것이다.
-            verifyNoInteractions(adminService);
+            verifyNoInteractions(adminService, adminPermissionService);
         }
     }
 }

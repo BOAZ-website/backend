@@ -111,14 +111,6 @@ public class Admin extends BaseEntity {
         this.isLeader = isLeader;
     }
 
-    public void update(Role role, String name, Track track, Integer term, TeamName teamName) {
-        if (role != null) this.role = role;
-        if (name != null) this.name = name;
-        if (track != null) this.track = track;
-        if (term != null) this.term = term;
-        if (teamName != null) this.teamName = teamName;
-    }
-
     /**
      * 운영진 팀과 팀장 여부를 정하고 역할을 팀에 맞춘다. 계정 수정(ADMIN-04)과 HOST 계정의 운영진 전환(ADMIN-02)이 쓴다.
      * 팀이 바뀌면 override와 refresh token 정리는 호출하는 쪽이 한다.
