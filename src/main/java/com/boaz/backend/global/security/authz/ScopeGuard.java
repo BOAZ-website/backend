@@ -115,4 +115,16 @@ public class ScopeGuard {
             throw new CustomException(ErrorCode.ACCESS_DENIED);
         }
     }
+
+    /**
+     * 계정별 커스텀 권한 저장(ADMIN-12). 다른 사람의 SUPER·TEAM 계정만 바꿀 수 있다. 본인 계정과 MASTER·HOST 계정은
+     * 빈 목록으로 초기화하는 요청도 거부한다.
+     *
+     * @param target 삭제되지 않은 대상 계정. 서비스가 DB에서 읽은 값이다
+     */
+    public void checkPermissionWrite(Admin admin, Admin target) {
+        if (admin.getId().equals(target.getId()) || !target.isPermissionCustomizable()) {
+            throw new CustomException(ErrorCode.ACCESS_DENIED);
+        }
+    }
 }

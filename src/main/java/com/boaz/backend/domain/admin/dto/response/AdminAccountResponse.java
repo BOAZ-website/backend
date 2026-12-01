@@ -1,6 +1,7 @@
 package com.boaz.backend.domain.admin.dto.response;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.member.entity.Member;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
@@ -59,5 +60,10 @@ public class AdminAccountResponse {
                 .createdAt(admin.getCreatedAt())
                 .updatedAt(admin.getUpdatedAt())
                 .build();
+    }
+
+    /** 회원의 이름과 suffix로 만든다. 회원 연결 백필 전 계정은 계정의 이름이다. */
+    static String displayName(Admin admin, Member member) {
+        return member == null ? admin.getName() : member.getDisplayName();
     }
 }

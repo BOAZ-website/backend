@@ -6,6 +6,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
@@ -28,6 +29,11 @@ public interface AdminRepository extends JpaRepository<Admin, Long> {
 
     /** 삭제된 계정도 포함한다. */
     boolean existsByMemberId(Long memberId);
+
+    /** 대상 계정 한 행만 잠근다. member를 먼저 잠근 경우 그 뒤에 부른다(member → admin 순서). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM Admin a WHERE a.id = :id AND a.deletedAt IS NULL")
+    Optional<Admin> findLiveByIdForUpdate(@Param("id") Long id);
     
     /**
      * 살아 있는 계정 전원을 <b>잠그면서</b> 읽는다 ({@code SELECT ... FOR UPDATE}).
