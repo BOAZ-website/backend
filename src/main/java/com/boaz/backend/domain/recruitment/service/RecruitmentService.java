@@ -172,13 +172,10 @@ public class RecruitmentService {
             throw new CustomException(ErrorCode.QUESTIONS_NOT_FOUND);
         }
 
+        String trackName = resolveTrackDisplayName(track, recruitment);
         return questions.stream()
-            .map(question -> {
-                String content = question.getContent() != null
-                        ? question.getContent().replace("{Track}", track.getDisplayName())
-                        : null;
-                return QuestionResponse.from(question, content);
-            })
+            .map(question -> QuestionResponse.from(
+                    question, replaceTrackPlaceholder(question.getContent(), trackName)))
             .toList();
     }
 
@@ -1153,17 +1150,14 @@ public class RecruitmentService {
                                                         Set<Permission> permissions) {
         Applicant applicant = findApplicantForEval(applicantId);
         scopeGuard.checkTrack(currentAdmin, permissions, applicant.getTrack());
-        String trackName = applicant.getTrack() != null ? applicant.getTrack().getDisplayName() : null;
+        String trackName = resolveTrackDisplayName(applicant.getTrack(), applicant.getRecruitment());
 
         List<ApplicantAnswersResponse.AnswerDetailResponse> answers =
                 applicantAnswerRepository.findByApplicantIdWithQuestion(applicantId).stream()
                         .map(aa -> {
                             ApplicationQuestion q = aa.getQuestion();
-                            String content = q.getContent();
                             // 문항 내용의 {Track} 치환 (지원자가 보던 표기와 일치)
-                            if (content != null && trackName != null) {
-                                content = content.replace("{Track}", trackName);
-                            }
+                            String content = replaceTrackPlaceholder(q.getContent(), trackName);
                             return ApplicantAnswersResponse.AnswerDetailResponse.builder()
                                     .questionId(q.getId())
                                     .label(q.getLabel())
@@ -1211,6 +1205,21 @@ public class RecruitmentService {
             log.warn("문항 metadata 파싱 실패: questionId={}", q.getId());
             return null;
         }
+    }
+
+    private String resolveTrackDisplayName(Track track, Recruitment recruitment) {
+        if (track == null) {
+            return null;
+        }
+        Integer term = recruitment != null ? recruitment.getTerm() : null;
+        return track.getDisplayName(term);
+    }
+
+    private String replaceTrackPlaceholder(String content, String trackName) {
+        if (content == null || trackName == null) {
+            return content;
+        }
+        return content.replace("{Track}", trackName);
     }
 
     private void validateRecruitmentExists(Long recruitmentId) {

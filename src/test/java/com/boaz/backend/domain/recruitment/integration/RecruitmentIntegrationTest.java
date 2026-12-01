@@ -457,6 +457,39 @@ class RecruitmentIntegrationTest extends TestcontainersBase {
                     .isInstanceOf(CustomException.class)
                     .extracting("errorCode").isEqualTo(ErrorCode.RECRUITMENT_NOT_AVAILABLE);
         }
+
+        @Test
+        @DisplayName("REC-03 TC-016 기수별 {Track} 치환 — 27기 ANALYSIS '분석', 28·29기 ANALYSIS 'AI', 타 부문 기존 이름 유지")
+        void trackDisplayNameByTerm() {
+            Recruitment r27 = saveActiveRecruitment(27);
+            saveQuestion(r27, Category.ANALYSIS, 1, "{Track} 지원 동기");
+            saveQuestion(r27, Category.VISUALIZATION, 1, "{Track} 지원 동기");
+
+            Recruitment r28 = saveActiveRecruitment(28);
+            saveQuestion(r28, Category.ANALYSIS, 1, "{Track} 지원 동기");
+            saveQuestion(r28, Category.VISUALIZATION, 1, "{Track} 지원 동기");
+            saveQuestion(r28, Category.ENGINEERING, 1, "{Track} 지원 동기");
+
+            Recruitment r29 = saveActiveRecruitment(29);
+            saveQuestion(r29, Category.ANALYSIS, 1, "{Track} 지원 동기");
+            em.flush();
+            em.clear();
+
+            assertThat(recruitmentService.getQuestions(r27.getId(), Track.ANALYSIS))
+                    .singleElement().extracting(QuestionResponse::getContent).isEqualTo("분석 지원 동기");
+            assertThat(recruitmentService.getQuestions(r27.getId(), Track.VISUALIZATION))
+                    .singleElement().extracting(QuestionResponse::getContent).isEqualTo("시각화 지원 동기");
+
+            assertThat(recruitmentService.getQuestions(r28.getId(), Track.ANALYSIS))
+                    .singleElement().extracting(QuestionResponse::getContent).isEqualTo("AI 지원 동기");
+            assertThat(recruitmentService.getQuestions(r28.getId(), Track.VISUALIZATION))
+                    .singleElement().extracting(QuestionResponse::getContent).isEqualTo("시각화 지원 동기");
+            assertThat(recruitmentService.getQuestions(r28.getId(), Track.ENGINEERING))
+                    .singleElement().extracting(QuestionResponse::getContent).isEqualTo("엔지니어링 지원 동기");
+
+            assertThat(recruitmentService.getQuestions(r29.getId(), Track.ANALYSIS))
+                    .singleElement().extracting(QuestionResponse::getContent).isEqualTo("AI 지원 동기");
+        }
     }
 
     @Nested
