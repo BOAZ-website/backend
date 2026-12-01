@@ -33,18 +33,25 @@ import com.boaz.backend.global.security.JwtProvider;
 import com.boaz.backend.global.security.authz.EffectivePermissions;
 import com.boaz.backend.global.security.authz.Permission;
 import com.boaz.backend.support.TestcontainersBase;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
@@ -53,6 +60,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -86,6 +95,9 @@ class ApplicantEvaluationIntegrationTest extends TestcontainersBase {
     private static final Set<Permission> NEXT_REP = Set.of(
             Permission.EVALUATION_OWN_TRACK_WRITE, Permission.EVALUATION_ALL_TRACK_WRITE,
             Permission.FINAL_DECISION_READ, Permission.FINAL_DECISION_WRITE);
+    @Autowired PasswordEncoder passwordEncoder;
+    @Autowired ObjectMapper objectMapper;
+    @Autowired EntityManager em;
 
     private int seq = 0;
 
@@ -619,5 +631,149 @@ class ApplicantEvaluationIntegrationTest extends TestcontainersBase {
         assertThat(iq.getInterviewQuestions()).filteredOn(q -> q.getAdminId().equals(a.getId()))
                 .singleElement()
                 .satisfies(q -> assertThat(q.getInterviewQuestion()).isEqualTo("A 질문"));
+    }
+
+    // ── 신규 문항 정보 필드(description/limit_length/metadata/is_required) ─────────────
+
+    private ApplicationQuestion saveQuestion(Recruitment r, String label, ApplicationQuestion.Category category,
+                                             ApplicationQuestion.Type type, String content, String description,
+                                             Integer limitLength, String metadata, int orderNum, boolean required) {
+        return applicationQuestionRepository.save(ApplicationQuestion.create(
+                r, label, category, type, content, description, limitLength, metadata, orderNum, required));
+    }
+
+    @Test
+    @DisplayName("지원서 답변 조회 — 실제 MySQL JSON 컬럼 왕복: 문항 정보 4개 필드, 정상·비정형 metadata 혼합 (서비스 계층)")
+    void getApplicantAnswersQuestionInfoRoundTrip() throws Exception {
+        Recruitment r = saveRecruitment(27);
+        Applicant a = saveApplicant(r, Track.ENGINEERING, Applicant.ApplicantStatus.SUBMITTED);
+        Admin viewer = saveAdmin(Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ENGINEERING);
+
+        String normalMeta = "{\"rows\":[\"데이터베이스\",\"서버\"],\"columns\":[\"경험 없음\",\"경험 있음\"],\"multiple\":false}";
+        String nullFieldMeta = "{\"rows\":null,\"minRows\":1}";
+        ApplicationQuestion text = saveQuestion(r, "공통1", ApplicationQuestion.Category.COMMON,
+                ApplicationQuestion.Type.TEXT, "지원 동기", "500자 이내", 500, null, 1, true);
+        ApplicationQuestion table = saveQuestion(r, "엔지1", ApplicationQuestion.Category.ENGINEERING,
+                ApplicationQuestion.Type.TABLE, "기술 스택", null, null, normalMeta, 2, false);
+        ApplicationQuestion arrayMeta = saveQuestion(r, "엔지2", ApplicationQuestion.Category.ENGINEERING,
+                ApplicationQuestion.Type.TABLE, "배열 metadata", null, null, "[]", 3, true);
+        ApplicationQuestion emptyObjMeta = saveQuestion(r, "엔지3", ApplicationQuestion.Category.ENGINEERING,
+                ApplicationQuestion.Type.TABLE, "빈 객체 metadata", null, null, "{}", 4, true);
+        ApplicationQuestion jsonNullMeta = saveQuestion(r, "엔지4", ApplicationQuestion.Category.ENGINEERING,
+                ApplicationQuestion.Type.TABLE, "JSON null metadata", null, null, "null", 5, true);
+        ApplicationQuestion nullFieldTable = saveQuestion(r, "엔지5", ApplicationQuestion.Category.ENGINEERING,
+                ApplicationQuestion.Type.TABLE, "null 필드 metadata", null, null, nullFieldMeta, 6, true);
+
+        // 일부러 순서를 뒤섞어 저장
+        for (ApplicationQuestion q : List.of(nullFieldTable, arrayMeta, table, jsonNullMeta, emptyObjMeta)) {
+            applicantAnswerRepository.save(ApplicantAnswer.builder()
+                    .applicant(a).question(q).answerJson("{\"Python\":\"능숙\"}").build());
+        }
+        applicantAnswerRepository.save(ApplicantAnswer.builder()
+                .applicant(a).question(text).answerText("저는 ~~").build());
+        // 1차 캐시가 아니라 DB(JSON 컬럼)에서 다시 읽도록 비운다
+        em.flush();
+        em.clear();
+
+        List<ApplicantAnswersResponse.AnswerDetailResponse> list =
+                recruitmentService.getApplicantAnswers(a.getId(), viewer, effectivePermissions.of(viewer)).getAnswers();
+
+        assertThat(list).extracting(ApplicantAnswersResponse.AnswerDetailResponse::getQuestionId)
+                .containsExactly(text.getId(), table.getId(), arrayMeta.getId(),
+                        emptyObjMeta.getId(), jsonNullMeta.getId(), nullFieldTable.getId());
+
+        // TEXT: limit_length·description·is_required 값, metadata null
+        ApplicantAnswersResponse.AnswerDetailResponse t = list.get(0);
+        assertThat(t.getDescription()).isEqualTo("500자 이내");
+        assertThat(t.getLimitLength()).isEqualTo(500);
+        assertThat(t.getMetadata()).isNull();
+        assertThat(t.getIsRequired()).isTrue();
+        assertThat(t.getAnswer().asText()).isEqualTo("저는 ~~");
+
+        // TABLE: JSON 컬럼 정규화(공백·키 순서)와 무관하게 구조·값이 같아야 한다
+        ApplicantAnswersResponse.AnswerDetailResponse tb = list.get(1);
+        assertThat(tb.getDescription()).isNull();
+        assertThat(tb.getLimitLength()).isNull();
+        assertThat(tb.getMetadata()).isEqualTo(objectMapper.readTree(normalMeta));
+        assertThat(tb.getIsRequired()).isFalse();
+
+        // 비정형이지만 유효한 JSON은 가공 없이 그대로, 답변도 정상
+        assertThat(list.get(2).getMetadata()).isEqualTo(objectMapper.readTree("[]"));
+        assertThat(list.get(3).getMetadata()).isEqualTo(objectMapper.readTree("{}"));
+        assertThat(list.get(4).getMetadata().isNull()).isTrue(); // JSON null 리터럴
+        assertThat(list.get(5).getMetadata()).isEqualTo(objectMapper.readTree(nullFieldMeta));
+        assertThat(list.subList(1, list.size()))
+                .allSatisfy(x -> assertThat(x.getAnswer().get("Python").asText()).isEqualTo("능숙"));
+    }
+
+    @Test
+    @DisplayName("지원서 답변 조회 HTTP — 실제 로그인·필터체인·MySQL·Jackson 설정을 거친 JSON 응답 (키 존재·null·중첩 키·문자열 이스케이프)")
+    void getApplicantAnswersHttpJson() throws Exception {
+        Recruitment r = saveRecruitment(27);
+        Applicant a = saveApplicant(r, Track.ENGINEERING, Applicant.ApplicantStatus.SUBMITTED);
+        adminRepository.save(Admin.builder()
+                .username("answers_http_admin").password(passwordEncoder.encode("Boaz1234!"))
+                .role(Admin.Role.TEAM).name("김보아즈").track(Track.ENGINEERING).term(27)
+                .teamName(Admin.TeamName.서비스운영팀).createdBy(null).build());
+
+        String special = "한글 😀 줄\n바꿈 \"따옴표\" \\백슬래시";
+        ObjectNode meta = objectMapper.createObjectNode();
+        meta.putArray("rows").add("데이터베이스 😀").add("줄\n바꿈").add("\"따옴표\"");
+        meta.putArray("columns").add("경험 없음");
+        meta.put("minRows", 1);          // JsonNode 내부 키는 snake_case로 바뀌지 않는다
+        meta.putNull("nullField");       // 내부 null 필드도 유지된다
+        ObjectNode tableAnswer = objectMapper.createObjectNode().put("데이터베이스 😀", "관련 프로젝트 경험 있음");
+
+        ApplicationQuestion text = saveQuestion(r, "공통1", ApplicationQuestion.Category.COMMON,
+                ApplicationQuestion.Type.TEXT, "지원 동기", null, 500, null, 1, true);
+        ApplicationQuestion table = saveQuestion(r, "엔지1", ApplicationQuestion.Category.ENGINEERING,
+                ApplicationQuestion.Type.TABLE, "기술 스택", special, null,
+                objectMapper.writeValueAsString(meta), 2, false);
+        applicantAnswerRepository.save(ApplicantAnswer.builder()
+                .applicant(a).question(text).answerText(special).build());
+        applicantAnswerRepository.save(ApplicantAnswer.builder()
+                .applicant(a).question(table).answerJson(objectMapper.writeValueAsString(tableAnswer)).build());
+        em.flush();
+        em.clear();
+
+        MvcResult login = mockMvc.perform(post("/api/v1/auth/admin/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"answers_http_admin\",\"password\":\"Boaz1234!\"}"))
+                .andExpect(status().isOk()).andReturn();
+        String token = objectMapper.readTree(login.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("access_token").asText();
+
+        MvcResult res = mockMvc.perform(get("/api/v1/admin/recruitment/applicants/" + a.getId() + "/answers")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode data = objectMapper.readTree(res.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("data");
+
+        assertThat(data.path("applicant_id").asLong()).isEqualTo(a.getId());
+        JsonNode answers = data.path("answers");
+        assertThat(answers).hasSize(2);
+
+        // 모든 문항에 같은 키 집합: null이어도 키가 생략되지 않고, camelCase 키가 섞이지 않는다
+        List<String> keys = List.of("question_id", "label", "category", "type", "content", "description",
+                "limit_length", "metadata", "order_num", "is_required", "answer");
+        for (JsonNode item : answers) {
+            assertThat(item.fieldNames()).toIterable().containsExactlyInAnyOrderElementsOf(keys);
+        }
+
+        JsonNode t = answers.get(0);
+        assertThat(t.get("description").isNull()).isTrue();
+        assertThat(t.get("limit_length").asInt()).isEqualTo(500);
+        assertThat(t.get("metadata").isNull()).isTrue();
+        assertThat(t.get("is_required").asBoolean()).isTrue();
+        assertThat(t.get("answer").asText()).isEqualTo(special);
+
+        JsonNode tb = answers.get(1);
+        assertThat(tb.get("description").asText()).isEqualTo(special);
+        assertThat(tb.get("limit_length").isNull()).isTrue();
+        assertThat(tb.get("is_required").asBoolean()).isFalse();
+        assertThat(tb.get("metadata")).isEqualTo(meta);
+        assertThat(tb.get("metadata").has("minRows")).isTrue();
+        assertThat(tb.get("metadata").has("min_rows")).isFalse();
+        assertThat(tb.get("metadata").get("nullField").isNull()).isTrue();
+        assertThat(tb.get("answer")).isEqualTo(tableAnswer);
     }
 }
