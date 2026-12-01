@@ -388,7 +388,7 @@ class AdminControllerTest {
         }
 
         @Test
-        @DisplayName("TC-009 본인 변경 currentPassword 불일치 → 401 INVALID_CURRENT_PASSWORD")
+        @DisplayName("TC-009 본인 변경 currentPassword 불일치 → 400 INVALID_CURRENT_PASSWORD (401은 인증 실패에만 씀)")
         void invalidCurrentPassword() throws Exception {
             doThrow(new CustomException(ErrorCode.INVALID_CURRENT_PASSWORD))
                     .when(adminService).resetPassword(eq(1L), any(), any(), any());
@@ -397,7 +397,7 @@ class AdminControllerTest {
                             .with(authentication(adminAuth()))
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"current_password\":\"wrong\",\"new_password\":\"NewBoaz1234!\"}"))
-                    .andExpect(status().isUnauthorized())
+                    .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error_code").value("INVALID_CURRENT_PASSWORD"));
         }
 

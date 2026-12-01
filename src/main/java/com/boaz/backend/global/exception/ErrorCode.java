@@ -31,7 +31,8 @@ public enum ErrorCode {
     // 락아웃 방지. 기준은 계정 생성 권한이다 — 셋 중 유일하게 무에서 복구가 되는 권한이라서다.
     LAST_ACCOUNT_MANAGER(HttpStatus.BAD_REQUEST, "LAST_ACCOUNT_MANAGER",
             "계정 생성 권한을 가진 마지막 계정입니다. 권한을 가진 계정을 먼저 만든 뒤 다시 시도해 주세요."),
-    INVALID_CURRENT_PASSWORD(HttpStatus.UNAUTHORIZED, "INVALID_CURRENT_PASSWORD", "현재 비밀번호가 올바르지 않습니다."),
+    // 401은 인증 실패에만 쓴다. 프론트엔드는 401에서 토큰 갱신을 시도한다.
+    INVALID_CURRENT_PASSWORD(HttpStatus.BAD_REQUEST, "INVALID_CURRENT_PASSWORD", "현재 비밀번호가 올바르지 않습니다."),
     // 권한 매트릭스에 없는 (role, 소속) 조합. 저장되면 어느 열에도 해당하지 않는 계정이 생긴다.
     INVALID_ROLE_TEAM_COMBINATION(HttpStatus.BAD_REQUEST, "INVALID_ROLE_TEAM_COMBINATION",
             "권한 체계에 없는 역할과 소속의 조합입니다."),

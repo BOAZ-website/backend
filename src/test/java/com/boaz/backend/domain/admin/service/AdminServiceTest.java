@@ -730,7 +730,7 @@ class AdminServiceTest {
         }
 
         @Test
-        @DisplayName("TC-004 본인 변경인데 currentPassword 불일치 → INVALID_CURRENT_PASSWORD")
+        @DisplayName("TC-004 본인 변경인데 currentPassword 불일치 → INVALID_CURRENT_PASSWORD (400)")
         void selfCurrentPasswordMismatch() {
             Admin currentAdmin = master(1L);
             when(adminRepository.findByIdAndDeletedAtIsNull(1L)).thenReturn(Optional.of(currentAdmin));
@@ -739,6 +739,7 @@ class AdminServiceTest {
             assertThatThrownBy(() -> adminService.resetPassword(1L, pwRequest("wrong", "NewBoaz1234!"), currentAdmin, PERMISSIONS))
                     .isInstanceOf(CustomException.class)
                     .extracting("errorCode").isEqualTo(ErrorCode.INVALID_CURRENT_PASSWORD);
+            assertThat(ErrorCode.INVALID_CURRENT_PASSWORD.getHttpStatus().value()).isEqualTo(400);
             verify(refreshTokenRepository, never()).deleteByAccountTypeAndAccountId(any(), anyLong());
         }
 
