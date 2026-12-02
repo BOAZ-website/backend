@@ -1,12 +1,13 @@
 package com.boaz.backend.domain.admin.dto.request;
 
+import com.boaz.backend.global.common.BaseRequest;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import lombok.Getter;
 
 @Getter
-public class AdminPasswordResetRequest {
+public class AdminPasswordResetRequest extends BaseRequest {
 
     @Schema(description = "현재 비밀번호 (본인 변경 시 필수, 다른 계정 초기화 시 불필요)", example = "Boaz1234!")
     private String currentPassword;

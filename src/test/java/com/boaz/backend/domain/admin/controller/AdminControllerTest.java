@@ -564,6 +564,18 @@ class AdminControllerTest {
                             .content("{\"new_password\":\"NewBoaz1234!\"}"))
                     .andExpect(status().isUnauthorized());
         }
+
+        @Test
+        @DisplayName("TC-016 요청 DTO에 없는 필드 → 400 INVALID_INPUT_VALUE")
+        void unknownField() throws Exception {
+            mockMvc.perform(patch("/api/v1/admin/accounts/2/password")
+                            .with(authentication(adminAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"new_password\":\"NewBoaz1234!\",\"password\":\"NewBoaz1234!\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            verifyNoInteractions(adminService);
+        }
     }
 
     // ──────────────────────────────────────────────
