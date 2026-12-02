@@ -776,4 +776,55 @@ class ApplicantEvaluationIntegrationTest extends TestcontainersBase {
         assertThat(tb.get("metadata").get("nullField").isNull()).isTrue();
         assertThat(tb.get("answer")).isEqualTo(tableAnswer);
     }
+
+    @Test
+    @DisplayName("REC-ADMIN-20 TC-016 기수별 {Track} 치환 — 27기 ANALYSIS '분석', 28·29기 ANALYSIS 'AI', 타 부문 기존 이름 유지")
+    void getApplicantAnswersTrackDisplayNameByTerm() {
+        Recruitment r27 = saveRecruitment(27);
+        Recruitment r28 = saveRecruitment(28);
+        Recruitment r29 = saveRecruitment(29);
+
+        Applicant a27Ana = saveApplicant(r27, Track.ANALYSIS, Applicant.ApplicantStatus.SUBMITTED);
+        Applicant a28Ana = saveApplicant(r28, Track.ANALYSIS, Applicant.ApplicantStatus.SUBMITTED);
+        Applicant a29Ana = saveApplicant(r29, Track.ANALYSIS, Applicant.ApplicantStatus.SUBMITTED);
+        Applicant a28Vis = saveApplicant(r28, Track.VISUALIZATION, Applicant.ApplicantStatus.SUBMITTED);
+        Applicant a28Eng = saveApplicant(r28, Track.ENGINEERING, Applicant.ApplicantStatus.SUBMITTED);
+
+        ApplicationQuestion q27 = saveQuestion(r27, "A1", ApplicationQuestion.Category.ANALYSIS,
+                ApplicationQuestion.Type.TEXT, "{Track} 지원 동기", null, 500, null, 1, true);
+        ApplicationQuestion q28Ana = saveQuestion(r28, "A1", ApplicationQuestion.Category.ANALYSIS,
+                ApplicationQuestion.Type.TEXT, "{Track} 지원 동기", null, 500, null, 1, true);
+        ApplicationQuestion q29Ana = saveQuestion(r29, "A1", ApplicationQuestion.Category.ANALYSIS,
+                ApplicationQuestion.Type.TEXT, "{Track} 지원 동기", null, 500, null, 1, true);
+        ApplicationQuestion q28Vis = saveQuestion(r28, "V1", ApplicationQuestion.Category.VISUALIZATION,
+                ApplicationQuestion.Type.TEXT, "{Track} 지원 동기", null, 500, null, 1, true);
+        ApplicationQuestion q28Eng = saveQuestion(r28, "E1", ApplicationQuestion.Category.ENGINEERING,
+                ApplicationQuestion.Type.TEXT, "{Track} 지원 동기", null, 500, null, 1, true);
+
+        applicantAnswerRepository.save(ApplicantAnswer.builder().applicant(a27Ana).question(q27).answerText("답1").build());
+        applicantAnswerRepository.save(ApplicantAnswer.builder().applicant(a28Ana).question(q28Ana).answerText("답2").build());
+        applicantAnswerRepository.save(ApplicantAnswer.builder().applicant(a29Ana).question(q29Ana).answerText("답3").build());
+        applicantAnswerRepository.save(ApplicantAnswer.builder().applicant(a28Vis).question(q28Vis).answerText("답4").build());
+        applicantAnswerRepository.save(ApplicantAnswer.builder().applicant(a28Eng).question(q28Eng).answerText("답5").build());
+
+        Admin viewer = saveAdmin(Admin.Role.SUPER, Admin.TeamName.차기대표진, Track.ANALYSIS);
+        em.flush();
+        em.clear();
+
+        assertThat(recruitmentService.getApplicantAnswers(a27Ana.getId(), viewer, NEXT_REP).getAnswers())
+                .singleElement().extracting(ApplicantAnswersResponse.AnswerDetailResponse::getContent)
+                .isEqualTo("분석 지원 동기");
+        assertThat(recruitmentService.getApplicantAnswers(a28Ana.getId(), viewer, NEXT_REP).getAnswers())
+                .singleElement().extracting(ApplicantAnswersResponse.AnswerDetailResponse::getContent)
+                .isEqualTo("AI 지원 동기");
+        assertThat(recruitmentService.getApplicantAnswers(a29Ana.getId(), viewer, NEXT_REP).getAnswers())
+                .singleElement().extracting(ApplicantAnswersResponse.AnswerDetailResponse::getContent)
+                .isEqualTo("AI 지원 동기");
+        assertThat(recruitmentService.getApplicantAnswers(a28Vis.getId(), viewer, NEXT_REP).getAnswers())
+                .singleElement().extracting(ApplicantAnswersResponse.AnswerDetailResponse::getContent)
+                .isEqualTo("시각화 지원 동기");
+        assertThat(recruitmentService.getApplicantAnswers(a28Eng.getId(), viewer, NEXT_REP).getAnswers())
+                .singleElement().extracting(ApplicantAnswersResponse.AnswerDetailResponse::getContent)
+                .isEqualTo("엔지니어링 지원 동기");
+    }
 }

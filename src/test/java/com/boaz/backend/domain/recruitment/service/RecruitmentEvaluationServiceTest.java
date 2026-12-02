@@ -107,12 +107,25 @@ class RecruitmentEvaluationServiceTest {
     }
 
     private Applicant applicant(Long id, Applicant.ApplicantStatus status, Track track) {
+        return applicant(id, mock(Recruitment.class), status, track);
+    }
+
+    private Applicant applicant(Long id, Recruitment recruitment, Applicant.ApplicantStatus status, Track track) {
         Applicant a = Applicant.builder()
-                .recruitment(mock(Recruitment.class)).user(user(id)).status(status).track(track)
+                .recruitment(recruitment).user(user(id)).status(status).track(track)
                 .name("name" + id).email(id + "@example.com").phone("01000000000")
                 .build();
         ReflectionTestUtils.setField(a, "id", id);
         return a;
+    }
+
+    private Recruitment recruitment(int term) {
+        Recruitment r = Recruitment.create(term,
+                java.time.LocalDateTime.now().minusDays(1),
+                java.time.LocalDateTime.now().plusDays(1),
+                "[]", null);
+        ReflectionTestUtils.setField(r, "id", (long) term);
+        return r;
     }
 
     private ApplicantEval eval(Long id, Applicant applicant, Admin admin,
@@ -957,6 +970,94 @@ class RecruitmentEvaluationServiceTest {
                     .isInstanceOf(CustomException.class)
                     .extracting("errorCode").isEqualTo(ErrorCode.APPLICATION_NOT_FOUND);
             verify(applicantAnswerRepository, never()).findByApplicantIdWithQuestion(any());
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-20 TC-011 [정상] 27기 ANALYSIS 지원자 → {Track}을 '분석'으로 치환")
+        void analysisTerm27UsesLegacyName() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ANALYSIS);
+            Applicant a = applicant(101L, recruitment(27), Applicant.ApplicantStatus.SUBMITTED, Track.ANALYSIS);
+            ApplicationQuestion q = question(1L, 1, ApplicationQuestion.Type.TEXT, "{Track} 지원 동기를 작성해주세요.");
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, "답변", null)));
+
+            ApplicantAnswersResponse res = recruitmentService.getApplicantAnswers(101L, viewer, OWN_TRACK);
+
+            assertThat(res.getAnswers()).hasSize(1);
+            assertThat(res.getAnswers().get(0).getContent()).isEqualTo("분석 지원 동기를 작성해주세요.");
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-20 TC-012 [정상] 28기 ANALYSIS 지원자 → {Track}을 'AI'로 치환")
+        void analysisTerm28UsesAi() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ANALYSIS);
+            Applicant a = applicant(101L, recruitment(28), Applicant.ApplicantStatus.SUBMITTED, Track.ANALYSIS);
+            ApplicationQuestion q = question(1L, 1, ApplicationQuestion.Type.TEXT, "{Track} 지원 동기를 작성해주세요.");
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, "답변", null)));
+
+            ApplicantAnswersResponse res = recruitmentService.getApplicantAnswers(101L, viewer, OWN_TRACK);
+
+            assertThat(res.getAnswers()).hasSize(1);
+            assertThat(res.getAnswers().get(0).getContent()).isEqualTo("AI 지원 동기를 작성해주세요.");
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-20 TC-013 [정상] 29기 ANALYSIS 지원자 → {Track}을 'AI'로 치환")
+        void analysisTerm29UsesAi() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ANALYSIS);
+            Applicant a = applicant(101L, recruitment(29), Applicant.ApplicantStatus.SUBMITTED, Track.ANALYSIS);
+            ApplicationQuestion q = question(1L, 1, ApplicationQuestion.Type.TEXT, "{Track} 지원 동기를 작성해주세요.");
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, "답변", null)));
+
+            ApplicantAnswersResponse res = recruitmentService.getApplicantAnswers(101L, viewer, OWN_TRACK);
+
+            assertThat(res.getAnswers()).hasSize(1);
+            assertThat(res.getAnswers().get(0).getContent()).isEqualTo("AI 지원 동기를 작성해주세요.");
+        }
+
+        @ParameterizedTest(name = "{0}기 {1} → {2}")
+        @CsvSource({
+                "27, VISUALIZATION, 시각화",
+                "28, VISUALIZATION, 시각화",
+                "29, VISUALIZATION, 시각화",
+                "27, ENGINEERING, 엔지니어링",
+                "28, ENGINEERING, 엔지니어링",
+                "29, ENGINEERING, 엔지니어링"
+        })
+        @DisplayName("REC-ADMIN-20 TC-014 [정상] ANALYSIS 외 부문은 기수와 상관없이 기존 이름 유지")
+        void nonAnalysisTracksKeepOriginalName(int term, Track track, String expectedTrackName) {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, track);
+            Applicant a = applicant(101L, recruitment(term), Applicant.ApplicantStatus.SUBMITTED, track);
+            ApplicationQuestion q = question(1L, 1, ApplicationQuestion.Type.TEXT, "{Track} 지원 동기");
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, "답변", null)));
+
+            ApplicantAnswersResponse res = recruitmentService.getApplicantAnswers(101L, viewer, OWN_TRACK);
+
+            assertThat(res.getAnswers()).hasSize(1);
+            assertThat(res.getAnswers().get(0).getContent()).isEqualTo(expectedTrackName + " 지원 동기");
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-20 TC-015 [경계] 지원자 공고가 null이면 기존 이름('분석')으로 치환")
+        void nullRecruitmentFallsBackToLegacyName() {
+            Admin viewer = admin(5L, Admin.Role.TEAM, Admin.TeamName.서비스운영팀, Track.ANALYSIS);
+            Applicant a = applicant(101L, null, Applicant.ApplicantStatus.SUBMITTED, Track.ANALYSIS);
+            ApplicationQuestion q = question(1L, 1, ApplicationQuestion.Type.TEXT, "{Track} 지원 동기");
+            given(applicantRepository.findById(101L)).willReturn(Optional.of(a));
+            given(applicantAnswerRepository.findByApplicantIdWithQuestion(101L))
+                    .willReturn(List.of(answer(a, q, "답변", null)));
+
+            ApplicantAnswersResponse res = recruitmentService.getApplicantAnswers(101L, viewer, OWN_TRACK);
+
+            assertThat(res.getAnswers()).hasSize(1);
+            assertThat(res.getAnswers().get(0).getContent()).isEqualTo("분석 지원 동기");
         }
     }
 

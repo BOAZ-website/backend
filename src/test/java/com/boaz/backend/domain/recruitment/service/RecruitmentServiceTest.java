@@ -31,6 +31,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -410,6 +412,102 @@ class RecruitmentServiceTest {
                     .isInstanceOf(CustomException.class)
                     .extracting(e -> ((CustomException) e).getErrorCode())
                     .isEqualTo(ErrorCode.INVALID_TRACK_SELECTION);
+        }
+
+        private Recruitment createActiveRecruitmentForTerm(Long id, int term) {
+            Recruitment r = Recruitment.create(term,
+                    LocalDateTime.now().minusDays(1), LocalDateTime.now().plusDays(1),
+                    "[]", null);
+            ReflectionTestUtils.setField(r, "id", id);
+            return r;
+        }
+
+        private ApplicationQuestion createTrackQuestion(Long id, Recruitment r,
+                ApplicationQuestion.Category category, String content, String description) {
+            ApplicationQuestion q = ApplicationQuestion.create(
+                    r, "{Track} 문항", category,
+                    ApplicationQuestion.Type.TEXT, content,
+                    description, 500, null, 1, true);
+            ReflectionTestUtils.setField(q, "id", id);
+            return q;
+        }
+
+        @Test
+        @DisplayName("REC-03 TC-012 27기 ANALYSIS 부문 조회 → {Track}을 '분석'으로 치환")
+        void analysisTerm27UsesLegacyName() {
+            Recruitment r = createActiveRecruitmentForTerm(27L, 27);
+            ApplicationQuestion q = createTrackQuestion(10L, r, ApplicationQuestion.Category.ANALYSIS,
+                    "{Track} 지원 동기를 작성해주세요.", "{Track} 보조 설명");
+            when(recruitmentRepository.findById(27L)).thenReturn(Optional.of(r));
+            when(applicationQuestionRepository.findByRecruitmentIdAndCategories(
+                    27L, ApplicationQuestion.Category.COMMON, ApplicationQuestion.Category.ANALYSIS))
+                    .thenReturn(List.of(q));
+
+            List<QuestionResponse> result = recruitmentService.getQuestions(27L, Track.ANALYSIS);
+
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).getContent()).isEqualTo("분석 지원 동기를 작성해주세요.");
+            assertThat(result.get(0).getLabel()).isEqualTo("{Track} 문항");
+            assertThat(result.get(0).getDescription()).isEqualTo("{Track} 보조 설명");
+        }
+
+        @Test
+        @DisplayName("REC-03 TC-013 28기 ANALYSIS 부문 조회 → {Track}을 'AI'로 치환")
+        void analysisTerm28UsesAi() {
+            Recruitment r = createActiveRecruitmentForTerm(28L, 28);
+            ApplicationQuestion q = createTrackQuestion(11L, r, ApplicationQuestion.Category.ANALYSIS,
+                    "{Track} 지원 동기를 작성해주세요.", null);
+            when(recruitmentRepository.findById(28L)).thenReturn(Optional.of(r));
+            when(applicationQuestionRepository.findByRecruitmentIdAndCategories(
+                    28L, ApplicationQuestion.Category.COMMON, ApplicationQuestion.Category.ANALYSIS))
+                    .thenReturn(List.of(q));
+
+            List<QuestionResponse> result = recruitmentService.getQuestions(28L, Track.ANALYSIS);
+
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).getContent()).isEqualTo("AI 지원 동기를 작성해주세요.");
+        }
+
+        @Test
+        @DisplayName("REC-03 TC-014 29기 ANALYSIS 부문 조회 → {Track}을 'AI'로 치환")
+        void analysisTerm29UsesAi() {
+            Recruitment r = createActiveRecruitmentForTerm(29L, 29);
+            ApplicationQuestion q = createTrackQuestion(12L, r, ApplicationQuestion.Category.ANALYSIS,
+                    "{Track} 지원 동기를 작성해주세요.", null);
+            when(recruitmentRepository.findById(29L)).thenReturn(Optional.of(r));
+            when(applicationQuestionRepository.findByRecruitmentIdAndCategories(
+                    29L, ApplicationQuestion.Category.COMMON, ApplicationQuestion.Category.ANALYSIS))
+                    .thenReturn(List.of(q));
+
+            List<QuestionResponse> result = recruitmentService.getQuestions(29L, Track.ANALYSIS);
+
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).getContent()).isEqualTo("AI 지원 동기를 작성해주세요.");
+        }
+
+        @ParameterizedTest(name = "{0}기 {1} → {3}")
+        @CsvSource({
+                "27, VISUALIZATION, VISUALIZATION, 시각화",
+                "28, VISUALIZATION, VISUALIZATION, 시각화",
+                "29, VISUALIZATION, VISUALIZATION, 시각화",
+                "27, ENGINEERING, ENGINEERING, 엔지니어링",
+                "28, ENGINEERING, ENGINEERING, 엔지니어링",
+                "29, ENGINEERING, ENGINEERING, 엔지니어링"
+        })
+        @DisplayName("REC-03 TC-015 ANALYSIS 외 부문은 기수와 상관없이 기존 이름 유지")
+        void nonAnalysisTracksKeepOriginalName(int term, Track track,
+                ApplicationQuestion.Category category, String expectedTrackName) {
+            Recruitment r = createActiveRecruitmentForTerm((long) term, term);
+            ApplicationQuestion q = createTrackQuestion(20L, r, category, "{Track} 지원 동기", null);
+            when(recruitmentRepository.findById((long) term)).thenReturn(Optional.of(r));
+            when(applicationQuestionRepository.findByRecruitmentIdAndCategories(
+                    (long) term, ApplicationQuestion.Category.COMMON, category))
+                    .thenReturn(List.of(q));
+
+            List<QuestionResponse> result = recruitmentService.getQuestions((long) term, track);
+
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).getContent()).isEqualTo(expectedTrackName + " 지원 동기");
         }
     }
 
