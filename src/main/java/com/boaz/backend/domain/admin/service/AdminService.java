@@ -250,10 +250,14 @@ public class AdminService {
         clearPermissionState(id);
     }
 
+    /**
+     * 대상 계정을 {@code FOR UPDATE}로 잠근다. Admin은 저장할 때 모든 컬럼을 다시 쓰므로, 잠그지 않고 읽으면 그사이 커밋된
+     * HOST → 운영진 전환(ADMIN-02)의 role·team_name이나 계정 삭제(ADMIN-05)의 deleted_at이 되돌아간다.
+     */
     @Transactional
     public void resetPassword(Long id, AdminPasswordResetRequest request, Admin currentAdmin,
                               Set<Permission> currentPermissions) {
-        Admin admin = adminRepository.findByIdAndDeletedAtIsNull(id)
+        Admin admin = adminRepository.findLiveByIdForUpdate(id)
                 .orElseThrow(() -> new CustomException(ErrorCode.ADMIN_NOT_FOUND));
         scopeGuard.checkPasswordWrite(currentAdmin, currentPermissions, admin);
 

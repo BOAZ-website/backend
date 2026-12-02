@@ -172,7 +172,8 @@ public class MemberService {
         }
         Admin liveAdmin = null;
         if (statusChanged || identityChanged) {
-            liveAdmin = adminRepository.findByMemberIdAndDeletedAtIsNull(memberId).orElse(null);
+            // 인적사항을 복사하는 동안 계정 삭제(ADMIN-05)가 끼어들어 deleted_at이 되돌아가지 않게 잠근다(member → admin 순서).
+            liveAdmin = adminRepository.findLiveByMemberIdForUpdate(memberId).orElse(null);
         }
         if (statusChanged) {
             checkStatusChange(member, after, liveAdmin);

@@ -850,7 +850,7 @@ class AdminServiceTest {
         void resetsOther() {
             Admin currentAdmin = master(1L);
             Admin target = admin(2L, Admin.Role.TEAM);
-            when(adminRepository.findByIdAndDeletedAtIsNull(2L)).thenReturn(Optional.of(target));
+            when(adminRepository.findLiveByIdForUpdate(2L)).thenReturn(Optional.of(target));
             when(passwordEncoder.encode("NewBoaz1234!")).thenReturn("ENC2");
 
             adminService.resetPassword(2L, pwRequest(null, "NewBoaz1234!"), currentAdmin, PERMISSIONS);
@@ -865,7 +865,7 @@ class AdminServiceTest {
         @DisplayName("TC-002 본인 변경 (currentPassword 일치) → 변경 + 토큰 삭제")
         void selfChangeMatches() {
             Admin currentAdmin = admin(5L, Admin.Role.TEAM);
-            when(adminRepository.findByIdAndDeletedAtIsNull(5L)).thenReturn(Optional.of(currentAdmin));
+            when(adminRepository.findLiveByIdForUpdate(5L)).thenReturn(Optional.of(currentAdmin));
             when(passwordEncoder.matches("old", "OLD_HASH")).thenReturn(true);
             when(passwordEncoder.encode("NewBoaz1234!")).thenReturn("ENC2");
 
@@ -879,7 +879,7 @@ class AdminServiceTest {
         @DisplayName("TC-003 본인 변경인데 currentPassword 누락 → INVALID_INPUT_VALUE")
         void selfCurrentPasswordBlank() {
             Admin currentAdmin = master(1L);
-            when(adminRepository.findByIdAndDeletedAtIsNull(1L)).thenReturn(Optional.of(currentAdmin));
+            when(adminRepository.findLiveByIdForUpdate(1L)).thenReturn(Optional.of(currentAdmin));
 
             assertThatThrownBy(() -> adminService.resetPassword(1L, pwRequest(null, "NewBoaz1234!"), currentAdmin, PERMISSIONS))
                     .isInstanceOf(CustomException.class)
@@ -891,7 +891,7 @@ class AdminServiceTest {
         @DisplayName("TC-004 본인 변경인데 currentPassword 불일치 → INVALID_CURRENT_PASSWORD")
         void selfCurrentPasswordMismatch() {
             Admin currentAdmin = master(1L);
-            when(adminRepository.findByIdAndDeletedAtIsNull(1L)).thenReturn(Optional.of(currentAdmin));
+            when(adminRepository.findLiveByIdForUpdate(1L)).thenReturn(Optional.of(currentAdmin));
             when(passwordEncoder.matches("wrong", "OLD_HASH")).thenReturn(false);
 
             assertThatThrownBy(() -> adminService.resetPassword(1L, pwRequest("wrong", "NewBoaz1234!"), currentAdmin, PERMISSIONS))
@@ -903,7 +903,7 @@ class AdminServiceTest {
         @Test
         @DisplayName("TC-006 존재하지 않는 계정 → ADMIN_NOT_FOUND")
         void notFound() {
-            when(adminRepository.findByIdAndDeletedAtIsNull(999L)).thenReturn(Optional.empty());
+            when(adminRepository.findLiveByIdForUpdate(999L)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> adminService.resetPassword(999L, pwRequest(null, "NewBoaz1234!"), master(1L), PERMISSIONS))
                     .isInstanceOf(CustomException.class)
@@ -916,7 +916,7 @@ class AdminServiceTest {
         void scopeDenied() {
             Admin currentAdmin = admin(5L, Admin.Role.TEAM);
             Admin target = admin(2L, Admin.Role.TEAM);
-            when(adminRepository.findByIdAndDeletedAtIsNull(2L)).thenReturn(Optional.of(target));
+            when(adminRepository.findLiveByIdForUpdate(2L)).thenReturn(Optional.of(target));
             doThrow(new CustomException(ErrorCode.ACCESS_DENIED))
                     .when(scopeGuard).checkPasswordWrite(currentAdmin, PERMISSIONS, target);
 

@@ -443,7 +443,7 @@ class MemberServiceTest {
 
             assertThat(result.version()).isEqualTo(3L);
             verify(memberRepository, never()).flush();
-            verify(adminRepository, never()).findByMemberIdAndDeletedAtIsNull(anyLong());
+            verify(adminRepository, never()).findLiveByMemberIdForUpdate(anyLong());
         }
 
         @Test
@@ -461,7 +461,7 @@ class MemberServiceTest {
         void identityCorrectionUpdatesAdminCopy() {
             Member member = locked(member(1L, "가", Status.COMPLETED));
             Admin host = admin(10L, 1L, Admin.Role.HOST, Admin.TeamName.그룹리더, false);
-            when(adminRepository.findByMemberIdAndDeletedAtIsNull(1L)).thenReturn(Optional.of(host));
+            when(adminRepository.findLiveByMemberIdForUpdate(1L)).thenReturn(Optional.of(host));
             when(memberRepository.findSameIdentityForUpdate(26, Track.ENGINEERING, "나")).thenReturn(List.of(member));
 
             memberService.updateMember(1L,
@@ -480,7 +480,7 @@ class MemberServiceTest {
         @DisplayName("TC-006 [예외] 수료나 미수료로 바꾸는데 활성 운영진 계정이 있으면 409 MEMBER_HAS_OPERATOR_ADMIN")
         void completedWithOperator() {
             locked(member(1L, "가", Status.ACTIVE));
-            when(adminRepository.findByMemberIdAndDeletedAtIsNull(1L))
+            when(adminRepository.findLiveByMemberIdForUpdate(1L))
                     .thenReturn(Optional.of(admin(10L, 1L, Admin.Role.TEAM, Admin.TeamName.기획팀, false)));
 
             assertError(() -> memberService.updateMember(1L,
@@ -492,7 +492,7 @@ class MemberServiceTest {
         @DisplayName("TC-007 수료로 바꿀 때 HOST 계정은 막지 않는다")
         void completedWithHostAllowed() {
             Member member = locked(member(1L, "가", Status.ACTIVE));
-            when(adminRepository.findByMemberIdAndDeletedAtIsNull(1L))
+            when(adminRepository.findLiveByMemberIdForUpdate(1L))
                     .thenReturn(Optional.of(admin(10L, 1L, Admin.Role.HOST, Admin.TeamName.그룹리더, false)));
 
             memberService.updateMember(1L, request("{\"version\":3,\"status\":\"COMPLETED\"}"), PERMISSIONS);
@@ -504,7 +504,7 @@ class MemberServiceTest {
         @DisplayName("TC-008 [예외] 탈퇴나 제명으로 바꾸는데 활성 계정이 있으면 HOST여도 409 MEMBER_HAS_ACTIVE_ADMIN")
         void withdrawnWithAdmin() {
             locked(member(1L, "가", Status.COMPLETED));
-            when(adminRepository.findByMemberIdAndDeletedAtIsNull(1L))
+            when(adminRepository.findLiveByMemberIdForUpdate(1L))
                     .thenReturn(Optional.of(admin(10L, 1L, Admin.Role.HOST, Admin.TeamName.그룹리더, false)));
 
             assertError(() -> memberService.updateMember(1L, request("{\"version\":3,\"status\":\"EXPELLED\"}"), PERMISSIONS),
@@ -515,7 +515,7 @@ class MemberServiceTest {
         @DisplayName("TC-009 [예외] 탈퇴나 제명 대상이 현재 그룹 리더면 계정보다 먼저 409 MEMBER_IS_GROUP_LEADER")
         void withdrawnLeader() {
             locked(member(1L, "가", Status.ACTIVE));
-            lenient().when(adminRepository.findByMemberIdAndDeletedAtIsNull(1L))
+            lenient().when(adminRepository.findLiveByMemberIdForUpdate(1L))
                     .thenReturn(Optional.of(admin(10L, 1L, Admin.Role.HOST, Admin.TeamName.그룹리더, false)));
             when(attendanceRelations.isCurrentGroupLeader(1L)).thenReturn(true);
 
@@ -531,7 +531,7 @@ class MemberServiceTest {
             memberService.updateMember(1L, request("{\"version\":3,\"phone\":\"010-0000-0000\",\"email\":null}"), PERMISSIONS);
 
             assertThat(member.getPhone()).isEqualTo("010-0000-0000");
-            verify(adminRepository, never()).findByMemberIdAndDeletedAtIsNull(anyLong());
+            verify(adminRepository, never()).findLiveByMemberIdForUpdate(anyLong());
         }
 
         @Test
