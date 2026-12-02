@@ -19,7 +19,9 @@ import java.time.LocalDateTime;
 @Getter
 @Entity
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-@Table(name = "applicants")
+// 지원서는 공고마다 사용자당 1개 (#278). 컬럼 순서는 user_id 외래 키가 이 인덱스를 쓰도록 user_id를 앞에 둔다
+@Table(name = "applicants", uniqueConstraints = @UniqueConstraint(
+        name = "uk_applicants_user_recruitment", columnNames = {"user_id", "recruitment_id"}))
 @EntityListeners(AuditingEntityListener.class)
 public class Applicant extends BaseEntity {
 
@@ -36,8 +38,8 @@ public class Applicant extends BaseEntity {
     @JoinColumn(name = "recruitment_id", nullable = false)
     private Recruitment recruitment;
 
-    @OneToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "user_id", nullable = false, unique = true)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
     @Enumerated(EnumType.STRING)

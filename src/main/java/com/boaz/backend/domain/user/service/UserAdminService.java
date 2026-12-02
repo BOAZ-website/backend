@@ -53,9 +53,9 @@ public class UserAdminService {
             throw new CustomException(ErrorCode.ALREADY_MEMBER);
         }
 
-        // SUBMITTED 지원서 조회 (recruitment JOIN FETCH로 term 접근)
+        // 가장 최근 기수의 SUBMITTED 지원서 조회 (지원서는 공고마다 1개라 여러 기수 지원서가 있을 수 있음, #278)
         Applicant applicant = applicantRepository
-                .findByUserIdAndStatus(userId, Applicant.ApplicantStatus.SUBMITTED)
+                .findLatestByUserIdAndStatus(userId, Applicant.ApplicantStatus.SUBMITTED)
                 .orElseThrow(() -> new CustomException(ErrorCode.APPLICATION_NOT_FOUND));
 
         // 최종 합격(PASS)자만 승격 — 설계 문서가 정한 것은 권한 매핑(MEMBER_PROMOTION_WRITE)까지이고,

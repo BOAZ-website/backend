@@ -256,6 +256,34 @@ class RecruitmentIntegrationTest extends TestcontainersBase {
         }
 
         @Test
+        @DisplayName("TC-038 이전 공고에 SUBMITTED 지원서가 남은 사용자가 새 공고에 처음 제출 → 새 지원서 저장, 이전 지원서 유지 (#278)")
+        void submitWithPreviousRecruitmentApplication() {
+            Recruitment previous = saveClosedRecruitment(26);
+            Recruitment current = saveActiveRecruitment(27);
+            User u = saveUser();
+            Applicant old = applicantRepository.save(Applicant.builder()
+                    .recruitment(previous).user(u).status(Applicant.ApplicantStatus.SUBMITTED)
+                    .track(Track.ANALYSIS).name("홍길동").email("hong@example.com").phone("01012345678")
+                    .build());
+            Long commonQ = saveQuestion(current, Category.COMMON, 1).getId();
+            Long trackQ = saveQuestion(current, Category.ENGINEERING, 2).getId();
+            em.flush();
+            em.clear();
+
+            ApplicationResponse res = recruitmentService.submitApplication(
+                    u.getId(), current.getId(), buildSubmitRequest(Track.ENGINEERING, commonQ, trackQ));
+            em.flush();
+            em.clear();
+
+            Applicant saved = applicantRepository.findById(res.getApplicantId()).orElseThrow();
+            assertThat(saved.getId()).isNotEqualTo(old.getId());
+            assertThat(saved.getRecruitment().getId()).isEqualTo(current.getId());
+            assertThat(saved.getStatus()).isEqualTo(Applicant.ApplicantStatus.SUBMITTED);
+            assertThat(applicantRepository.findById(old.getId())).get()
+                    .extracting(Applicant::getStatus).isEqualTo(Applicant.ApplicantStatus.SUBMITTED);
+        }
+
+        @Test
         @DisplayName("TC-033 DRAFT 존재 시 제출 → 같은 레코드가 SUBMITTED 로 전환")
         void draftToSubmitted() {
             Recruitment r = saveActiveRecruitment(27);
@@ -548,6 +576,30 @@ class RecruitmentIntegrationTest extends TestcontainersBase {
             assertThat(saved.getStatus()).isEqualTo(Applicant.ApplicantStatus.DRAFT);
             assertThat(saved.getName()).isEqualTo("홍길동");          // null 필드라 유지
             assertThat(saved.getTrack()).isEqualTo(Track.ENGINEERING); // 새로 들어온 값으로 갱신
+        }
+
+        @Test
+        @DisplayName("TC-018 이전 공고에 지원서가 남은 사용자가 새 공고에 임시저장 → 새 DRAFT 생성 (#278)")
+        void draftWithPreviousRecruitmentApplication() {
+            Recruitment previous = saveClosedRecruitment(26);
+            Recruitment current = saveActiveRecruitment(27);
+            User u = saveUser();
+            Applicant old = applicantRepository.save(Applicant.builder()
+                    .recruitment(previous).user(u).status(Applicant.ApplicantStatus.SUBMITTED)
+                    .track(Track.ANALYSIS).name("홍길동").email("hong@example.com").phone("01012345678")
+                    .build());
+            em.flush();
+            em.clear();
+
+            DraftApplicationResponse res = recruitmentService.saveDraft(
+                    u.getId(), current.getId(), buildDraftRequest(Map.of("name", "홍길동")));
+            em.flush();
+            em.clear();
+
+            assertThat(res.getApplicantId()).isNotEqualTo(old.getId());
+            Applicant saved = applicantRepository.findById(res.getApplicantId()).orElseThrow();
+            assertThat(saved.getRecruitment().getId()).isEqualTo(current.getId());
+            assertThat(saved.getStatus()).isEqualTo(Applicant.ApplicantStatus.DRAFT);
         }
 
         @Test
