@@ -36,8 +36,7 @@ import java.util.List;
 @RequestMapping("/api/v1/admin")
 public class AdminController {
     // 2층 — permission 보유 여부만 본다. DB 조회 없음. 대상이 누구냐(본인/타인)는 3층 ScopeGuard 몫이다.
-    // hasRole 이 아니라 hasAuthority 다 — permission 이름에는 ROLE_ 접두사가 없어서, 틀리면 조용히 전부 거부된다.
-    // 문자열 오타는 컴파일 타임에 안 잡힌다. AdminPermissionGridTest 가 사실상 컴파일러 역할을 한다.
+    // 권한 이름 문자열의 오타는 컴파일러가 잡지 못하고 AdminPermissionGridTest가 잡는다.
 
     private final AdminService adminService;
 

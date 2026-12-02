@@ -55,8 +55,6 @@ public class MemberService {
     private final MemberAttendanceRelations attendanceRelations;
     private final ScopeGuard scopeGuard;
 
-    // ── 조회 ─────────────────────────────────────────────────────
-
     public List<MemberDetailResponse> getMembers(Set<Status> statuses, Integer term, Track track,
                                                  Set<Permission> permissions) {
         if (statuses == null || statuses.isEmpty()) {
@@ -115,8 +113,6 @@ public class MemberService {
                 .toList();
     }
 
-    // ── 등록 ─────────────────────────────────────────────────────
-
     @Transactional
     public MemberIdResponse createMember(MemberCreateRequest request, Set<Permission> permissions) {
         if (request.getTrack() == Track.ALL) {
@@ -136,8 +132,6 @@ public class MemberService {
                 .build());
         return new MemberIdResponse(member.getId());
     }
-
-    // ── 수정 ─────────────────────────────────────────────────────
 
     @Transactional
     public MemberVersionResponse updateMember(Long memberId, MemberUpdateRequest request, Set<Permission> permissions) {
@@ -240,8 +234,6 @@ public class MemberService {
         }
     }
 
-    // ── 삭제 ─────────────────────────────────────────────────────
-
     /** 다른 회원의 name_suffix는 그대로 둔다. */
     @Transactional
     public void deleteMember(Long memberId, Set<Permission> permissions) {
@@ -258,8 +250,6 @@ public class MemberService {
         member.softDelete();
     }
 
-    // ── 일괄 수료 ────────────────────────────────────────────────
-
     @Transactional
     public MemberCompletionResponse completeTerm(MemberCompletionRequest request) {
         List<Member> targets = memberRepository.findActiveByTermForUpdate(request.getTerm());
@@ -275,8 +265,6 @@ public class MemberService {
         targets.forEach(m -> m.changeStatus(Status.COMPLETED));
         return new MemberCompletionResponse(request.getTerm(), targets.size());
     }
-
-    // ── 동명이인 ─────────────────────────────────────────────────
 
     /**
      * 대상의 name_suffix를 정하고, suffix가 없던 동명이인에게도 생년월일로 부여한다.
@@ -320,8 +308,6 @@ public class MemberService {
     static String suffixOf(LocalDate birthDate) {
         return birthDate == null ? null : String.format("%02d", birthDate.getYear() % 100);
     }
-
-    // ── 공통 ─────────────────────────────────────────────────────
 
     private Map<Long, Admin> liveAdminsByMemberId(Collection<Long> memberIds) {
         if (memberIds.isEmpty()) {

@@ -48,7 +48,6 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class AdminService {
 
-    /** 운영진 목록 순서. team_name → 팀장 먼저 → track → name. 동률이면 id로 순서를 고정한다. 모두 enum 선언 순서다. */
     private static final Comparator<Admin> ACCOUNT_LIST_ORDER = Comparator
             .comparing(Admin::getTeamName)
             .thenComparing(Admin::isLeader, Comparator.reverseOrder())
@@ -66,10 +65,7 @@ public class AdminService {
     private final AdminPermissionOverrideRepository overrideRepository;
     private final ScopeGuard scopeGuard;
 
-    /**
-     * 주체를 안 받는다 — 대상 판정이 없는 행이라 2층({@code ADMIN_ACCOUNT_READ})에서 끝난다.
-     * HOST 계정은 그룹 리더 목록(ADMIN-09)을 공개하는 배포 단계까지 이 목록에 남는다.
-     */
+    /** HOST 계정은 그룹 리더 목록(ADMIN-09)을 공개하는 배포 단계까지 이 목록에 남는다. */
     public List<AdminAccountResponse> getAccounts() {
         List<Admin> admins = adminRepository.findAllByDeletedAtIsNullOrderByCreatedAtAsc();
         Map<Long, Member> members = membersById(admins);
@@ -126,16 +122,12 @@ public class AdminService {
         try {
             adminRepository.saveAndFlush(admin);
         } catch (DataIntegrityViolationException e) {
-            // 위 검사를 동시에 통과한 요청이 먼저 저장한 경우다. 어느 UNIQUE인지로 에러를 가른다.
+            // 위 검사를 동시에 통과한 요청이 먼저 저장한 경우다.
             throw new CustomException(duplicateErrorOf(e));
         }
         return new AdminIdResponse(admin.getId());
     }
 
-    /**
-     * admin_id·username·password·member_id·created_by는 그대로 두고 팀·역할·팀장 여부만 바꾼다.
-     * HOST 때 쓰던 override와 refresh token을 지워 새 팀의 기본 권한으로 다시 로그인하게 한다.
-     */
     private AdminIdResponse convertHostToOperator(Admin existing, AdminCreateRequest request) {
         if (existing.isOperator()) {
             throw new CustomException(ErrorCode.DUPLICATE_MEMBER_ACCOUNT);
@@ -159,7 +151,6 @@ public class AdminService {
         throw e;
     }
 
-    /** 액세스 토큰으로 정한 본인. 권한은 인증할 때 계산한 값을 그대로 쓰고, 표시 이름을 만들려고 회원만 읽는다. */
     public AdminMeResponse getMe(Admin currentAdmin, Set<Permission> currentPermissions) {
         return AdminMeResponse.of(currentAdmin, memberOf(currentAdmin), currentPermissions);
     }
@@ -167,17 +158,13 @@ public class AdminService {
     public AdminAccountResponse getAccount(Long id, Admin currentAdmin, Set<Permission> currentPermissions) {
         Admin admin = adminRepository.findByIdAndDeletedAtIsNull(id)
                 .orElseThrow(() -> new CustomException(ErrorCode.ADMIN_NOT_FOUND));
-        // 요청자가 보낸 값이 아니라 서버가 읽은 대상 role로 판정한다.
         scopeGuard.checkAccountRead(currentAdmin, currentPermissions, admin);
 
         return AdminAccountResponse.of(admin, memberOf(admin));
     }
 
     /**
-     * 운영진 계정의 팀과 팀장 여부를 바꾼다. 역할은 팀으로 정한다.
-     *
-     * <p>잠금 순서: 대상 admin을 잠그지 않고 member_id만 읽는다 → member {@code FOR SHARE} → 대상 admin
-     * {@code FOR UPDATE}. MASTER 변경을 거부하므로 활성 MASTER 수가 바뀌지 않아 활성 admin 전체를 잠그지 않는다.
+     * MASTER 변경을 거부하므로 활성 MASTER 수가 바뀌지 않아 활성 admin 전체를 잠그지 않는다.
      *
      * <p><b>READ COMMITTED로 실행한다.</b> 첫 읽기가 잠금 없는 조회라서, 기본 격리 수준(REPEATABLE READ)에서는
      * 이때 스냅숏이 고정된다. 그러면 대상 admin을 잠근 뒤 override·refresh token을 지울 때도 그사이 커밋된 커스텀 권한
@@ -188,7 +175,6 @@ public class AdminService {
     public AdminIdResponse updateAccount(Long id, AdminUpdateRequest request, Admin currentAdmin) {
         validateUpdateRequest(request);
 
-        // 본인 계정 판정은 DB 조회 전에 한다. 주체 자신의 현재 값과 비교한다.
         if (currentAdmin.getId().equals(id) && changesTeamOrLeader(currentAdmin, request)) {
             throw new CustomException(ErrorCode.CANNOT_MODIFY_OWN_ROLE);
         }
@@ -228,7 +214,6 @@ public class AdminService {
         return new AdminIdResponse(admin.getId());
     }
 
-    /** 생략과 명시적 null을 구분한다. 두 필드 모두 필수 항목이라 null로 지울 수 없다. */
     private static void validateUpdateRequest(AdminUpdateRequest request) {
         JsonNullable<Admin.TeamName> teamName = request.getTeamName();
         JsonNullable<Boolean> isLeader = request.getIsLeader();
@@ -249,13 +234,9 @@ public class AdminService {
                 || request.getIsLeader().orElse(admin.isLeader()) != admin.isLeader();
     }
 
-    /**
-     * 주체를 안 받는다 — 2층이 {@code ADMIN_ACCOUNT_CREATE_DELETE} 를 보고, 락아웃 검사는 대상만 본다.
-     * MASTER가 아닌 계정은 본인 계정도 삭제할 수 있다.
-     */
+    /** MASTER가 아닌 계정은 본인 계정도 삭제할 수 있다. */
     @Transactional
     public void deleteAccount(Long id) {
-        // 활성 MASTER 수는 집합에 걸린 조건이라 활성 계정 전체를 잠근다. 대상도 이 목록에서 꺼낸다.
         List<Admin> live = adminRepository.findAllLiveForUpdate();
         Admin admin = live.stream()
                 .filter(a -> a.getId().equals(id))
@@ -274,7 +255,6 @@ public class AdminService {
                               Set<Permission> currentPermissions) {
         Admin admin = adminRepository.findByIdAndDeletedAtIsNull(id)
                 .orElseThrow(() -> new CustomException(ErrorCode.ADMIN_NOT_FOUND));
-        // HOST_ACCOUNT_WRITE는 대상 role이 HOST일 때만 통하므로 대상을 읽은 뒤 판정한다.
         scopeGuard.checkPasswordWrite(currentAdmin, currentPermissions, admin);
 
         // 본인 비밀번호 변경에는 권한과 관계없이 현재 비밀번호를 요구한다. 액세스 토큰만 탈취해서는 바꿀 수 없게 한다.
@@ -292,7 +272,6 @@ public class AdminService {
         refreshTokenRepository.deleteByAccountTypeAndAccountId(AccountType.ADMIN, id);
     }
 
-    /** 그룹리더를 뺀 운영진 팀. 원본은 서버 enum이라 DB를 읽지 않는다. */
     public List<String> getTeams() {
         return Arrays.stream(Admin.TeamName.values())
                 .filter(t -> t != Admin.TeamName.그룹리더)
@@ -317,7 +296,10 @@ public class AdminService {
         }
     }
 
-    /** 계정별 권한 조정과 refresh token을 지운다. 다음 로그인부터 바뀐 기본 권한으로 인가한다. */
+    /**
+     * 계정별 권한 조정과 refresh token을 지운다. 권한은 요청마다 다시 계산하므로 바뀐 기본 권한은 바로 적용되고,
+     * refresh token은 바뀐 계정이 다시 로그인하게 하려고 지운다.
+     */
     private void clearPermissionState(Long adminId) {
         overrideRepository.deleteByAdminId(adminId);
         refreshTokenRepository.deleteByAccountTypeAndAccountId(AccountType.ADMIN, adminId);

@@ -79,7 +79,6 @@ public class AdminAccountResponse {
                 .build();
     }
 
-    /** 회원의 이름과 suffix로 만든다. 회원 연결 백필 전 계정은 계정의 이름이다. */
     static String displayName(Admin admin, Member member) {
         return member == null ? admin.getName() : member.getDisplayName();
     }

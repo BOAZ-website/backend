@@ -29,7 +29,6 @@ import java.util.Set;
  * 기본 권한 매트릭스 조회(ADMIN-10), 계정별 권한 조회(ADMIN-11)와 커스텀 권한 저장(ADMIN-12).
  *
  * <p>기본 권한의 원본은 서버 코드({@link DefaultPermissions})다. 매트릭스를 바꾸는 API는 두지 않는다.
- * 계정별 커스텀은 SUPER·TEAM 계정에만 적용한다({@link Admin#isPermissionCustomizable()}).
  */
 @Service
 @RequiredArgsConstructor
@@ -42,7 +41,6 @@ public class AdminPermissionService {
     private final EffectivePermissions effectivePermissions;
     private final ScopeGuard scopeGuard;
 
-    /** 유효한 역할·팀 조합만 role → team_name 선언 순서로 담는다. 없는 조합을 만들지 않는다. */
     public AdminPermissionDefaultsResponse getDefaults() {
         List<AdminPermissionDefaultsResponse.Combination> combinations = new ArrayList<>();
         for (Admin.Role role : Admin.Role.values()) {
@@ -122,7 +120,6 @@ public class AdminPermissionService {
         List<AdminPermissionOverride> overrides = admin.isPermissionCustomizable()
                 ? overrideRepository.findByAdminId(admin.getId())
                 : List.of();
-        // 서버 인가와 같은 계산을 쓴다.
         Set<Permission> effective = effectivePermissions.of(admin);
         return AdminPermissionResponse.of(admin, memberOf(admin),
                 DefaultPermissions.of(admin.getRole(), admin.getTeamName()), overrides, effective);

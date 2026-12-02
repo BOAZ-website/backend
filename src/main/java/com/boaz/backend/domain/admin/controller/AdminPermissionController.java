@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/admin")
 public class AdminPermissionController {
     // 2층 — permission 보유 여부만 본다. 대상 계정의 role·본인 여부는 3층 ScopeGuard 몫이다.
-    // 문자열 오타는 컴파일 타임에 안 잡힌다. AdminPermissionGridTest 가 사실상 컴파일러 역할을 한다.
+    // 권한 이름 문자열의 오타는 컴파일러가 잡지 못하고 AdminPermissionGridTest가 잡는다.
 
     private final AdminPermissionService adminPermissionService;
 

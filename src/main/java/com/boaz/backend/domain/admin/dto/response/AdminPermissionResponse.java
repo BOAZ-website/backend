@@ -65,7 +65,7 @@ public class AdminPermissionResponse {
     /**
      * @param member     계정 소유 회원. 회원 연결 백필 전 계정이면 null
      * @param base       역할·팀의 기본 권한
-     * @param overrides  계산에 적용한 override. MASTER·HOST는 빈 목록을 넘긴다
+     * @param overrides  계산에 적용한 override
      * @param effective  서버 인가와 같은 계산의 최종 권한
      */
     public static AdminPermissionResponse of(Admin admin, Member member, Collection<Permission> base,

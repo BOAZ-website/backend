@@ -128,13 +128,11 @@ public final class DefaultPermissions {
             TeamName.대외협력팀
     );
 
-    /** 표에 있는 조합인지 확인한다. 계정을 저장할 때 쓴다. */
     public static boolean isValidCombination(Role role, TeamName team) {
         return EXACT.containsKey(key(role, team))
                 || (role == Role.TEAM && TEAM_FALLBACK_TEAMS.contains(team));
     }
 
-    /** 기본 권한을 돌려준다. 표에 없는 조합이면 빈 집합이다. */
     public static Set<Permission> of(Role role, TeamName team) {
         Set<Permission> exact = EXACT.get(key(role, team));
         if (exact != null) {
