@@ -65,9 +65,11 @@ public class AdminService {
     private final AdminPermissionOverrideRepository overrideRepository;
     private final ScopeGuard scopeGuard;
 
-    /** HOST 계정은 그룹 리더 목록(ADMIN-09)을 공개하는 배포 단계까지 이 목록에 남는다. */
+    /** 운영진(MASTER·SUPER·TEAM) 계정만 돌려준다. HOST 계정은 그룹 리더 목록(ADMIN-09)에서 조회한다. */
     public List<AdminAccountResponse> getAccounts() {
-        List<Admin> admins = adminRepository.findAllByDeletedAtIsNullOrderByCreatedAtAsc();
+        List<Admin> admins = adminRepository.findAllByDeletedAtIsNullOrderByCreatedAtAsc().stream()
+                .filter(Admin::isOperator)
+                .toList();
         Map<Long, Member> members = membersById(admins);
         return admins.stream()
                 .sorted(ACCOUNT_LIST_ORDER)

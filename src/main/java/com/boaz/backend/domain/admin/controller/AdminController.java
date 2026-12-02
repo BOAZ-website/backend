@@ -56,7 +56,8 @@ public class AdminController {
     }
 
     @Operation(summary = "모든 계정 조회",
-            description = "ADMIN_ACCOUNT_READ 보유자만 호출 가능. 팀 → 팀장 먼저 → 부문 → 이름 순으로 정렬한 배열.")
+            description = "ADMIN_ACCOUNT_READ 보유자만 호출 가능. 운영진(MASTER·SUPER·TEAM) 계정만 반환하고 HOST 계정은 뺀다. "
+                    + "팀 → 팀장 먼저 → 부문 → 이름 순으로 정렬한 배열.")
     @PreAuthorize("hasAuthority('ADMIN_ACCOUNT_READ')")
     @GetMapping("/accounts")
     public ResponseEntity<ApiResponse<List<AdminAccountResponse>>> getAccounts() {

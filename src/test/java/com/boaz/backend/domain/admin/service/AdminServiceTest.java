@@ -197,26 +197,39 @@ class AdminServiceTest {
         }
 
         @Test
-        @DisplayName("TC-009 display_name은 회원 이름과 suffix를 붙이고, 회원 연결 전 계정은 계정 이름을 쓴다. HOST도 포함한다")
-        void displayNameAndHost() {
+        @DisplayName("TC-009 display_name은 회원 이름과 suffix를 붙이고, 회원 연결 전 계정은 계정 이름을 쓴다")
+        void displayName() {
             Admin linked = adminWith(1L, Admin.Role.TEAM, Track.ANALYSIS, "김민수", Admin.TeamName.기획팀, false, 100L);
             Admin unlinked = adminWith(2L, Admin.Role.TEAM, Track.ANALYSIS, "이보아즈", Admin.TeamName.기획팀);
-            Admin host = adminWith(3L, Admin.Role.HOST, Track.ANALYSIS, "박리더", Admin.TeamName.그룹리더, false, 101L);
-            when(adminRepository.findAllByDeletedAtIsNullOrderByCreatedAtAsc()).thenReturn(List.of(linked, unlinked, host));
-            when(memberRepository.findAllById(List.of(100L, 101L))).thenReturn(List.of(
-                    member(100L, "김민수", "98", Member.Status.ACTIVE),
-                    member(101L, "박리더", null, Member.Status.COMPLETED)));
+            when(adminRepository.findAllByDeletedAtIsNullOrderByCreatedAtAsc()).thenReturn(List.of(linked, unlinked));
+            when(memberRepository.findAllById(List.of(100L))).thenReturn(List.of(
+                    member(100L, "김민수", "98", Member.Status.ACTIVE)));
 
             List<AdminAccountResponse> result = adminService.getAccounts();
 
-            assertThat(result).extracting(AdminAccountResponse::getAdminId).containsExactly(1L, 2L, 3L);
+            assertThat(result).extracting(AdminAccountResponse::getAdminId).containsExactly(1L, 2L);
             assertThat(result.get(0).getDisplayName()).isEqualTo("김민수98");
             assertThat(result.get(0).getName()).isEqualTo("김민수");
             assertThat(result.get(0).getMemberId()).isEqualTo(100L);
             assertThat(result.get(1).getDisplayName()).isEqualTo("이보아즈");
             assertThat(result.get(1).getMemberId()).isNull();
-            assertThat(result.get(2).getRole()).isEqualTo("HOST");
-            assertThat(result.get(2).getIsLeader()).isFalse();
+        }
+
+        @Test
+        @DisplayName("TC-010 HOST 계정은 빼고 MASTER·SUPER·TEAM 계정만 반환한다. HOST 계정의 회원은 조회하지 않는다")
+        void excludesHost() {
+            Admin master = adminWith(1L, Admin.Role.MASTER, Track.ANALYSIS, "가", Admin.TeamName.서비스운영팀, true, 100L);
+            Admin rep = adminWith(2L, Admin.Role.SUPER, Track.ANALYSIS, "나", Admin.TeamName.대표진, false, 101L);
+            Admin team = adminWith(3L, Admin.Role.TEAM, Track.ANALYSIS, "다", Admin.TeamName.기획팀, false, 102L);
+            Admin host = adminWith(4L, Admin.Role.HOST, Track.ANALYSIS, "라", Admin.TeamName.그룹리더, false, 103L);
+            when(adminRepository.findAllByDeletedAtIsNullOrderByCreatedAtAsc())
+                    .thenReturn(List.of(master, rep, team, host));
+            when(memberRepository.findAllById(List.of(100L, 101L, 102L))).thenReturn(List.of());
+
+            List<AdminAccountResponse> result = adminService.getAccounts();
+
+            assertThat(result).extracting(AdminAccountResponse::getRole)
+                    .containsExactlyInAnyOrder("MASTER", "SUPER", "TEAM");
         }
     }
 
