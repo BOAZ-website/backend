@@ -277,6 +277,21 @@ class AdminControllerTest {
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.error_code").value("DUPLICATE_MEMBER_ACCOUNT"));
         }
+
+        @ParameterizedTest(name = "[{index}] \"{0}\"")
+        @ValueSource(strings = {"abcd", "abcdefghijklmnopqrst", "boaz_2026", "____", "1234"})
+        @DisplayName("TC-034 username 형식에 맞음(4자, 20자, 영문 소문자·숫자·_) → 201")
+        void validUsername(String username) throws Exception {
+            when(adminService.createAccount(any(), any())).thenReturn(new AdminIdResponse(13L));
+            String body = CREATE_BODY.replace("boaz_team2", username);
+
+            mockMvc.perform(post("/api/v1/admin/accounts")
+                            .with(authentication(adminAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.admin_id").value(13));
+        }
     }
 
     // ──────────────────────────────────────────────
