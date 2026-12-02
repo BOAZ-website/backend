@@ -2546,17 +2546,20 @@ class RecruitmentServiceTest {
         }
 
         @Test
-        @DisplayName("TC-007 metadata null 명시 전송 → 삭제")
-        void deleteMetadata() {
+        @DisplayName("TC-007 TABLE 질문에 type 없이 metadata null 명시 전송 → MISSING_PARAMETER, 기존 값 유지 (#230)")
+        void tableMetadataNullRejected() {
             Recruitment r = createActiveRecruitment();
             ApplicationQuestion q = createTableQuestion(1L, r, ApplicationQuestion.Category.ENGINEERING, 1, true);
+            String original = q.getMetadata();
             when(applicationQuestionRepository.findById(1L)).thenReturn(Optional.of(q));
             QuestionUpdateRequest req = new QuestionUpdateRequest();
             ReflectionTestUtils.setField(req, "metadata", JsonNullable.of(null));
 
-            recruitmentService.updateQuestion(1L, req);
-
-            assertThat(q.getMetadata()).isNull();
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(1L, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.MISSING_PARAMETER);
+            assertThat(q.getMetadata()).isEqualTo(original);
         }
 
         @Test
@@ -2573,6 +2576,74 @@ class RecruitmentServiceTest {
             recruitmentService.updateQuestion(1L, req);
 
             assertThat(q.getMetadata()).isEqualTo(original);
+        }
+
+        @Test
+        @DisplayName("TC-014 TEXT 질문에 type 없이 limit_length null 명시 전송 → MISSING_PARAMETER, 기존 값 유지 (#230)")
+        void textLimitNullRejected() {
+            Recruitment r = createActiveRecruitment();
+            ApplicationQuestion q = createTextQuestion(1L, r, ApplicationQuestion.Category.COMMON, 1, true);
+            when(applicationQuestionRepository.findById(1L)).thenReturn(Optional.of(q));
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "limitLength", JsonNullable.of(null));
+
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(1L, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.MISSING_PARAMETER);
+            assertThat(q.getLimitLength()).isEqualTo(500);
+        }
+
+        @Test
+        @DisplayName("TC-015 TABLE 질문에 type 없이 multiple이 boolean이 아닌 metadata → INVALID_INPUT_VALUE, 기존 값 유지 (#230)")
+        void tableMetadataInvalidMultipleRejected() throws Exception {
+            Recruitment r = createActiveRecruitment();
+            ApplicationQuestion q = createTableQuestion(1L, r, ApplicationQuestion.Category.ENGINEERING, 1, true);
+            String original = q.getMetadata();
+            when(applicationQuestionRepository.findById(1L)).thenReturn(Optional.of(q));
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "metadata", JsonNullable.of(
+                    objectMapper.readTree("{\"rows\":[\"A\"],\"columns\":[\"B\"],\"multiple\":\"yes\"}")));
+
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(1L, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(q.getMetadata()).isEqualTo(original);
+        }
+
+        @Test
+        @DisplayName("TC-016 TABLE 질문 label만 수정 → 성공, metadata 유지")
+        void tableLabelOnly() {
+            Recruitment r = createActiveRecruitment();
+            ApplicationQuestion q = createTableQuestion(1L, r, ApplicationQuestion.Category.ENGINEERING, 1, true);
+            String original = q.getMetadata();
+            when(applicationQuestionRepository.findById(1L)).thenReturn(Optional.of(q));
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "label", "엔지1");
+
+            recruitmentService.updateQuestion(1L, req);
+
+            assertThat(q.getLabel()).isEqualTo("엔지1");
+            assertThat(q.getMetadata()).isEqualTo(original);
+        }
+
+        @Test
+        @DisplayName("TC-017 TEXT→TABLE 변경인데 metadata null 명시 전송 → MISSING_PARAMETER, 기존 값 유지")
+        void changeTypeToTableNullMetadata() {
+            Recruitment r = createActiveRecruitment();
+            ApplicationQuestion q = createTextQuestion(1L, r, ApplicationQuestion.Category.COMMON, 1, true);
+            when(applicationQuestionRepository.findById(1L)).thenReturn(Optional.of(q));
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "type", ApplicationQuestion.Type.TABLE);
+            ReflectionTestUtils.setField(req, "metadata", JsonNullable.of(null));
+
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(1L, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.MISSING_PARAMETER);
+            assertThat(q.getType()).isEqualTo(ApplicationQuestion.Type.TEXT);
+            assertThat(q.getLimitLength()).isEqualTo(500);
         }
     }
 

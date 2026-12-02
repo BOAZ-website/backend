@@ -1022,6 +1022,119 @@ class RecruitmentIntegrationTest extends TestcontainersBase {
         }
 
         @Test
+        @DisplayName("REC-ADMIN-08 TC-018 TABLE 질문에 type 없이 metadata null → 400 MISSING_PARAMETER, DB metadata 유지 (#230)")
+        void updateTableMetadataNullRejected() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveTableQuestion(r, Category.COMMON, 1);
+            Long qid = q.getId();
+            em.flush();
+            em.clear();
+            String original = questionRepository.findById(qid).orElseThrow().getMetadata();
+            em.clear();
+
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "metadata", JsonNullable.of(null));
+
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(qid, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.MISSING_PARAMETER);
+            assertThat(ErrorCode.MISSING_PARAMETER.getHttpStatus().value()).isEqualTo(400);
+            em.flush();
+            em.clear();
+
+            ApplicationQuestion reloaded = questionRepository.findById(qid).orElseThrow();
+            assertThat(reloaded.getMetadata()).isNotNull().isEqualTo(original);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-08 TC-019 TEXT 질문에 type 없이 limit_length null → 400 MISSING_PARAMETER, DB limit_length 유지 (#230)")
+        void updateTextLimitNullRejected() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveQuestion(r, Category.COMMON, 1); // TEXT, limit 500
+            Long qid = q.getId();
+            em.flush();
+            em.clear();
+
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "limitLength", JsonNullable.of(null));
+
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(qid, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.MISSING_PARAMETER);
+            em.flush();
+            em.clear();
+
+            assertThat(questionRepository.findById(qid).orElseThrow().getLimitLength()).isEqualTo(500);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-08 TC-020 TABLE 질문 label만 수정 → 성공, metadata 유지")
+        void updateTableLabelOnly() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveTableQuestion(r, Category.COMMON, 1);
+            Long qid = q.getId();
+            em.flush();
+            em.clear();
+
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "label", "T1");
+
+            recruitmentService.updateQuestion(qid, req);
+            em.flush();
+            em.clear();
+
+            ApplicationQuestion reloaded = questionRepository.findById(qid).orElseThrow();
+            assertThat(reloaded.getLabel()).isEqualTo("T1");
+            assertThat(reloaded.getMetadata()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-07 TC-012 metadata null 수정 시도(거부) 후 어드민 질문 조회 → 정상 응답 (#230)")
+        void getAdminQuestionsAfterRejectedUpdate() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveTableQuestion(r, Category.COMMON, 1);
+            em.flush();
+            em.clear();
+
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "metadata", JsonNullable.of(null));
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(q.getId(), req))
+                    .isInstanceOf(CustomException.class);
+            em.flush();
+            em.clear();
+
+            List<QuestionResponse> result = recruitmentService.getAdminQuestions(r.getId());
+
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).getMetadata()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("REC-03 TC-017 metadata null 수정 시도(거부)와 label 수정 후 지원자 질문 조회 → 정상 응답 (#230)")
+        void getQuestionsAfterUpdates() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveTableQuestion(r, Category.COMMON, 1);
+            em.flush();
+            em.clear();
+
+            QuestionUpdateRequest rejected = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(rejected, "metadata", JsonNullable.of(null));
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(q.getId(), rejected))
+                    .isInstanceOf(CustomException.class);
+            QuestionUpdateRequest labelOnly = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(labelOnly, "label", "T1");
+            recruitmentService.updateQuestion(q.getId(), labelOnly);
+            em.flush();
+            em.clear();
+
+            List<QuestionResponse> result = recruitmentService.getQuestions(r.getId(), Track.ENGINEERING);
+
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).getLabel()).isEqualTo("T1");
+            assertThat(result.get(0).getMetadata()).isNotNull();
+        }
+
+        @Test
         @DisplayName("REC-ADMIN-09 TC-009 답변 없는 질문 → 삭제됨")
         void deleteQuestionNoAnswers() {
             Recruitment r = saveActiveRecruitment(27);

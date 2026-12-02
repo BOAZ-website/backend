@@ -849,6 +849,20 @@ class RecruitmentAdminControllerTest {
         }
 
         @Test
+        @DisplayName("TC-021 TABLE 질문 metadata null 수정 → 400 MISSING_PARAMETER (#230)")
+        void missingMetadata() throws Exception {
+            when(recruitmentService.updateQuestion(eq(1L), any()))
+                    .thenThrow(new CustomException(ErrorCode.MISSING_PARAMETER));
+
+            mockMvc.perform(patch("/api/v1/admin/recruitment/questions/1")
+                            .with(authentication(adminAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"metadata\":null}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("MISSING_PARAMETER"));
+        }
+
+        @Test
         @DisplayName("TC-011 [Security] 미인증 요청 → 401")
         void unauthorized() throws Exception {
             mockMvc.perform(patch("/api/v1/admin/recruitment/questions/1")
