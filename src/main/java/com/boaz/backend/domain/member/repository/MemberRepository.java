@@ -60,7 +60,8 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
 
     /**
      * 행이 없어도 REPEATABLE READ의 갭 잠금이 걸린다. 같은 이름을 동시에 등록하면 한쪽이 기다리거나 교착 상태로
-     * 실패하고, 두 건이 모두 suffix 없이 저장되지는 않는다.
+     * 실패하고, 두 건이 모두 suffix 없이 저장되지는 않는다. 교착 상태로 실패한 요청은 409
+     * {@code CONCURRENT_REQUEST_CONFLICT}로 응답한다({@code GlobalExceptionHandler}).
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT m FROM Member m"

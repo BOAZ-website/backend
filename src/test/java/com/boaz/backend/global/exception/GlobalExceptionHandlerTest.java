@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -56,6 +57,13 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/items/{id}")
         String item(@PathVariable Long id) {
             return "ok";
+        }
+
+        @GetMapping("/test/deadlock")
+        String deadlock() {
+            throw new CannotAcquireLockException("could not execute statement",
+                    new java.sql.SQLTransactionRollbackException(
+                            "Deadlock found when trying to get lock; try restarting transaction", "40001", 1213));
         }
 
         @GetMapping("/test/boom")
@@ -144,6 +152,20 @@ class GlobalExceptionHandlerTest {
         ILoggingEvent event = onlyEvent();
         assertThat(event.getLevel()).isEqualTo(Level.ERROR);
         assertThat(event.getThrowableProxy()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("잠금 실패(교착 상태·잠금 대기 시간 초과)는 409 CONCURRENT_REQUEST_CONFLICT·WARN, 스택 트레이스 없음")
+    void pessimistic_locking_failure_is_409_warn() throws Exception {
+        mockMvc.perform(get("/test/deadlock"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.errorCode").value("CONCURRENT_REQUEST_CONFLICT"));
+
+        ILoggingEvent event = onlyEvent();
+        assertThat(event.getLevel()).isEqualTo(Level.WARN);
+        assertThat(event.getThrowableProxy()).isNull();
+        assertThat(event.getFormattedMessage()).contains("CannotAcquireLockException").contains("Deadlock");
     }
 
     @Test

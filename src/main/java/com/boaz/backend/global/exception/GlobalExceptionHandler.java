@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -142,6 +143,28 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleAccessDenied(AccessDeniedException e) {
         ErrorCode errorCode = ErrorCode.ACCESS_DENIED;
         log.warn("AccessDeniedException: {}", e.getMessage());
+        return ResponseEntity
+                .status(errorCode.getHttpStatus())
+                .body(ApiResponse.error(
+                        errorCode.getHttpStatus().value(),
+                        errorCode.getCode(),
+                        errorCode.getMessage()
+                ));
+    }
+
+    /**
+     * 잠금을 기다리다 교착 상태(MySQL 1213)나 잠금 대기 시간 초과(1205)로 끝난 경우다. 예: 같은 기수·부문·이름의 회원을
+     * 동시에 등록하면 두 요청이 같은 빈 범위에 갭 잠금을 걸고 서로의 INSERT를 막아 한쪽이 교착 상태로 끝난다.
+     *
+     * <p>진 쪽 트랜잭션은 롤백되어 남은 변경이 없고, 다시 보내면 먼저 끝난 요청의 결과를 보고 처리된다. 서버 오류가 아니라
+     * 동시에 들어온 다른 요청과 겹친 것이므로 409로 응답하고 스택 트레이스 없이 WARN으로 남긴다.
+     */
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    public ResponseEntity<ApiResponse<Void>> handlePessimisticLockingFailure(PessimisticLockingFailureException e) {
+        ErrorCode errorCode = ErrorCode.CONCURRENT_REQUEST_CONFLICT;
+        // SQL 문은 바인딩 전 형태라 입력값이 없지만, 원인을 구분하는 데는 예외 종류와 DB 메시지면 충분하다.
+        log.warn("PessimisticLockingFailureException: type={}, cause={}",
+                e.getClass().getSimpleName(), e.getMostSpecificCause().getMessage());
         return ResponseEntity
                 .status(errorCode.getHttpStatus())
                 .body(ApiResponse.error(
