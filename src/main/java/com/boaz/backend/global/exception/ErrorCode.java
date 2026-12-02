@@ -35,6 +35,8 @@ public enum ErrorCode {
     INVALID_CURRENT_PASSWORD(HttpStatus.UNAUTHORIZED, "INVALID_CURRENT_PASSWORD", "현재 비밀번호가 올바르지 않습니다."),
     MEMBER_NOT_ACTIVE(HttpStatus.CONFLICT, "MEMBER_NOT_ACTIVE", "활동 중인 회원만 운영진 계정을 가질 수 있습니다."),
     DUPLICATE_MEMBER_ACCOUNT(HttpStatus.CONFLICT, "DUPLICATE_MEMBER_ACCOUNT", "이미 관리자 계정이 있는 회원입니다."),
+    // 401은 인증 실패에만 쓴다. 프론트엔드는 401에서 토큰 갱신을 시도한다.
+    INVALID_CURRENT_PASSWORD(HttpStatus.BAD_REQUEST, "INVALID_CURRENT_PASSWORD", "현재 비밀번호가 올바르지 않습니다."),
 
     // Member
     MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "MEMBER_NOT_FOUND", "해당 회원을 찾을 수 없습니다."),

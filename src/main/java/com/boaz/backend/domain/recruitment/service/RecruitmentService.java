@@ -57,6 +57,7 @@ import com.boaz.backend.global.security.authz.EffectivePermissions;
 import com.boaz.backend.global.security.authz.Permission;
 import com.boaz.backend.global.security.authz.ScopeGuard;
 import com.boaz.backend.global.util.S3Service;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -64,6 +65,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -90,6 +92,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -169,13 +172,10 @@ public class RecruitmentService {
             throw new CustomException(ErrorCode.QUESTIONS_NOT_FOUND);
         }
 
+        String trackName = resolveTrackDisplayName(track, recruitment);
         return questions.stream()
-            .map(question -> {
-                String content = question.getContent() != null
-                        ? question.getContent().replace("{Track}", track.getDisplayName())
-                        : null;
-                return QuestionResponse.from(question, content);
-            })
+            .map(question -> QuestionResponse.from(
+                    question, replaceTrackPlaceholder(question.getContent(), trackName)))
             .toList();
     }
 
@@ -1150,24 +1150,25 @@ public class RecruitmentService {
                                                         Set<Permission> permissions) {
         Applicant applicant = findApplicantForEval(applicantId);
         scopeGuard.checkTrack(currentAdmin, permissions, applicant.getTrack());
-        String trackName = applicant.getTrack() != null ? applicant.getTrack().getDisplayName() : null;
+        String trackName = resolveTrackDisplayName(applicant.getTrack(), applicant.getRecruitment());
 
         List<ApplicantAnswersResponse.AnswerDetailResponse> answers =
                 applicantAnswerRepository.findByApplicantIdWithQuestion(applicantId).stream()
                         .map(aa -> {
                             ApplicationQuestion q = aa.getQuestion();
-                            String content = q.getContent();
                             // 문항 내용의 {Track} 치환 (지원자가 보던 표기와 일치)
-                            if (content != null && trackName != null) {
-                                content = content.replace("{Track}", trackName);
-                            }
+                            String content = replaceTrackPlaceholder(q.getContent(), trackName);
                             return ApplicantAnswersResponse.AnswerDetailResponse.builder()
                                     .questionId(q.getId())
                                     .label(q.getLabel())
                                     .category(q.getCategory())
                                     .type(q.getType())
                                     .content(content)
+                                    .description(q.getDescription())
+                                    .limitLength(q.getType() == ApplicationQuestion.Type.TEXT ? q.getLimitLength() : null)
+                                    .metadata(toMetadataNode(q))
                                     .orderNum(q.getOrderNum())
+                                    .isRequired(q.getIsRequired())
                                     .answer(toAnswerNode(aa))
                                     .build();
                         })
@@ -1189,6 +1190,36 @@ public class RecruitmentService {
             }
         }
         return objectMapper.nullNode();
+    }
+
+    // TABLE 문항만 metadata(JSON) 반환, TEXT는 null. QuestionResponse와 같은 규칙이지만
+    // 비어 있거나 파싱 실패 시 예외 대신 null (평가 화면 전체가 500이 되는 것을 방지)
+    private JsonNode toMetadataNode(ApplicationQuestion q) {
+        if (q.getType() != ApplicationQuestion.Type.TABLE || q.getMetadata() == null) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(q.getMetadata());
+        } catch (JsonProcessingException e) {
+            // metadata 원문·지원자·답변은 남기지 않고 문항 ID만 기록
+            log.warn("문항 metadata 파싱 실패: questionId={}", q.getId());
+            return null;
+        }
+    }
+
+    private String resolveTrackDisplayName(Track track, Recruitment recruitment) {
+        if (track == null) {
+            return null;
+        }
+        Integer term = recruitment != null ? recruitment.getTerm() : null;
+        return track.getDisplayName(term);
+    }
+
+    private String replaceTrackPlaceholder(String content, String trackName) {
+        if (content == null || trackName == null) {
+            return content;
+        }
+        return content.replace("{Track}", trackName);
     }
 
     private void validateRecruitmentExists(Long recruitmentId) {
