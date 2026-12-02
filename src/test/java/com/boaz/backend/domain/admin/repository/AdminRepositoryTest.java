@@ -260,4 +260,72 @@ class AdminRepositoryTest extends TestcontainersBase {
             assertThat(found.isLeader()).isTrue();
         }
     }
+
+    @Nested
+    @DisplayName("회원으로 계정 조회")
+    class FindByMember {
+
+        private Long persistMember(String name) {
+            return em.persistAndFlush(Member.builder()
+                    .term(25).track(Track.ANALYSIS).name(name).status(Member.Status.ACTIVE)
+                    .build()).getId();
+        }
+
+        private Admin persistLinked(String username, Long memberId, boolean deleted) {
+            Admin admin = em.persistAndFlush(Admin.builder()
+                    .username(username).password("ENC").role(Admin.Role.HOST).name(username)
+                    .track(Track.ANALYSIS).term(25).teamName(Admin.TeamName.그룹리더)
+                    .memberId(memberId)
+                    .build());
+            if (deleted) {
+                admin.softDelete();
+                em.flush();
+            }
+            return admin;
+        }
+
+        @Test
+        @DisplayName("TC-013 findAllByMemberIdInAndDeletedAtIsNull: 요청한 회원의 삭제되지 않은 계정만 반환한다")
+        void liveAccountsOfMembers() {
+            Long withLive = persistMember("활성계정");
+            Long withDeletedOnly = persistMember("삭제계정");
+            Long notRequested = persistMember("요청밖");
+            persistLinked("old", withLive, true);
+            Admin live = persistLinked("live", withLive, false);
+            persistLinked("deleted", withDeletedOnly, true);
+            persistLinked("other", notRequested, false);
+            em.clear();
+
+            List<Admin> found = adminRepository.findAllByMemberIdInAndDeletedAtIsNull(
+                    List.of(withLive, withDeletedOnly));
+
+            assertThat(found).extracting(Admin::getId).containsExactly(live.getId());
+        }
+
+        @Test
+        @DisplayName("TC-014 findByMemberIdAndDeletedAtIsNull: 삭제되지 않은 계정은 반환하고, 삭제된 계정만 있으면 empty")
+        void liveAccountOfMember() {
+            Long withLive = persistMember("활성계정");
+            Long withDeletedOnly = persistMember("삭제계정");
+            Admin live = persistLinked("live", withLive, false);
+            persistLinked("deleted", withDeletedOnly, true);
+            em.clear();
+
+            assertThat(adminRepository.findByMemberIdAndDeletedAtIsNull(withLive))
+                    .map(Admin::getId).contains(live.getId());
+            assertThat(adminRepository.findByMemberIdAndDeletedAtIsNull(withDeletedOnly)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("MEM-04 TC-007 existsByMemberId: 삭제된 계정만 있어도 true, 계정이 없으면 false")
+        void existsIncludingDeleted() {
+            Long withDeletedOnly = persistMember("삭제계정");
+            Long withoutAccount = persistMember("계정없음");
+            persistLinked("deleted", withDeletedOnly, true);
+            em.clear();
+
+            assertThat(adminRepository.existsByMemberId(withDeletedOnly)).isTrue();
+            assertThat(adminRepository.existsByMemberId(withoutAccount)).isFalse();
+        }
+    }
 }

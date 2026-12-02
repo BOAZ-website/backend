@@ -89,4 +89,38 @@ public class Member extends BaseEntity {
         this.sourceUserId = sourceUserId;
         this.status = status;
     }
+
+    public String getDisplayName() {
+        return nameSuffix == null ? name : name + nameSuffix;
+    }
+
+    public void correctIdentity(String name, Integer term, Track track) {
+        this.name = name;
+        this.term = term;
+        this.track = track;
+    }
+
+    public void changeStatus(Status status) {
+        this.status = status;
+    }
+
+    public void updateProfile(String phone, String email, LocalDate birthDate, String university, String major) {
+        this.phone = phone;
+        this.email = email;
+        this.birthDate = birthDate;
+        this.university = university;
+        this.major = major;
+    }
+
+    public void assignNameSuffix(String nameSuffix) {
+        this.nameSuffix = nameSuffix;
+    }
+
+    public void softDelete() {
+        this.deletedAt = LocalDateTime.now();
+    }
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
 }

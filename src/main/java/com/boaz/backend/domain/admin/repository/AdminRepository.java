@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -19,6 +20,14 @@ public interface AdminRepository extends JpaRepository<Admin, Long> {
     List<Admin> findAllByDeletedAtIsNullOrderByCreatedAtAsc();
 
     Optional<Admin> findByIdAndDeletedAtIsNull(Long id);
+
+    /** 회원당 최대 하나다({@code uk_admin_live_member}). */
+    List<Admin> findAllByMemberIdInAndDeletedAtIsNull(Collection<Long> memberIds);
+
+    Optional<Admin> findByMemberIdAndDeletedAtIsNull(Long memberId);
+
+    /** 삭제된 계정도 포함한다. */
+    boolean existsByMemberId(Long memberId);
     
     /**
      * 살아 있는 계정 전원을 <b>잠그면서</b> 읽는다 ({@code SELECT ... FOR UPDATE}).

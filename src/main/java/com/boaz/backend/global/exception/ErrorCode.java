@@ -31,10 +31,31 @@ public enum ErrorCode {
     // 락아웃 방지. 기준은 계정 생성 권한이다 — 셋 중 유일하게 무에서 복구가 되는 권한이라서다.
     LAST_ACCOUNT_MANAGER(HttpStatus.BAD_REQUEST, "LAST_ACCOUNT_MANAGER",
             "계정 생성 권한을 가진 마지막 계정입니다. 권한을 가진 계정을 먼저 만든 뒤 다시 시도해 주세요."),
-    INVALID_CURRENT_PASSWORD(HttpStatus.UNAUTHORIZED, "INVALID_CURRENT_PASSWORD", "현재 비밀번호가 올바르지 않습니다."),
+    // 401은 인증 실패에만 쓴다. 프론트엔드는 401에서 토큰 갱신을 시도한다.
+    INVALID_CURRENT_PASSWORD(HttpStatus.BAD_REQUEST, "INVALID_CURRENT_PASSWORD", "현재 비밀번호가 올바르지 않습니다."),
     // 권한 매트릭스에 없는 (role, 소속) 조합. 저장되면 어느 열에도 해당하지 않는 계정이 생긴다.
     INVALID_ROLE_TEAM_COMBINATION(HttpStatus.BAD_REQUEST, "INVALID_ROLE_TEAM_COMBINATION",
             "권한 체계에 없는 역할과 소속의 조합입니다."),
+
+    // Member
+    MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "MEMBER_NOT_FOUND", "해당 회원을 찾을 수 없습니다."),
+    OPTIMISTIC_LOCK_CONFLICT(HttpStatus.CONFLICT, "OPTIMISTIC_LOCK_CONFLICT",
+            "다른 사용자가 먼저 수정했습니다. 최신 정보를 다시 불러와 주세요."),
+    MEMBER_IDENTITY_LOCKED(HttpStatus.CONFLICT, "MEMBER_IDENTITY_LOCKED",
+            "활동 중인 회원의 이름·기수·부문은 수정할 수 없습니다. 서비스운영팀에 정정을 요청해 주세요."),
+    MEMBER_HAS_OPERATOR_ADMIN(HttpStatus.CONFLICT, "MEMBER_HAS_OPERATOR_ADMIN",
+            "운영진 계정이 있는 회원은 수료/미수료로 변경할 수 없습니다. 운영진 계정을 먼저 삭제해 주세요."),
+    MEMBER_HAS_ACTIVE_ADMIN(HttpStatus.CONFLICT, "MEMBER_HAS_ACTIVE_ADMIN",
+            "운영진 또는 HOST 계정이 있는 회원은 탈퇴/제명으로 변경할 수 없습니다. 계정을 먼저 삭제해 주세요."),
+    MEMBER_NAME_CONFLICT(HttpStatus.CONFLICT, "MEMBER_NAME_CONFLICT",
+            "같은 기수·부문에 이름이 같은 회원이 있어 구분할 수 없습니다. 생년월일을 확인해 주세요."),
+    MEMBER_IS_GROUP_LEADER(HttpStatus.CONFLICT, "MEMBER_IS_GROUP_LEADER",
+            "현재 그룹 리더인 회원은 탈퇴/제명으로 변경할 수 없습니다. 출결 화면에서 리더를 먼저 변경해 주세요."),
+    MEMBER_HAS_ENROLLMENTS(HttpStatus.CONFLICT, "MEMBER_HAS_ENROLLMENTS",
+            "반기 등록이 있는 회원은 삭제할 수 없습니다. 출결 화면에서 반기 등록을 먼저 취소해 주세요."),
+    MEMBER_HAS_ADMIN_REFERENCES(HttpStatus.CONFLICT, "MEMBER_HAS_ADMIN_REFERENCES",
+            "관리자 계정을 가진 적이 있는 회원은 삭제할 수 없습니다."),
+    MEMBER_NO_ACTIVE_IN_TERM(HttpStatus.CONFLICT, "MEMBER_NO_ACTIVE_IN_TERM", "해당 기수에 활동 중인 회원이 없습니다."),
 
     // Recruitment
     DUPLICATE_TERM(HttpStatus.CONFLICT, "DUPLICATE_TERM", "이미 존재하는 기수입니다."),
