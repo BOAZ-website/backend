@@ -2020,6 +2020,22 @@ class RecruitmentServiceTest {
                     .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
             verify(recruitmentRepository, never()).save(any());
         }
+
+        @Test
+        @DisplayName("TC-017 다른 공고와 기간 겹침 → RECRUITMENT_PERIOD_OVERLAP, 저장 안 함 (#230)")
+        void periodOverlap() {
+            LocalDateTime start = LocalDateTime.now().plusDays(1);
+            LocalDateTime end = LocalDateTime.now().plusDays(15);
+            RecruitmentCreateRequest req = buildCreateRecruitmentReq(28, start, end, null);
+            when(recruitmentRepository.existsByTerm(28)).thenReturn(false);
+            when(recruitmentRepository.existsOverlappingPeriod(start, end)).thenReturn(true);
+
+            assertThatThrownBy(() -> recruitmentService.createRecruitment(req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+            verify(recruitmentRepository, never()).save(any());
+        }
     }
 
     // ══════════════════════════════════════════════
@@ -2127,6 +2143,25 @@ class RecruitmentServiceTest {
                     .isInstanceOf(CustomException.class)
                     .extracting(e -> ((CustomException) e).getErrorCode())
                     .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        }
+
+        @Test
+        @DisplayName("TC-014 end_date만 수정 → 기존 start_date와 합친 기간으로 겹침 검사, 겹치면 RECRUITMENT_PERIOD_OVERLAP (#230)")
+        void periodOverlapWithResolvedPeriod() {
+            Recruitment r = createActiveRecruitment(); // id 1
+            LocalDateTime originalStart = r.getStartDate();
+            LocalDateTime originalEnd = r.getEndDate();
+            when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(r));
+            LocalDateTime newEnd = LocalDateTime.now().plusDays(20);
+            when(recruitmentRepository.existsOverlappingPeriodExcluding(originalStart, newEnd, 1L)).thenReturn(true);
+            RecruitmentUpdateRequest req = new RecruitmentUpdateRequest();
+            ReflectionTestUtils.setField(req, "endDate", newEnd);
+
+            assertThatThrownBy(() -> recruitmentService.updateRecruitment(1L, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+            assertThat(r.getEndDate()).isEqualTo(originalEnd);
         }
     }
 

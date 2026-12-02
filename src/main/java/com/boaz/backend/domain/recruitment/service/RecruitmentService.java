@@ -688,6 +688,10 @@ public class RecruitmentService {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
 
+        if (recruitmentRepository.existsOverlappingPeriod(request.getStartDate(), request.getEndDate())) {
+            throw new CustomException(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+        }
+
         String scheduleJson;
         try {
             scheduleJson = objectMapper.writeValueAsString(request.getSchedule());
@@ -723,6 +727,10 @@ public class RecruitmentService {
         LocalDateTime resolvedEnd = request.getEndDate() != null ? request.getEndDate() : recruitment.getEndDate();
         if (!resolvedEnd.isAfter(resolvedStart)) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+
+        if (recruitmentRepository.existsOverlappingPeriodExcluding(resolvedStart, resolvedEnd, id)) {
+            throw new CustomException(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
         }
 
         String scheduleJson = null;

@@ -872,6 +872,124 @@ class RecruitmentIntegrationTest extends TestcontainersBase {
             assertThat(recruitmentRepository.findById(id).orElseThrow().getBrochureUrl()).isNull();
         }
 
+        // 기간 겹침 검사 (#230). 기준 시각은 초 단위로 맞춰 경계를 정확히 비교한다.
+        private Recruitment saveRecruitment(int term, LocalDateTime start, LocalDateTime end) {
+            return recruitmentRepository.save(Recruitment.create(term, start, end, "{}", null));
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-03 TC-018 기존 공고와 기간이 겹치는 공고 등록 → 400 RECRUITMENT_PERIOD_OVERLAP, 저장 안 함")
+        void createOverlapRejected() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            saveRecruitment(28, base, base.plusDays(14));
+            em.flush();
+            em.clear();
+
+            RecruitmentCreateRequest req = buildCreateReq(29, base.plusDays(7), base.plusDays(21), null);
+
+            assertThatThrownBy(() -> recruitmentService.createRecruitment(req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+            assertThat(ErrorCode.RECRUITMENT_PERIOD_OVERLAP.getHttpStatus().value()).isEqualTo(400);
+            assertThat(recruitmentRepository.findByTerm(29)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-03 TC-019 경계 맞닿음(새 시작 = 기존 마감) → RECRUITMENT_PERIOD_OVERLAP (그 시각에 findActiveRecruitment가 2건이 되므로)")
+        void createTouchingBoundaryRejected() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            LocalDateTime existingEnd = base.plusDays(14);
+            saveRecruitment(28, base, existingEnd);
+            em.flush();
+            em.clear();
+
+            RecruitmentCreateRequest req = buildCreateReq(29, existingEnd, existingEnd.plusDays(14), null);
+
+            assertThatThrownBy(() -> recruitmentService.createRecruitment(req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-03 TC-020 기존 마감 1초 뒤 시작 → 등록 성공, 두 경계 시각 모두 findActiveRecruitment 1건")
+        void createOneSecondAfterAllowed() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            LocalDateTime existingEnd = base.plusDays(14);
+            saveRecruitment(28, base, existingEnd);
+            em.flush();
+            em.clear();
+
+            LocalDateTime newStart = existingEnd.plusSeconds(1);
+            recruitmentService.createRecruitment(buildCreateReq(29, newStart, newStart.plusDays(14), null));
+            em.flush();
+            em.clear();
+
+            assertThat(recruitmentRepository.findByTerm(29)).isPresent();
+            assertThat(recruitmentRepository.findActiveRecruitment(existingEnd))
+                    .get().extracting(Recruitment::getTerm).isEqualTo(28);
+            assertThat(recruitmentRepository.findActiveRecruitment(newStart))
+                    .get().extracting(Recruitment::getTerm).isEqualTo(29);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-04 TC-015 자기 자신만 있는 상태에서 기간 수정 → 겹침으로 보지 않고 성공")
+        void updateSelfOnlyAllowed() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            Recruitment r = saveRecruitment(28, base, base.plusDays(14));
+            Long id = r.getId();
+            em.flush();
+            em.clear();
+
+            LocalDateTime newEnd = base.plusDays(20);
+            RecruitmentUpdateRequest req = new RecruitmentUpdateRequest();
+            ReflectionTestUtils.setField(req, "startDate", base.plusDays(1));
+            ReflectionTestUtils.setField(req, "endDate", newEnd);
+
+            recruitmentService.updateRecruitment(id, req);
+            em.flush();
+            em.clear();
+
+            assertThat(recruitmentRepository.findById(id).orElseThrow().getEndDate()).isEqualTo(newEnd);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-04 TC-016 end_date를 다른 공고 기간까지 연장 → 400 RECRUITMENT_PERIOD_OVERLAP, DB 변경 없음")
+        void updateOverlapRejected() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            Recruitment first = saveRecruitment(28, base, base.plusDays(14));
+            saveRecruitment(29, base.plusDays(30), base.plusDays(44));
+            Long id = first.getId();
+            em.flush();
+            em.clear();
+
+            RecruitmentUpdateRequest req = new RecruitmentUpdateRequest();
+            ReflectionTestUtils.setField(req, "endDate", base.plusDays(30)); // 다음 공고 시작과 맞닿음
+
+            assertThatThrownBy(() -> recruitmentService.updateRecruitment(id, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+            em.clear();
+            assertThat(recruitmentRepository.findById(id).orElseThrow().getEndDate()).isEqualTo(base.plusDays(14));
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-04 TC-017 start_date만 보내도 기존 end_date와 합친 기간으로 검사 → 겹치면 RECRUITMENT_PERIOD_OVERLAP")
+        void updatePartialStartOverlapRejected() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            saveRecruitment(28, base, base.plusDays(14));
+            Recruitment second = saveRecruitment(29, base.plusDays(30), base.plusDays(44));
+            Long id = second.getId();
+            em.flush();
+            em.clear();
+
+            RecruitmentUpdateRequest req = new RecruitmentUpdateRequest();
+            ReflectionTestUtils.setField(req, "startDate", base.plusDays(10)); // 기존 end(base+44)와 합치면 28기와 겹침
+
+            assertThatThrownBy(() -> recruitmentService.updateRecruitment(id, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+        }
+
         @Test
         @DisplayName("REC-ADMIN-05 TC-009 연관 데이터 없는 공고 → 삭제됨")
         void deleteNoRefs() {
