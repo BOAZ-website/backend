@@ -95,7 +95,7 @@ class DefaultPermissionsTest {
 
             assertThat(actual).containsExactlyInAnyOrder(
                     ADMIN_ACCOUNT_READ, ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_SELF_WRITE,
-                    ADMIN_PERMISSION_READ, ADMIN_PERMISSION_WRITE, AUDIT_LOG_READ,
+                    ADMIN_PERMISSION_READ, AUDIT_LOG_READ,
                     CONTENT_WRITE,
                     RECRUITMENT_NOTICE_READ, RECRUITMENT_NOTICE_WRITE, APPLICANT_CSV_READ,
                     APPLICATION_DELETE_ALL, PRE_NOTIFICATION_READ, PRE_NOTIFICATION_DELETE,
@@ -104,6 +104,7 @@ class DefaultPermissionsTest {
                     MEMBER_ALL_READ, MEMBER_ALL_WRITE, MEMBER_ACTIVE_READ, MEMBER_ACTIVE_WRITE);
 
             assertThat(actual).noneMatch(p -> p.name().startsWith("ATTENDANCE_"));
+            assertThat(actual).doesNotContain(ADMIN_PERMISSION_WRITE);
         }
 
         @Test
@@ -137,6 +138,19 @@ class DefaultPermissionsTest {
             assertThat(actual).containsExactly(ADMIN_ACCOUNT_SELF_WRITE);
             // 매트릭스 "본인 계정 정보 조회 (R)" HOST = X
             assertThat(actual).doesNotContain(ADMIN_ACCOUNT_SELF_READ);
+        }
+
+        @Test
+        @DisplayName("TC-017 계정별 권한 부여(ADMIN_PERMISSION_WRITE)는 (MASTER, 서비스운영팀)만 기본으로 갖는다")
+        void onlyMasterHasPermissionWrite() {
+            for (Role role : Role.values()) {
+                for (TeamName teamName : TeamName.values()) {
+                    boolean expected = role == Role.MASTER && teamName == TeamName.서비스운영팀;
+                    assertThat(DefaultPermissions.of(role, teamName).contains(ADMIN_PERMISSION_WRITE))
+                            .as("(%s, %s)", role, teamName)
+                            .isEqualTo(expected);
+                }
+            }
         }
     }
 

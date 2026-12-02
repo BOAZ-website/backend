@@ -84,7 +84,7 @@ public final class DefaultPermissions {
             // 서비스운영팀 (TEAM)
             key(Role.TEAM, TeamName.서비스운영팀), set(
                     ADMIN_ACCOUNT_READ, ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_SELF_WRITE,
-                    ADMIN_PERMISSION_READ, ADMIN_PERMISSION_WRITE, AUDIT_LOG_READ,
+                    ADMIN_PERMISSION_READ, AUDIT_LOG_READ,
                     CONTENT_WRITE,
                     RECRUITMENT_NOTICE_READ, RECRUITMENT_NOTICE_WRITE, APPLICANT_CSV_READ,
                     APPLICATION_DELETE_ALL, PRE_NOTIFICATION_READ, PRE_NOTIFICATION_DELETE,

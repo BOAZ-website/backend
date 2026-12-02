@@ -157,7 +157,7 @@ class AdminPermissionGridTest {
             "(MASTER,서비스운영팀)      O     O    O    O    O    O    O    O    O    O    O",
             "(SUPER,대표진)            X     O    O    O    X    X    O    O    O    O    X",
             "(SUPER,차기대표진)         X     O    O    O    X    X    O    O    O    O    X",
-            "(TEAM,서비스운영팀)        X     O    O    O    X    X    O    O    O    O    O",
+            "(TEAM,서비스운영팀)        X     O    O    O    X    X    O    O    O    O    X",
             "(TEAM,운영지원팀)          X     X    O    O    X    X    O    O    O    O    X",
             "(TEAM,기획팀)폴백          X     X    O    O    X    X    O    O    O    X    X",
             "(HOST,그룹리더)           X     X    O    X    X    X    O    O    O    X    X",
