@@ -1,6 +1,7 @@
 package com.boaz.backend.global.security.authz;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.member.entity.Member.Status;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
@@ -249,6 +250,86 @@ class ScopeGuardTest {
             assertThatThrownBy(() -> scopeGuard.checkTrack(rep, permissions, Track.ENGINEERING))
                     .isInstanceOf(CustomException.class)
                     .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    @Nested
+    @DisplayName("축 ④ 대상 회원 상태 — checkMemberRead")
+    class CheckMemberRead {
+
+        @Test
+        @DisplayName("TC-021 ACTIVE만 조회하면 활동 기수 조회 권한으로 통과한다")
+        void activeOnlyWithActiveRead() {
+            assertThatCode(() -> scopeGuard.checkMemberRead(Set.of(MEMBER_ACTIVE_READ), Set.of(Status.ACTIVE)))
+                    .doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("TC-022 ACTIVE가 아닌 상태가 하나라도 있으면 활동 기수 조회 권한만으로는 거부된다")
+        void nonActiveWithActiveReadDenied() {
+            assertThatThrownBy(() -> scopeGuard.checkMemberRead(
+                    Set.of(MEMBER_ACTIVE_READ), Set.of(Status.ACTIVE, Status.COMPLETED)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-023 전체 기수 조회 권한은 ACTIVE만 조회할 때도 통과한다")
+        void allReadCoversActive() {
+            assertThatCode(() -> scopeGuard.checkMemberRead(Set.of(MEMBER_ALL_READ), Set.of(Status.ACTIVE)))
+                    .doesNotThrowAnyException();
+            assertThatCode(() -> scopeGuard.checkMemberRead(Set.of(MEMBER_ALL_READ), Set.of(Status.EXPELLED)))
+                    .doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("TC-024 쓰기 권한으로는 조회 범위가 열리지 않는다")
+        void writeDoesNotOpenRead() {
+            assertThatThrownBy(() -> scopeGuard.checkMemberRead(
+                    Set.of(MEMBER_ACTIVE_WRITE, MEMBER_ALL_WRITE), Set.of(Status.ACTIVE)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    @Nested
+    @DisplayName("축 ④ 대상 회원 상태 — checkMemberWrite")
+    class CheckMemberWrite {
+
+        @Test
+        @DisplayName("TC-025 관련 상태에 ACTIVE가 있으면 활동 기수 관리 권한이 필요하다")
+        void activeNeedsActiveWrite() {
+            assertThatCode(() -> scopeGuard.checkMemberWrite(
+                    Set.of(MEMBER_ACTIVE_WRITE), Set.of(Status.ACTIVE, Status.WITHDRAWN)))
+                    .doesNotThrowAnyException();
+            assertThatThrownBy(() -> scopeGuard.checkMemberWrite(
+                    Set.of(MEMBER_ALL_WRITE), Set.of(Status.ACTIVE, Status.WITHDRAWN)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-026 관련 상태가 모두 ACTIVE가 아니면 전체 기수 관리 권한이 필요하다")
+        void nonActiveNeedsAllWrite() {
+            assertThatCode(() -> scopeGuard.checkMemberWrite(
+                    Set.of(MEMBER_ALL_WRITE), Set.of(Status.COMPLETED, Status.WITHDRAWN)))
+                    .doesNotThrowAnyException();
+            assertThatThrownBy(() -> scopeGuard.checkMemberWrite(
+                    Set.of(MEMBER_ACTIVE_WRITE), Set.of(Status.COMPLETED)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-027 (SUPER, 대표진)은 전체 기수 관리만 있어 ACTIVE 회원 등록이 거부되고 수료 회원 등록은 통과한다")
+        void representativeDefaultSet() {
+            Set<Permission> permissions = DefaultPermissions.of(Admin.Role.SUPER, Admin.TeamName.대표진);
+
+            assertThatThrownBy(() -> scopeGuard.checkMemberWrite(permissions, Set.of(Status.ACTIVE)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            assertThatCode(() -> scopeGuard.checkMemberWrite(permissions, Set.of(Status.COMPLETED)))
+                    .doesNotThrowAnyException();
         }
     }
 }

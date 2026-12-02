@@ -1,11 +1,13 @@
 package com.boaz.backend.global.security.authz;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
 import java.util.Set;
 
 /**
@@ -25,13 +27,14 @@ import java.util.Set;
  * <p>인자는 {@code AdminUserDetails}가 아니라 {@code Set<Permission>}이다. 3층 판정에 필요한 것은
  * 권한 집합뿐이고, 이 클래스가 Spring Security의 principal 타입을 알 이유가 없다.
  *
- * <p>판정 축은 셋인데 이 클래스가 갖는 것은 둘이다.
+ * <p>판정 축은 넷인데 이 클래스가 갖는 것은 셋이다.
  * <ul>
  *   <li>축 ① 부문 — {@link #checkTrack}</li>
  *   <li>축 ② 담당 그룹 — <b>이번 범위 밖.</b> {@code admin_group_leader ⋈ activity_group}으로 그룹 타입까지
  *       확인하고 주차 경과 조건이 딸리는 판정인데, 출결 도메인과 {@code activity_group}이 아직 없어 호출부가
  *       없다 </li>
  *   <li>축 ③ 본인 — {@link #checkAccountWrite}</li>
+ *   <li>축 ④ 대상 회원 상태: {@link #checkMemberRead}, {@link #checkMemberWrite}</li>
  * </ul>
  */
 @Component
@@ -81,6 +84,34 @@ public class ScopeGuard {
             return;
         }
         if (!admin.getId().equals(targetAdminId)) {
+            throw new CustomException(ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    /**
+     * 축 ④ 동아리원 조회.
+     *
+     * @param statuses 목록 조회는 요청한 status들, 단건 조회는 대상 회원의 status 하나
+     */
+    public void checkMemberRead(Set<Permission> permissions, Collection<Member.Status> statuses) {
+        if (permissions.contains(Permission.MEMBER_ALL_READ)) {
+            return;
+        }
+        boolean activeOnly = statuses.stream().allMatch(status -> status == Member.Status.ACTIVE);
+        if (!activeOnly || !permissions.contains(Permission.MEMBER_ACTIVE_READ)) {
+            throw new CustomException(ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    /**
+     * 축 ④ 동아리원 등록, 수정, 삭제. 조회와 달리 전체 기수 관리 권한이 활동 기수 관리 권한을 포함하지 않는다.
+     *
+     * @param statuses 등록은 요청 status, 수정은 변경 전과 후 status, 삭제는 대상 status
+     */
+    public void checkMemberWrite(Set<Permission> permissions, Collection<Member.Status> statuses) {
+        boolean touchesActive = statuses.stream().anyMatch(status -> status == Member.Status.ACTIVE);
+        Permission required = touchesActive ? Permission.MEMBER_ACTIVE_WRITE : Permission.MEMBER_ALL_WRITE;
+        if (!permissions.contains(required)) {
             throw new CustomException(ErrorCode.ACCESS_DENIED);
         }
     }

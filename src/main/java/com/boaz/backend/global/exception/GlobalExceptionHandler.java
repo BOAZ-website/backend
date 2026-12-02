@@ -1,6 +1,7 @@
 package com.boaz.backend.global.exception;
 
 import com.boaz.backend.global.common.ApiResponse;
+import com.boaz.backend.global.common.BaseRequest;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 
@@ -94,6 +95,8 @@ public class GlobalExceptionHandler {
                 message = String.format("'%s' 필드의 값이 유효하지 않습니다. (입력값: %s)", 
                                         fieldName, ife.getValue());
                 }
+        } else if (e.getMostSpecificCause() instanceof BaseRequest.UnknownFieldException ufe) {
+            message = String.format("'%s'는 요청에 없는 필드입니다.", ufe.getFieldName());
         }
 
         // 예외 메시지에 입력값이 들어 있어 남기지 않는다. 필드 이름과 원인 예외 종류만 남긴다.

@@ -36,6 +36,26 @@ public enum ErrorCode {
     INVALID_ROLE_TEAM_COMBINATION(HttpStatus.BAD_REQUEST, "INVALID_ROLE_TEAM_COMBINATION",
             "권한 체계에 없는 역할과 소속의 조합입니다."),
 
+    // Member
+    MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "MEMBER_NOT_FOUND", "해당 회원을 찾을 수 없습니다."),
+    OPTIMISTIC_LOCK_CONFLICT(HttpStatus.CONFLICT, "OPTIMISTIC_LOCK_CONFLICT",
+            "다른 사용자가 먼저 수정했습니다. 최신 정보를 다시 불러와 주세요."),
+    MEMBER_IDENTITY_LOCKED(HttpStatus.CONFLICT, "MEMBER_IDENTITY_LOCKED",
+            "활동 중인 회원의 이름·기수·부문은 수정할 수 없습니다. 서비스운영팀에 정정을 요청해 주세요."),
+    MEMBER_HAS_OPERATOR_ADMIN(HttpStatus.CONFLICT, "MEMBER_HAS_OPERATOR_ADMIN",
+            "운영진 계정이 있는 회원은 수료/미수료로 변경할 수 없습니다. 운영진 계정을 먼저 삭제해 주세요."),
+    MEMBER_HAS_ACTIVE_ADMIN(HttpStatus.CONFLICT, "MEMBER_HAS_ACTIVE_ADMIN",
+            "운영진 또는 HOST 계정이 있는 회원은 탈퇴/제명으로 변경할 수 없습니다. 계정을 먼저 삭제해 주세요."),
+    MEMBER_NAME_CONFLICT(HttpStatus.CONFLICT, "MEMBER_NAME_CONFLICT",
+            "같은 기수·부문에 이름이 같은 회원이 있어 구분할 수 없습니다. 생년월일을 확인해 주세요."),
+    MEMBER_IS_GROUP_LEADER(HttpStatus.CONFLICT, "MEMBER_IS_GROUP_LEADER",
+            "현재 그룹 리더인 회원은 탈퇴/제명으로 변경할 수 없습니다. 출결 화면에서 리더를 먼저 변경해 주세요."),
+    MEMBER_HAS_ENROLLMENTS(HttpStatus.CONFLICT, "MEMBER_HAS_ENROLLMENTS",
+            "반기 등록이 있는 회원은 삭제할 수 없습니다. 출결 화면에서 반기 등록을 먼저 취소해 주세요."),
+    MEMBER_HAS_ADMIN_REFERENCES(HttpStatus.CONFLICT, "MEMBER_HAS_ADMIN_REFERENCES",
+            "관리자 계정을 가진 적이 있는 회원은 삭제할 수 없습니다."),
+    MEMBER_NO_ACTIVE_IN_TERM(HttpStatus.CONFLICT, "MEMBER_NO_ACTIVE_IN_TERM", "해당 기수에 활동 중인 회원이 없습니다."),
+
     // Recruitment
     DUPLICATE_TERM(HttpStatus.CONFLICT, "DUPLICATE_TERM", "이미 존재하는 기수입니다."),
     RECRUITMENT_HAS_REFERENCES(HttpStatus.BAD_REQUEST, "RECRUITMENT_HAS_REFERENCES", "연관된 데이터가 존재하여 삭제할 수 없습니다."),

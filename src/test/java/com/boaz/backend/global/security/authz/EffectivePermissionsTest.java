@@ -67,7 +67,7 @@ class EffectivePermissionsTest {
 
         assertThat(effectivePermissions.of(admin)).containsExactlyInAnyOrder(
                 ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_SELF_WRITE,
-                EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ,
+                EVALUATION_OWN_TRACK_WRITE, FINAL_DECISION_READ, MEMBER_ACTIVE_READ,
                 APPLICANT_CSV_READ);
     }
 

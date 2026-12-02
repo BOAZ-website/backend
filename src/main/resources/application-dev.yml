@@ -120,3 +120,8 @@ oauth2:
   redirect-uri: https://boazwebv1.vercel.app/auth/callback
   failure-redirect-uri: https://boazwebv1.vercel.app/login?error=true
   allowed-redirect-uris: "https://boazwebv1.vercel.app/auth/callback,https://dev.bigdataboaz.com/auth/callback"
+
+# 출결 배포 전에는 false. 값이 없으면 서버가 시작되지 않는다(MemberAttendanceRelations).
+boaz:
+  attendance:
+    relation-check-enabled: false

@@ -116,4 +116,8 @@ public class Admin extends BaseEntity {
     public boolean isDeleted() {
         return this.deletedAt != null;
     }
+
+    public boolean isOperator() {
+        return role != Role.HOST;
+    }
 }
