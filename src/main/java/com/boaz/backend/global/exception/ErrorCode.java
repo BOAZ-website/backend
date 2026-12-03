@@ -30,9 +30,7 @@ public enum ErrorCode {
     ADMIN_NOT_FOUND(HttpStatus.NOT_FOUND, "ADMIN_NOT_FOUND", "해당 계정을 찾을 수 없습니다."),
     DUPLICATE_USERNAME(HttpStatus.CONFLICT, "DUPLICATE_USERNAME", "이미 존재하는 아이디입니다."),
     CANNOT_MODIFY_OWN_ROLE(HttpStatus.FORBIDDEN, "CANNOT_MODIFY_OWN_ROLE", "본인 계정의 역할과 소속은 변경할 수 없습니다."),
-    LAST_MASTER(HttpStatus.BAD_REQUEST, "LAST_MASTER",
-            "마지막 서비스운영팀장 계정은 삭제할 수 없습니다. 새 서비스운영팀장 계정을 먼저 만든 뒤 다시 시도해 주세요."),
-    INVALID_CURRENT_PASSWORD(HttpStatus.UNAUTHORIZED, "INVALID_CURRENT_PASSWORD", "현재 비밀번호가 올바르지 않습니다."),
+    LAST_MASTER(HttpStatus.BAD_REQUEST, "LAST_MASTER", "마지막 서비스운영팀장 계정은 삭제할 수 없습니다. 새 서비스운영팀장 계정을 먼저 만든 뒤 다시 시도해 주세요."),
     MEMBER_NOT_ACTIVE(HttpStatus.CONFLICT, "MEMBER_NOT_ACTIVE", "활동 중인 회원만 운영진 계정을 가질 수 있습니다."),
     DUPLICATE_MEMBER_ACCOUNT(HttpStatus.CONFLICT, "DUPLICATE_MEMBER_ACCOUNT", "이미 관리자 계정이 있는 회원입니다."),
     // 401은 인증 실패에만 쓴다. 프론트엔드는 401에서 토큰 갱신을 시도한다.
