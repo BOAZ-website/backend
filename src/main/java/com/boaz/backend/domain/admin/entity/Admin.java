@@ -22,9 +22,22 @@ public class Admin extends BaseEntity {
         @Schema(description = "서비스운영팀장") MASTER,
         @Schema(description = "슈퍼 관리자") SUPER,
         @Schema(description = "팀 관리자") TEAM,
-        @Schema(description = "그룹(ADV/스터디) 리더") HOST
+        @Schema(description = "그룹(ADV/스터디) 리더") HOST;
+
+        /**
+         * MASTER는 SQL 이관으로만 부여하고, HOST는 출결 경로에서 발급하므로 여기서 나오지 않는다.
+         *
+         * @throws IllegalArgumentException {@code 그룹리더}가 오면. 호출 전에 요청 검증에서 막는다
+         */
+        public static Role ofOperatorTeam(TeamName teamName) {
+            if (teamName == TeamName.그룹리더) {
+                throw new IllegalArgumentException("그룹리더는 운영진 팀이 아니다");
+            }
+            return teamName == TeamName.대표진 || teamName == TeamName.차기대표진 ? SUPER : TEAM;
+        }
     }
 
+    /** 선언 순서가 운영진 목록(ADMIN-01)과 팀 목록(ADMIN-08)의 순서다. */
     public enum TeamName {
         @Schema(description = "대표진") 대표진,
         @Schema(description = "차기대표진") 차기대표진,
@@ -97,12 +110,18 @@ public class Admin extends BaseEntity {
         this.isLeader = isLeader;
     }
 
-    public void update(Role role, String name, Track track, Integer term, TeamName teamName) {
-        if (role != null) this.role = role;
-        if (name != null) this.name = name;
-        if (track != null) this.track = track;
-        if (term != null) this.term = term;
-        if (teamName != null) this.teamName = teamName;
+    /** 팀이 바뀌면 override와 refresh token 정리는 호출하는 쪽이 한다. */
+    public void assignOperatorTeam(TeamName teamName, boolean isLeader) {
+        this.role = Role.ofOperatorTeam(teamName);
+        this.teamName = teamName;
+        this.isLeader = isLeader;
+    }
+
+    /** 회원 인적사항 정정(MEM-03)을 활성 계정의 복사본에 반영한다. */
+    public void copyIdentity(String name, Track track, Integer term) {
+        this.name = name;
+        this.track = track;
+        this.term = term;
     }
 
     public void resetPassword(String encodedPassword) {
@@ -119,5 +138,9 @@ public class Admin extends BaseEntity {
 
     public boolean isOperator() {
         return role != Role.HOST;
+    }
+
+    public boolean isPermissionCustomizable() {
+        return role == Role.SUPER || role == Role.TEAM;
     }
 }

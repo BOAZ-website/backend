@@ -12,6 +12,7 @@ public enum Permission {
     ADMIN_ACCOUNT_SELF_WRITE("본인 계정 정보 수정 / 비밀번호 변경 (U)"),
     ADMIN_ACCOUNT_WRITE("타 계정 정보 수정 / 비밀번호 변경 (U)"),
     ADMIN_ACCOUNT_CREATE_DELETE("운영진 계정 생성 / 삭제 (CD)"),
+    ADMIN_PERMISSION_READ("운영진 계정별 권한 조회 (R)"),
     ADMIN_PERMISSION_WRITE("운영진 계정별 권한 부여 (CUD)"),
     AUDIT_LOG_READ("보안 감사 로그 조회 (R)"),
 
@@ -75,5 +76,13 @@ public enum Permission {
 
     public String getDisplayName() {
         return displayName;
+    }
+
+    /**
+     * 계정별 커스텀(ADMIN-12)으로 추가·회수할 수 있는지. 담당 그룹에서 파생되는 {@code _OWN_GROUP_} 권한은
+     * 그룹 리더 관계로만 생기므로 커스텀으로 설정할 수 없다.
+     */
+    public boolean isCustomizable() {
+        return !name().contains("_OWN_GROUP_");
     }
 }

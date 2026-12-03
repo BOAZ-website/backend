@@ -301,4 +301,21 @@ class MemberRepositoryTest extends TestcontainersBase {
             assertThat(memberRepository.findActiveByTermForUpdate(28)).isEmpty();
         }
     }
+
+    @Nested
+    @DisplayName("ADMIN-02 findLiveByIdForShare")
+    class FindLiveByIdForShare {
+
+        @Test
+        @DisplayName("TC-030 삭제되지 않은 회원은 상태와 관계없이 반환하고, soft delete된 회원은 empty")
+        void liveMemberOnly() {
+            Member completed = persist(27, Track.ANALYSIS, "수료", Member.Status.COMPLETED);
+            Member deleted = persistDeleted(27, Track.ANALYSIS, "삭제됨", Member.Status.ACTIVE);
+            em.clear();
+
+            assertThat(memberRepository.findLiveByIdForShare(completed.getId()))
+                    .map(Member::getStatus).contains(Member.Status.COMPLETED);
+            assertThat(memberRepository.findLiveByIdForShare(deleted.getId())).isEmpty();
+        }
+    }
 }

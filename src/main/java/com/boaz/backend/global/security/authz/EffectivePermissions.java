@@ -14,8 +14,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 유효 권한은 기본 권한에서 REVOKE를 빼고 GRANT를 더한 것이다.
- * <p>권한은 JWT에 담지 않고 요청마다 DB에서 읽는다. 토큰에 담으면 권한을 회수해도 토큰이 만료될 때까지 적용되지 않는다.
+ * 유효 권한 = 기본 권한 - REVOKE + GRANT
+ * 권한은 JWT에 담지 않는다. 토큰에 담으면 권한을 회수해도 토큰이 만료될 때까지 적용되지 않는다.
  */
 @Component
 @RequiredArgsConstructor
@@ -24,7 +24,7 @@ public class EffectivePermissions {
     private final AdminPermissionOverrideRepository overrideRepository;
 
     /**
-     * 여러 계정의 유효 권한을 한 번에 계산한다. 오버라이드는 계정 수와 상관없이 한 번만 조회한다.
+     * 여러 계정의 유효 권한을 한 번에 계산한다.
      *
      * @return 계정 id별 유효 권한. 오버라이드가 없는 계정도 기본 권한으로 들어간다
      */
@@ -36,14 +36,17 @@ public class EffectivePermissions {
             result.put(admin.getId(), base);
         }
 
-        List<Long> ids = admins.stream().map(Admin::getId).toList();
+        List<Long> ids = admins.stream()
+                .filter(Admin::isPermissionCustomizable)
+                .map(Admin::getId)
+                .toList();
         if (ids.isEmpty()) {
             return result;
         }
         for (AdminPermissionOverride o : overrideRepository.findByAdminIdIn(ids)) {
             Set<Permission> permissions = result.get(o.getAdminId());
             if (permissions == null) {
-                continue;   // 조회 대상 밖의 행은 무시한다
+                continue;
             }
             apply(permissions, o);
         }
@@ -62,6 +65,9 @@ public class EffectivePermissions {
         // 기본 권한이 빈 집합일 수 있어서 EnumSet.copyOf 대신 noneOf로 만든다. copyOf는 빈 컬렉션이면 예외를 던진다.
         Set<Permission> result = EnumSet.noneOf(Permission.class);
         result.addAll(DefaultPermissions.of(admin.getRole(), admin.getTeamName()));
+        if (!admin.isPermissionCustomizable()) {
+            return result;
+        }
 
         for (AdminPermissionOverride o : overrideRepository.findByAdminId(admin.getId())) {
             apply(result, o);

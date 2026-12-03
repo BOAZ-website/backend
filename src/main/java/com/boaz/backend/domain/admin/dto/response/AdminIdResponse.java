@@ -9,5 +9,5 @@ import lombok.RequiredArgsConstructor;
 public class AdminIdResponse {
 
     @Schema(description = "계정 ID", example = "1")
-    private final Long id;
+    private final Long adminId;
 }

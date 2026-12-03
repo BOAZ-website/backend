@@ -8,8 +8,6 @@ import com.boaz.backend.domain.admin.service.AdminService;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
-import com.boaz.backend.global.security.authz.EffectivePermissions;
-import com.boaz.backend.global.security.authz.Permission;
 import com.boaz.backend.support.TestcontainersBase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,9 +32,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 락아웃 가드가 <b>동시 요청 두 건</b>에도 성립하는지 본다.
  *
- * <p>가드가 지키는 규칙("{@code ADMIN_ACCOUNT_CREATE_DELETE} 보유자가 최소 한 명")은 행 하나가 아니라
- * <b>집합</b>에 걸린 조건이라, 대상 행만 보는 판정으로는 지켜지지 않는다. 보유자 둘이 서로를 지우면
- * 각자 "나 말고 한 명 더 있다"를 읽고 <b>둘 다 통과</b>해 보유자가 0이 된다 — 쓰기 스큐다.
+ * <p>가드가 지키는 규칙("활성 MASTER가 최소 한 명")은 행 하나가 아니라
+ * <b>집합</b>에 걸린 조건이라, 대상 행만 보는 판정으로는 지켜지지 않는다. MASTER 둘이 서로를 지우면
+ * 각자 "나 말고 한 명 더 있다"를 읽고 <b>둘 다 통과</b>해 MASTER가 0명이 된다 — 쓰기 스큐다.
  * MySQL 의 기본 격리 수준(REPEATABLE READ)은 이걸 막지 않는다.
  *
  * <p>그래서 {@code AdminService} 의 축소 경로는 트랜잭션의 <b>첫 DB 접근</b>으로
@@ -60,7 +58,6 @@ class AdminLockoutConcurrencyTest extends TestcontainersBase {
     @Autowired AdminPermissionOverrideRepository overrideRepository;
     @Autowired RefreshTokenRepository refreshTokenRepository;
     @Autowired PasswordEncoder passwordEncoder;
-    @Autowired EffectivePermissions effectivePermissions;
     @Autowired PlatformTransactionManager txManager;
 
     private TransactionTemplate tx;
@@ -72,10 +69,10 @@ class AdminLockoutConcurrencyTest extends TestcontainersBase {
         tx = new TransactionTemplate(txManager);
         clearAdmins();
         // 이 테스트는 커밋을 실제로 내므로 @Transactional 롤백에 기댈 수 없다.
-        // 보유자가 정확히 둘이어야 전제가 성립하므로 테이블을 비우고 시작한다.
+        // MASTER가 정확히 둘이어야 전제가 성립하므로 테이블을 비우고 시작한다.
         firstId = saveMaster().getId();
         secondId = saveMaster().getId();
-        assertThat(remainingManagers()).isEqualTo(2);
+        assertThat(remainingMasters()).isEqualTo(2);
     }
 
     @AfterEach
@@ -84,7 +81,7 @@ class AdminLockoutConcurrencyTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-012 두 보유자가 동시에 서로를 지우면 한쪽만 성공한다 — 남는 보유자 1명")
+    @DisplayName("TC-012 두 MASTER가 동시에 서로를 지우면 한쪽만 성공한다 — 남는 MASTER 1명")
     void concurrentMutualDeleteKeepsOneManager() throws Exception {
         CountDownLatch firstDeletedNotCommitted = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -110,26 +107,24 @@ class AdminLockoutConcurrencyTest extends TestcontainersBase {
 
             deletesFirst.get(10, TimeUnit.SECONDS);
             assertThat(deletesSecond.get(10, TimeUnit.SECONDS))
-                    .as("두 번째 요청은 마지막 보유자를 지우려 한 것이므로 막혀야 한다")
-                    .isEqualTo(ErrorCode.LAST_ACCOUNT_MANAGER);
+                    .as("두 번째 요청은 마지막 MASTER를 지우려 한 것이므로 막혀야 한다")
+                    .isEqualTo(ErrorCode.LAST_MASTER);
         } finally {
             pool.shutdownNow();
         }
 
         assertThat(adminRepository.findByIdAndDeletedAtIsNull(firstId)).isEmpty();
         assertThat(adminRepository.findByIdAndDeletedAtIsNull(secondId)).isPresent();
-        assertThat(remainingManagers())
-                .as("보유자가 0이 되면 계정 관리 기능이 복구 불가로 끊긴다")
+        assertThat(remainingMasters())
+                .as("MASTER가 0명이 되면 계정 관리 기능이 복구 불가로 끊긴다")
                 .isEqualTo(1);
     }
 
     // ──────────────────────────────────────────────
 
-    private long remainingManagers() {
+    private long remainingMasters() {
         List<Admin> live = adminRepository.findAllByDeletedAtIsNullOrderByCreatedAtAsc();
-        return effectivePermissions.of(live).values().stream()
-                .filter(p -> p.contains(Permission.ADMIN_ACCOUNT_CREATE_DELETE))
-                .count();
+        return live.stream().filter(a -> a.getRole() == Admin.Role.MASTER).count();
     }
 
     /** 계정 CRUD 권한을 다 가진 유일한 키. */

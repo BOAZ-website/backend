@@ -95,62 +95,20 @@ class ScopeGuardTest {
         }
     }
 
-    @Nested
-    @DisplayName("축 ③ 본인 — checkAccountWrite")
-    class CheckAccountWrite {
-
-        @Test
-        @DisplayName("TC-006 ADMIN_ACCOUNT_WRITE 보유자는 남의 계정도 통과한다")
-        void writePassesOther() {
-            assertThatCode(() -> scopeGuard.checkAccountWrite(
-                    self(), Set.of(ADMIN_ACCOUNT_WRITE), OTHER))
-                    .doesNotThrowAnyException();
-        }
-
-        @Test
-        @DisplayName("TC-007 SELF_WRITE 만 있으면 본인 계정은 통과한다")
-        void selfWritePassesSelf() {
-            assertThatCode(() -> scopeGuard.checkAccountWrite(
-                    self(), Set.of(ADMIN_ACCOUNT_SELF_WRITE), SELF))
-                    .doesNotThrowAnyException();
-        }
-
-        @Test
-        @DisplayName("TC-008 SELF_WRITE 만 있으면 남의 계정은 거부된다")
-        void selfWriteDeniesOther() {
-            assertThatThrownBy(() -> scopeGuard.checkAccountWrite(
-                    self(), Set.of(ADMIN_ACCOUNT_SELF_WRITE), OTHER))
-                    .isInstanceOf(CustomException.class)
-                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
-        }
-
-        @Test
-        @DisplayName("TC-009 둘 다 있으면 넓은 쪽이 먼저다 — 남의 계정에서 거부되지 않는다")
-        void widerPermissionWinsOverSelfOnly() {
-            assertThatCode(() -> scopeGuard.checkAccountWrite(
-                    self(), Set.of(ADMIN_ACCOUNT_SELF_WRITE, ADMIN_ACCOUNT_WRITE), OTHER))
-                    .doesNotThrowAnyException();
-        }
-
-        @Test
-        @DisplayName("TC-010 SELF_READ 로는 쓰기 범위가 열리지 않는다 — 읽기 권한과 섞이지 않는다")
-        void readPermissionDoesNotOpenWrite() {
-            assertThatThrownBy(() -> scopeGuard.checkAccountWrite(
-                    self(), Set.of(ADMIN_ACCOUNT_READ), OTHER))
-                    .isInstanceOf(CustomException.class)
-                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
-        }
+    private Admin target(long id, Admin.Role role) {
+        Admin.TeamName team = role == Admin.Role.HOST ? Admin.TeamName.그룹리더 : Admin.TeamName.서비스운영팀;
+        return AuthFixtures.admin(id, role, team);
     }
 
     @Nested
-    @DisplayName("축 ③ 본인 — checkAccountRead")
+    @DisplayName("축 ③ 본인과 대상 role — checkAccountRead")
     class CheckAccountRead {
 
         @Test
-        @DisplayName("TC-011 ADMIN_ACCOUNT_READ 보유자는 남의 계정도 통과한다")
+        @DisplayName("TC-011 ADMIN_ACCOUNT_READ 보유자는 남의 운영진 계정도 통과한다")
         void readPassesOther() {
             assertThatCode(() -> scopeGuard.checkAccountRead(
-                    self(), Set.of(ADMIN_ACCOUNT_READ), OTHER))
+                    self(), Set.of(ADMIN_ACCOUNT_READ), target(OTHER, Admin.Role.TEAM)))
                     .doesNotThrowAnyException();
         }
 
@@ -158,7 +116,7 @@ class ScopeGuardTest {
         @DisplayName("TC-012 SELF_READ 만 있으면 본인 계정은 통과한다")
         void selfReadPassesSelf() {
             assertThatCode(() -> scopeGuard.checkAccountRead(
-                    self(), Set.of(ADMIN_ACCOUNT_SELF_READ), SELF))
+                    self(), Set.of(ADMIN_ACCOUNT_SELF_READ), self()))
                     .doesNotThrowAnyException();
         }
 
@@ -166,7 +124,7 @@ class ScopeGuardTest {
         @DisplayName("TC-013 SELF_READ 만 있으면 남의 계정은 거부된다")
         void selfReadDeniesOther() {
             assertThatThrownBy(() -> scopeGuard.checkAccountRead(
-                    self(), Set.of(ADMIN_ACCOUNT_SELF_READ), OTHER))
+                    self(), Set.of(ADMIN_ACCOUNT_SELF_READ), target(OTHER, Admin.Role.TEAM)))
                     .isInstanceOf(CustomException.class)
                     .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
         }
@@ -175,7 +133,7 @@ class ScopeGuardTest {
         @DisplayName("TC-014 둘 다 있으면 넓은 쪽이 먼저다 — 남의 계정에서 거부되지 않는다")
         void widerPermissionWinsOverSelfOnly() {
             assertThatCode(() -> scopeGuard.checkAccountRead(
-                    self(), Set.of(ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_READ), OTHER))
+                    self(), Set.of(ADMIN_ACCOUNT_SELF_READ, ADMIN_ACCOUNT_READ), target(OTHER, Admin.Role.SUPER)))
                     .doesNotThrowAnyException();
         }
 
@@ -183,8 +141,134 @@ class ScopeGuardTest {
         @DisplayName("TC-015 ADMIN_ACCOUNT_WRITE 로는 조회 범위가 열리지 않는다")
         void writePermissionDoesNotOpenRead() {
             assertThatThrownBy(() -> scopeGuard.checkAccountRead(
-                    self(), Set.of(ADMIN_ACCOUNT_WRITE), OTHER))
+                    self(), Set.of(ADMIN_ACCOUNT_WRITE), target(OTHER, Admin.Role.TEAM)))
                     .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-028 HOST_ACCOUNT_READ 보유자는 남의 HOST 계정을 통과한다")
+        void hostReadPassesHost() {
+            assertThatCode(() -> scopeGuard.checkAccountRead(
+                    self(), Set.of(HOST_ACCOUNT_READ), target(OTHER, Admin.Role.HOST)))
+                    .doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("TC-029 HOST_ACCOUNT_READ 만으로는 운영진 계정(그룹 리더 겸임 포함)이 거부된다")
+        void hostReadDeniesOperator() {
+            assertThatThrownBy(() -> scopeGuard.checkAccountRead(
+                    self(), Set.of(HOST_ACCOUNT_READ), target(OTHER, Admin.Role.TEAM)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-030 ADMIN_ACCOUNT_READ 만으로는 HOST 계정이 거부된다")
+        void accountReadDeniesHost() {
+            assertThatThrownBy(() -> scopeGuard.checkAccountRead(
+                    self(), Set.of(ADMIN_ACCOUNT_READ), target(OTHER, Admin.Role.HOST)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-031 HOST 본인도 SELF_READ 가 없으면 거부된다 — 본인 정보는 /accounts/me 로 본다")
+        void hostWithoutSelfReadDenied() {
+            Admin host = target(SELF, Admin.Role.HOST);
+            assertThatThrownBy(() -> scopeGuard.checkAccountRead(
+                    host, DefaultPermissions.of(Admin.Role.HOST, Admin.TeamName.그룹리더), host))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    @Nested
+    @DisplayName("축 ③ 본인과 대상 role — checkPasswordWrite")
+    class CheckPasswordWrite {
+
+        @Test
+        @DisplayName("TC-032 ADMIN_ACCOUNT_WRITE 보유자는 남의 운영진·HOST 계정 모두 통과한다")
+        void accountWritePassesAll() {
+            assertThatCode(() -> scopeGuard.checkPasswordWrite(
+                    self(), Set.of(ADMIN_ACCOUNT_WRITE), target(OTHER, Admin.Role.SUPER)))
+                    .doesNotThrowAnyException();
+            assertThatCode(() -> scopeGuard.checkPasswordWrite(
+                    self(), Set.of(ADMIN_ACCOUNT_WRITE), target(OTHER, Admin.Role.HOST)))
+                    .doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("TC-033 HOST_ACCOUNT_WRITE 보유자는 남의 HOST 계정을 통과한다")
+        void hostWritePassesHost() {
+            assertThatCode(() -> scopeGuard.checkPasswordWrite(
+                    self(), Set.of(HOST_ACCOUNT_WRITE), target(OTHER, Admin.Role.HOST)))
+                    .doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("TC-034 HOST_ACCOUNT_WRITE 만으로는 운영진 계정(그룹 리더 겸임 포함)이 거부된다")
+        void hostWriteDeniesOperator() {
+            assertThatThrownBy(() -> scopeGuard.checkPasswordWrite(
+                    self(), Set.of(HOST_ACCOUNT_WRITE), target(OTHER, Admin.Role.TEAM)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-035 SELF_WRITE 만 있으면 본인 계정은 통과하고 남의 계정은 거부된다")
+        void selfWriteOnlySelf() {
+            assertThatCode(() -> scopeGuard.checkPasswordWrite(
+                    self(), Set.of(ADMIN_ACCOUNT_SELF_WRITE), self()))
+                    .doesNotThrowAnyException();
+            assertThatThrownBy(() -> scopeGuard.checkPasswordWrite(
+                    self(), Set.of(ADMIN_ACCOUNT_SELF_WRITE), target(OTHER, Admin.Role.HOST)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-036 SELF_WRITE 와 HOST_ACCOUNT_WRITE 를 함께 가져도 남의 운영진 계정은 거부된다")
+        void combinedStillDeniesOperator() {
+            assertThatThrownBy(() -> scopeGuard.checkPasswordWrite(
+                    self(), Set.of(ADMIN_ACCOUNT_SELF_WRITE, HOST_ACCOUNT_WRITE), target(OTHER, Admin.Role.TEAM)))
+                    .isInstanceOf(CustomException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    @Nested
+    @DisplayName("대상 role — checkOperatorTeamWrite, checkPermissionWrite")
+    class CheckTargetRole {
+
+        @Test
+        @DisplayName("TC-037 팀 수정: SUPER·TEAM 대상은 통과하고 MASTER·HOST 대상은 거부된다")
+        void operatorTeamWrite() {
+            assertThatCode(() -> scopeGuard.checkOperatorTeamWrite(Admin.Role.SUPER)).doesNotThrowAnyException();
+            assertThatCode(() -> scopeGuard.checkOperatorTeamWrite(Admin.Role.TEAM)).doesNotThrowAnyException();
+            assertThatThrownBy(() -> scopeGuard.checkOperatorTeamWrite(Admin.Role.MASTER))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            assertThatThrownBy(() -> scopeGuard.checkOperatorTeamWrite(Admin.Role.HOST))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-038 커스텀 권한: 남의 SUPER·TEAM 계정만 통과한다")
+        void permissionWriteOtherOperator() {
+            assertThatCode(() -> scopeGuard.checkPermissionWrite(self(), target(OTHER, Admin.Role.SUPER)))
+                    .doesNotThrowAnyException();
+            assertThatCode(() -> scopeGuard.checkPermissionWrite(self(), target(OTHER, Admin.Role.TEAM)))
+                    .doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("TC-039 커스텀 권한: 본인 계정과 MASTER·HOST 계정은 거부된다")
+        void permissionWriteDenied() {
+            assertThatThrownBy(() -> scopeGuard.checkPermissionWrite(self(), self()))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            assertThatThrownBy(() -> scopeGuard.checkPermissionWrite(self(), target(OTHER, Admin.Role.MASTER)))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            assertThatThrownBy(() -> scopeGuard.checkPermissionWrite(self(), target(OTHER, Admin.Role.HOST)))
                     .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
         }
     }
@@ -194,13 +278,13 @@ class ScopeGuardTest {
     class WithDefaultSets {
 
         @Test
-        @DisplayName("TC-016 (MASTER, 서비스운영팀)은 ADMIN_ACCOUNT_WRITE 보유자라 남의 계정을 통과한다")
+        @DisplayName("TC-016 (MASTER, 서비스운영팀)은 ADMIN_ACCOUNT_WRITE 보유자라 남의 계정 비밀번호를 통과한다")
         void masterPassesOtherAccount() {
             Admin master = AuthFixtures.admin(SELF, Admin.Role.MASTER, Admin.TeamName.서비스운영팀);
             Set<Permission> permissions =
                     DefaultPermissions.of(Admin.Role.MASTER, Admin.TeamName.서비스운영팀);
 
-            assertThatCode(() -> scopeGuard.checkAccountWrite(master, permissions, OTHER))
+            assertThatCode(() -> scopeGuard.checkPasswordWrite(master, permissions, target(OTHER, Admin.Role.TEAM)))
                     .doesNotThrowAnyException();
         }
 
@@ -211,7 +295,7 @@ class ScopeGuardTest {
             Set<Permission> permissions =
                     DefaultPermissions.of(Admin.Role.TEAM, Admin.TeamName.운영지원팀);
 
-            assertThatThrownBy(() -> scopeGuard.checkAccountRead(support, permissions, OTHER))
+            assertThatThrownBy(() -> scopeGuard.checkAccountRead(support, permissions, target(OTHER, Admin.Role.TEAM)))
                     .isInstanceOf(CustomException.class)
                     .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
         }
@@ -223,7 +307,7 @@ class ScopeGuardTest {
             Set<Permission> permissions =
                     DefaultPermissions.of(Admin.Role.TEAM, Admin.TeamName.운영지원팀);
 
-            assertThatCode(() -> scopeGuard.checkAccountRead(support, permissions, SELF))
+            assertThatCode(() -> scopeGuard.checkAccountRead(support, permissions, support))
                     .doesNotThrowAnyException();
         }
 
