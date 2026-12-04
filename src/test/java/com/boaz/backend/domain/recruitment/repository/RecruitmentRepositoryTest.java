@@ -80,6 +80,58 @@ class RecruitmentRepositoryTest extends TestcontainersBase {
         }
     }
 
+    // ──────────────────────────────────────────────
+    // existsOverlappingPeriod / existsOverlappingPeriodExcluding (#230)
+    // findActiveRecruitment와 같이 시작·마감을 모두 포함해 비교
+    // ──────────────────────────────────────────────
+    @Nested
+    @DisplayName("existsOverlappingPeriod / existsOverlappingPeriodExcluding")
+    class ExistsOverlappingPeriod {
+
+        private final LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+
+        @Test
+        @DisplayName("TC-001 기간 일부가 겹치면 true")
+        void partialOverlap() {
+            persistRecruitment(28, base, base.plusDays(14));
+
+            assertThat(recruitmentRepository.existsOverlappingPeriod(base.plusDays(7), base.plusDays(21))).isTrue();
+        }
+
+        @Test
+        @DisplayName("TC-002 경계 맞닿음(새 시작 = 기존 마감, 새 마감 = 기존 시작)도 true")
+        void touchingBoundary() {
+            persistRecruitment(28, base, base.plusDays(14));
+
+            assertThat(recruitmentRepository.existsOverlappingPeriod(base.plusDays(14), base.plusDays(28))).isTrue();
+            assertThat(recruitmentRepository.existsOverlappingPeriod(base.minusDays(14), base)).isTrue();
+        }
+
+        @Test
+        @DisplayName("TC-003 1초 간격으로 떨어져 있으면 false")
+        void oneSecondApart() {
+            persistRecruitment(28, base, base.plusDays(14));
+
+            assertThat(recruitmentRepository.existsOverlappingPeriod(
+                    base.plusDays(14).plusSeconds(1), base.plusDays(28))).isFalse();
+            assertThat(recruitmentRepository.existsOverlappingPeriod(
+                    base.minusDays(14), base.minusSeconds(1))).isFalse();
+        }
+
+        @Test
+        @DisplayName("TC-004 Excluding: 자기 자신만 겹치면 false, 다른 공고가 겹치면 true")
+        void excludingSelf() {
+            Recruitment self = persistRecruitment(28, base, base.plusDays(14));
+
+            assertThat(recruitmentRepository.existsOverlappingPeriodExcluding(
+                    base.plusDays(1), base.plusDays(20), self.getId())).isFalse();
+
+            persistRecruitment(29, base.plusDays(20), base.plusDays(30));
+            assertThat(recruitmentRepository.existsOverlappingPeriodExcluding(
+                    base.plusDays(1), base.plusDays(20), self.getId())).isTrue();
+        }
+    }
+
     @Nested
     @DisplayName("findByTerm / existsByTerm")
     class ByTerm {

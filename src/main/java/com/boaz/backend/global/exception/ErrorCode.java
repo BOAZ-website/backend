@@ -63,6 +63,7 @@ public enum ErrorCode {
     DUPLICATE_QUESTION_ORDER(HttpStatus.CONFLICT, "DUPLICATE_QUESTION_ORDER", "이미 사용 중인 순서 번호입니다."),
     QUESTION_HAS_ANSWERS(HttpStatus.BAD_REQUEST, "QUESTION_HAS_ANSWERS", "연관된 답변 데이터가 존재하여 삭제할 수 없습니다."),
     RECRUITMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "RECRUITMENT_NOT_FOUND", "해당 모집 공고를 찾을 수 없습니다."),
+    RECRUITMENT_PERIOD_OVERLAP(HttpStatus.BAD_REQUEST, "RECRUITMENT_PERIOD_OVERLAP", "모집 기간이 다른 공고와 겹칩니다."),
     RECRUITMENT_NOT_AVAILABLE(HttpStatus.BAD_REQUEST, "RECRUITMENT_NOT_AVAILABLE", "현재 지원 가능한 기간이 아닙니다."),
     QUESTIONS_NOT_FOUND(HttpStatus.NOT_FOUND, "QUESTIONS_NOT_FOUND", "등록된 질문이 없습니다."),
     RECRUITMENT_CLOSED(HttpStatus.CONFLICT, "RECRUITMENT_CLOSED", "모집이 마감되었습니다."),

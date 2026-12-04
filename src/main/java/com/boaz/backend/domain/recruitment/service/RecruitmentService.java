@@ -688,6 +688,10 @@ public class RecruitmentService {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
 
+        if (recruitmentRepository.existsOverlappingPeriod(request.getStartDate(), request.getEndDate())) {
+            throw new CustomException(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+        }
+
         String scheduleJson;
         try {
             scheduleJson = objectMapper.writeValueAsString(request.getSchedule());
@@ -723,6 +727,10 @@ public class RecruitmentService {
         LocalDateTime resolvedEnd = request.getEndDate() != null ? request.getEndDate() : recruitment.getEndDate();
         if (!resolvedEnd.isAfter(resolvedStart)) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+
+        if (recruitmentRepository.existsOverlappingPeriodExcluding(resolvedStart, resolvedEnd, id)) {
+            throw new CustomException(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
         }
 
         String scheduleJson = null;
@@ -859,16 +867,21 @@ public class RecruitmentService {
         JsonNullable<Integer> limitLength = request.getLimitLength();
         JsonNullable<com.fasterxml.jackson.databind.JsonNode> metadata = request.getMetadata();
 
+        // 수정 후 최종 값으로 등록과 같은 규칙을 검사한다 (#230).
+        // 요청에 없는 필드(undefined)는 기존 값을 쓰고, 보낸 필드는 null이어도 요청 값을 쓴다.
+        // 타입이 바뀌면 기존 값은 다른 타입의 것이라 쓰지 않는다.
+        boolean typeChanged = resolvedType != question.getType();
+        Integer finalLimitLength = limitLength.isPresent() ? limitLength.get()
+                : (typeChanged ? null : question.getLimitLength());
+        JsonNode finalMetadata = metadata.isPresent() ? metadata.get()
+                : (typeChanged ? null : toMetadataNode(question));
+        validateQuestionType(resolvedType, finalLimitLength, finalMetadata);
+
+        // 타입을 보내면 반대쪽 필드는 비운다 (기존 동작 유지)
         if (request.getType() != null) {
             if (resolvedType == ApplicationQuestion.Type.TEXT) {
-                if (!limitLength.isPresent() || limitLength.get() == null) {
-                    throw new CustomException(ErrorCode.MISSING_PARAMETER);
-                }
                 metadata = JsonNullable.of(null);
             } else {
-                if (!metadata.isPresent() || metadata.get() == null) {
-                    throw new CustomException(ErrorCode.MISSING_PARAMETER);
-                }
                 limitLength = JsonNullable.of(null);
             }
         }
