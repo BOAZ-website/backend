@@ -172,5 +172,51 @@ class UserIntegrationTest extends TestcontainersBase {
             assertThat(userRepository.findById(u.getId()).orElseThrow().getMemberType())
                     .isEqualTo(MemberType.OUTSIDER);
         }
+
+        @Test
+        @DisplayName("TC-019 여러 기수 지원서 보유(26기 FAIL, 27기 PASS) → 최근 기수 기준으로 승격, term=27 (#278)")
+        void promoteUsesLatestTerm() {
+            User u = saveUser("닉네임");
+            Recruitment older = recruitmentRepository.save(Recruitment.create(26,
+                    LocalDateTime.now().minusMonths(7), LocalDateTime.now().minusMonths(6), "[]", null));
+            Recruitment newer = recruitmentRepository.save(Recruitment.create(27,
+                    LocalDateTime.now().minusDays(1), LocalDateTime.now().plusDays(1), "[]", null));
+            saveSubmittedApplicant(u, older, EvaluationDecision.FAIL);
+            saveSubmittedApplicant(u, newer, EvaluationDecision.PASS);
+            em.flush();
+            em.clear();
+
+            PromoteUsersResponse res = userAdminService.bulkPromote(List.of(u.getId()));
+            em.flush();
+            em.clear();
+
+            assertThat(res.getFailedUserIds()).isEmpty();
+            User promoted = userRepository.findById(u.getId()).orElseThrow();
+            assertThat(promoted.getMemberType()).isEqualTo(MemberType.MEMBER);
+            assertThat(promoted.getTerm()).isEqualTo(27);
+        }
+
+        @Test
+        @DisplayName("TC-020 여러 기수 지원서 보유(26기 PASS, 27기 FAIL) → 최근 기수 기준 APPLICANT_NOT_PASSED (#278)")
+        void latestTermFailNotPromoted() {
+            User u = saveUser("닉네임");
+            Recruitment older = recruitmentRepository.save(Recruitment.create(26,
+                    LocalDateTime.now().minusMonths(7), LocalDateTime.now().minusMonths(6), "[]", null));
+            Recruitment newer = recruitmentRepository.save(Recruitment.create(27,
+                    LocalDateTime.now().minusDays(1), LocalDateTime.now().plusDays(1), "[]", null));
+            saveSubmittedApplicant(u, older, EvaluationDecision.PASS);
+            saveSubmittedApplicant(u, newer, EvaluationDecision.FAIL);
+            em.flush();
+            em.clear();
+
+            PromoteUsersResponse res = userAdminService.bulkPromote(List.of(u.getId()));
+            em.flush();
+            em.clear();
+
+            assertThat(res.getFailedUserIds()).singleElement()
+                    .satisfies(f -> assertThat(f.getErrorCode()).isEqualTo("APPLICANT_NOT_PASSED"));
+            assertThat(userRepository.findById(u.getId()).orElseThrow().getMemberType())
+                    .isEqualTo(MemberType.OUTSIDER);
+        }
     }
 }

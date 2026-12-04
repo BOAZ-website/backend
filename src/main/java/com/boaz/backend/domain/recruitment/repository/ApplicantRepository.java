@@ -37,9 +37,12 @@ public interface ApplicantRepository extends JpaRepository<Applicant, Long> {
             @Param("decision") EvaluationDecision decision
     );
 
-    // userId + status 기반 조회 (합격자 승격용, recruitment JOIN FETCH로 term 접근)
-    @Query("SELECT a FROM Applicant a JOIN FETCH a.recruitment WHERE a.user.id = :userId AND a.status = :status")
-    Optional<Applicant> findByUserIdAndStatus(
+    // userId + status 기반 최근 기수 지원서 1건 조회 (합격자 승격용, recruitment JOIN FETCH로 term 접근)
+    // 지원서는 공고마다 1개라(#278) 한 사용자가 여러 기수 지원서를 가질 수 있으므로 가장 최근 기수를 고른다
+    @Query("SELECT a FROM Applicant a JOIN FETCH a.recruitment r " +
+           "WHERE a.user.id = :userId AND a.status = :status " +
+           "ORDER BY r.term DESC LIMIT 1")
+    Optional<Applicant> findLatestByUserIdAndStatus(
             @Param("userId") Long userId,
             @Param("status") Applicant.ApplicantStatus status
     );
