@@ -924,6 +924,124 @@ class RecruitmentIntegrationTest extends TestcontainersBase {
             assertThat(recruitmentRepository.findById(id).orElseThrow().getBrochureUrl()).isNull();
         }
 
+        // 기간 겹침 검사 (#230). 기준 시각은 초 단위로 맞춰 경계를 정확히 비교한다.
+        private Recruitment saveRecruitment(int term, LocalDateTime start, LocalDateTime end) {
+            return recruitmentRepository.save(Recruitment.create(term, start, end, "{}", null));
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-03 TC-018 기존 공고와 기간이 겹치는 공고 등록 → 400 RECRUITMENT_PERIOD_OVERLAP, 저장 안 함")
+        void createOverlapRejected() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            saveRecruitment(28, base, base.plusDays(14));
+            em.flush();
+            em.clear();
+
+            RecruitmentCreateRequest req = buildCreateReq(29, base.plusDays(7), base.plusDays(21), null);
+
+            assertThatThrownBy(() -> recruitmentService.createRecruitment(req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+            assertThat(ErrorCode.RECRUITMENT_PERIOD_OVERLAP.getHttpStatus().value()).isEqualTo(400);
+            assertThat(recruitmentRepository.findByTerm(29)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-03 TC-019 경계 맞닿음(새 시작 = 기존 마감) → RECRUITMENT_PERIOD_OVERLAP (그 시각에 findActiveRecruitment가 2건이 되므로)")
+        void createTouchingBoundaryRejected() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            LocalDateTime existingEnd = base.plusDays(14);
+            saveRecruitment(28, base, existingEnd);
+            em.flush();
+            em.clear();
+
+            RecruitmentCreateRequest req = buildCreateReq(29, existingEnd, existingEnd.plusDays(14), null);
+
+            assertThatThrownBy(() -> recruitmentService.createRecruitment(req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-03 TC-020 기존 마감 1초 뒤 시작 → 등록 성공, 두 경계 시각 모두 findActiveRecruitment 1건")
+        void createOneSecondAfterAllowed() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            LocalDateTime existingEnd = base.plusDays(14);
+            saveRecruitment(28, base, existingEnd);
+            em.flush();
+            em.clear();
+
+            LocalDateTime newStart = existingEnd.plusSeconds(1);
+            recruitmentService.createRecruitment(buildCreateReq(29, newStart, newStart.plusDays(14), null));
+            em.flush();
+            em.clear();
+
+            assertThat(recruitmentRepository.findByTerm(29)).isPresent();
+            assertThat(recruitmentRepository.findActiveRecruitment(existingEnd))
+                    .get().extracting(Recruitment::getTerm).isEqualTo(28);
+            assertThat(recruitmentRepository.findActiveRecruitment(newStart))
+                    .get().extracting(Recruitment::getTerm).isEqualTo(29);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-04 TC-015 자기 자신만 있는 상태에서 기간 수정 → 겹침으로 보지 않고 성공")
+        void updateSelfOnlyAllowed() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            Recruitment r = saveRecruitment(28, base, base.plusDays(14));
+            Long id = r.getId();
+            em.flush();
+            em.clear();
+
+            LocalDateTime newEnd = base.plusDays(20);
+            RecruitmentUpdateRequest req = new RecruitmentUpdateRequest();
+            ReflectionTestUtils.setField(req, "startDate", base.plusDays(1));
+            ReflectionTestUtils.setField(req, "endDate", newEnd);
+
+            recruitmentService.updateRecruitment(id, req);
+            em.flush();
+            em.clear();
+
+            assertThat(recruitmentRepository.findById(id).orElseThrow().getEndDate()).isEqualTo(newEnd);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-04 TC-016 end_date를 다른 공고 기간까지 연장 → 400 RECRUITMENT_PERIOD_OVERLAP, DB 변경 없음")
+        void updateOverlapRejected() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            Recruitment first = saveRecruitment(28, base, base.plusDays(14));
+            saveRecruitment(29, base.plusDays(30), base.plusDays(44));
+            Long id = first.getId();
+            em.flush();
+            em.clear();
+
+            RecruitmentUpdateRequest req = new RecruitmentUpdateRequest();
+            ReflectionTestUtils.setField(req, "endDate", base.plusDays(30)); // 다음 공고 시작과 맞닿음
+
+            assertThatThrownBy(() -> recruitmentService.updateRecruitment(id, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+            em.clear();
+            assertThat(recruitmentRepository.findById(id).orElseThrow().getEndDate()).isEqualTo(base.plusDays(14));
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-04 TC-017 start_date만 보내도 기존 end_date와 합친 기간으로 검사 → 겹치면 RECRUITMENT_PERIOD_OVERLAP")
+        void updatePartialStartOverlapRejected() {
+            LocalDateTime base = LocalDateTime.now().plusDays(10).withNano(0);
+            saveRecruitment(28, base, base.plusDays(14));
+            Recruitment second = saveRecruitment(29, base.plusDays(30), base.plusDays(44));
+            Long id = second.getId();
+            em.flush();
+            em.clear();
+
+            RecruitmentUpdateRequest req = new RecruitmentUpdateRequest();
+            ReflectionTestUtils.setField(req, "startDate", base.plusDays(10)); // 기존 end(base+44)와 합치면 28기와 겹침
+
+            assertThatThrownBy(() -> recruitmentService.updateRecruitment(id, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.RECRUITMENT_PERIOD_OVERLAP);
+        }
+
         @Test
         @DisplayName("REC-ADMIN-05 TC-009 연관 데이터 없는 공고 → 삭제됨")
         void deleteNoRefs() {
@@ -1071,6 +1189,119 @@ class RecruitmentIntegrationTest extends TestcontainersBase {
             assertThat(reloaded.getType()).isEqualTo(Type.TABLE);
             assertThat(reloaded.getMetadata()).isNotNull();
             assertThat(reloaded.getLimitLength()).isNull();
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-08 TC-018 TABLE 질문에 type 없이 metadata null → 400 MISSING_PARAMETER, DB metadata 유지 (#230)")
+        void updateTableMetadataNullRejected() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveTableQuestion(r, Category.COMMON, 1);
+            Long qid = q.getId();
+            em.flush();
+            em.clear();
+            String original = questionRepository.findById(qid).orElseThrow().getMetadata();
+            em.clear();
+
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "metadata", JsonNullable.of(null));
+
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(qid, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.MISSING_PARAMETER);
+            assertThat(ErrorCode.MISSING_PARAMETER.getHttpStatus().value()).isEqualTo(400);
+            em.flush();
+            em.clear();
+
+            ApplicationQuestion reloaded = questionRepository.findById(qid).orElseThrow();
+            assertThat(reloaded.getMetadata()).isNotNull().isEqualTo(original);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-08 TC-019 TEXT 질문에 type 없이 limit_length null → 400 MISSING_PARAMETER, DB limit_length 유지 (#230)")
+        void updateTextLimitNullRejected() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveQuestion(r, Category.COMMON, 1); // TEXT, limit 500
+            Long qid = q.getId();
+            em.flush();
+            em.clear();
+
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "limitLength", JsonNullable.of(null));
+
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(qid, req))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode").isEqualTo(ErrorCode.MISSING_PARAMETER);
+            em.flush();
+            em.clear();
+
+            assertThat(questionRepository.findById(qid).orElseThrow().getLimitLength()).isEqualTo(500);
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-08 TC-020 TABLE 질문 label만 수정 → 성공, metadata 유지")
+        void updateTableLabelOnly() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveTableQuestion(r, Category.COMMON, 1);
+            Long qid = q.getId();
+            em.flush();
+            em.clear();
+
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "label", "T1");
+
+            recruitmentService.updateQuestion(qid, req);
+            em.flush();
+            em.clear();
+
+            ApplicationQuestion reloaded = questionRepository.findById(qid).orElseThrow();
+            assertThat(reloaded.getLabel()).isEqualTo("T1");
+            assertThat(reloaded.getMetadata()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("REC-ADMIN-07 TC-012 metadata null 수정 시도(거부) 후 어드민 질문 조회 → 정상 응답 (#230)")
+        void getAdminQuestionsAfterRejectedUpdate() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveTableQuestion(r, Category.COMMON, 1);
+            em.flush();
+            em.clear();
+
+            QuestionUpdateRequest req = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(req, "metadata", JsonNullable.of(null));
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(q.getId(), req))
+                    .isInstanceOf(CustomException.class);
+            em.flush();
+            em.clear();
+
+            List<QuestionResponse> result = recruitmentService.getAdminQuestions(r.getId());
+
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).getMetadata()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("REC-03 TC-017 metadata null 수정 시도(거부)와 label 수정 후 지원자 질문 조회 → 정상 응답 (#230)")
+        void getQuestionsAfterUpdates() {
+            Recruitment r = saveActiveRecruitment(27);
+            ApplicationQuestion q = saveTableQuestion(r, Category.COMMON, 1);
+            em.flush();
+            em.clear();
+
+            QuestionUpdateRequest rejected = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(rejected, "metadata", JsonNullable.of(null));
+            assertThatThrownBy(() -> recruitmentService.updateQuestion(q.getId(), rejected))
+                    .isInstanceOf(CustomException.class);
+            QuestionUpdateRequest labelOnly = new QuestionUpdateRequest();
+            ReflectionTestUtils.setField(labelOnly, "label", "T1");
+            recruitmentService.updateQuestion(q.getId(), labelOnly);
+            em.flush();
+            em.clear();
+
+            List<QuestionResponse> result = recruitmentService.getQuestions(r.getId(), Track.ENGINEERING);
+
+            assertThat(result).hasSize(1);
+            assertThat(result.get(0).getLabel()).isEqualTo("T1");
+            assertThat(result.get(0).getMetadata()).isNotNull();
         }
 
         @Test

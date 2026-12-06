@@ -502,6 +502,20 @@ class RecruitmentAdminControllerTest {
         }
 
         @Test
+        @DisplayName("TC-021 다른 공고와 기간 겹침 → 400 RECRUITMENT_PERIOD_OVERLAP (#230)")
+        void periodOverlap() throws Exception {
+            when(recruitmentService.createRecruitment(any()))
+                    .thenThrow(new CustomException(ErrorCode.RECRUITMENT_PERIOD_OVERLAP));
+
+            mockMvc.perform(post("/api/v1/admin/recruitment")
+                            .with(authentication(adminAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(recruitmentCreateJson(true)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("RECRUITMENT_PERIOD_OVERLAP"));
+        }
+
+        @Test
         @DisplayName("TC-014 [Security] User 권한으로 접근 → 403")
         void forbidden() throws Exception {
             mockMvc.perform(post("/api/v1/admin/recruitment")
@@ -544,6 +558,20 @@ class RecruitmentAdminControllerTest {
                             .content("{\"term\":28}"))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.error_code").value("RECRUITMENT_NOT_FOUND"));
+        }
+
+        @Test
+        @DisplayName("TC-018 다른 공고와 기간 겹침 → 400 RECRUITMENT_PERIOD_OVERLAP (#230)")
+        void periodOverlap() throws Exception {
+            when(recruitmentService.updateRecruitment(eq(12L), any()))
+                    .thenThrow(new CustomException(ErrorCode.RECRUITMENT_PERIOD_OVERLAP));
+
+            mockMvc.perform(patch("/api/v1/admin/recruitment/12")
+                            .with(authentication(adminAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"end_date\":\"2026-08-31T23:59:59\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("RECRUITMENT_PERIOD_OVERLAP"));
         }
 
         @Test
@@ -846,6 +874,20 @@ class RecruitmentAdminControllerTest {
                             .content("{\"content\":\"x\"}"))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.error_code").value("QUESTIONS_NOT_FOUND"));
+        }
+
+        @Test
+        @DisplayName("TC-021 TABLE 질문 metadata null 수정 → 400 MISSING_PARAMETER (#230)")
+        void missingMetadata() throws Exception {
+            when(recruitmentService.updateQuestion(eq(1L), any()))
+                    .thenThrow(new CustomException(ErrorCode.MISSING_PARAMETER));
+
+            mockMvc.perform(patch("/api/v1/admin/recruitment/questions/1")
+                            .with(authentication(adminAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"metadata\":null}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("MISSING_PARAMETER"));
         }
 
         @Test
