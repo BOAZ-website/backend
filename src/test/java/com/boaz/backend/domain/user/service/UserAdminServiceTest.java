@@ -107,7 +107,7 @@ class UserAdminServiceTest {
         when(userRepository.findById(1L)).thenReturn(Optional.of(outsider(1L)));
         when(userRepository.findById(2L)).thenReturn(Optional.of(outsider(2L)));
         when(userRepository.findById(3L)).thenReturn(Optional.of(outsider(3L)));
-        when(applicantRepository.findByUserIdAndStatus(anyLong(), eq(Applicant.ApplicantStatus.SUBMITTED)))
+        when(applicantRepository.findLatestByUserIdAndStatus(anyLong(), eq(Applicant.ApplicantStatus.SUBMITTED)))
                 .thenReturn(Optional.of(submittedApplicant(27)));
 
         PromoteUsersResponse res = userAdminService.bulkPromote(List.of(1L, 2L, 3L));
@@ -121,7 +121,7 @@ class UserAdminServiceTest {
         when(userRepository.findById(1L)).thenReturn(Optional.of(outsider(1L)));
         when(userRepository.findById(999L)).thenReturn(Optional.empty());
         when(userRepository.findById(2L)).thenReturn(Optional.of(outsider(2L)));
-        when(applicantRepository.findByUserIdAndStatus(anyLong(), eq(Applicant.ApplicantStatus.SUBMITTED)))
+        when(applicantRepository.findLatestByUserIdAndStatus(anyLong(), eq(Applicant.ApplicantStatus.SUBMITTED)))
                 .thenReturn(Optional.of(submittedApplicant(27)));
 
         PromoteUsersResponse res = userAdminService.bulkPromote(List.of(1L, 999L, 2L));
@@ -135,7 +135,7 @@ class UserAdminServiceTest {
     @DisplayName("TC-003 일부 실패(APPLICATION_NOT_FOUND) → skip")
     void partialFailApplicationNotFound() {
         when(userRepository.findById(5L)).thenReturn(Optional.of(outsider(5L)));
-        when(applicantRepository.findByUserIdAndStatus(5L, Applicant.ApplicantStatus.SUBMITTED))
+        when(applicantRepository.findLatestByUserIdAndStatus(5L, Applicant.ApplicantStatus.SUBMITTED))
                 .thenReturn(Optional.empty());
 
         PromoteUsersResponse res = userAdminService.bulkPromote(List.of(5L));
@@ -156,7 +156,7 @@ class UserAdminServiceTest {
         assertThat(res.getFailedUserIds().get(0).getUserId()).isEqualTo(10L);
         assertThat(res.getFailedUserIds().get(0).getErrorCode()).isEqualTo("ALREADY_MEMBER");
         // 이미 MEMBER 면 지원서 조회 단계에 도달하지 않음
-        verify(applicantRepository, never()).findByUserIdAndStatus(anyLong(), any());
+        verify(applicantRepository, never()).findLatestByUserIdAndStatus(anyLong(), any());
     }
 
     @Test
@@ -164,7 +164,7 @@ class UserAdminServiceTest {
     void promoteCopiesFields() {
         User user = outsider(1L);
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-        when(applicantRepository.findByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
+        when(applicantRepository.findLatestByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
                 .thenReturn(Optional.of(submittedApplicant(27)));
 
         userAdminService.bulkPromote(List.of(1L));
@@ -191,7 +191,7 @@ class UserAdminServiceTest {
         when(userRepository.findById(1L)).thenReturn(Optional.of(outsider(1L)));
         when(userRepository.findById(2L)).thenReturn(Optional.empty());          // USER_NOT_FOUND
         when(userRepository.findById(3L)).thenReturn(Optional.of(member(3L)));   // ALREADY_MEMBER
-        when(applicantRepository.findByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
+        when(applicantRepository.findLatestByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
                 .thenReturn(Optional.of(submittedApplicant(27)));
 
         PromoteUsersResponse res = userAdminService.bulkPromote(List.of(1L, 2L, 3L));
@@ -221,7 +221,7 @@ class UserAdminServiceTest {
     void passPromoted() {
         User user = outsider(1L);
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-        when(applicantRepository.findByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
+        when(applicantRepository.findLatestByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
                 .thenReturn(Optional.of(submittedApplicant(27, EvaluationDecision.PASS)));
 
         PromoteUsersResponse res = userAdminService.bulkPromote(List.of(1L));
@@ -235,7 +235,7 @@ class UserAdminServiceTest {
     void failRejected() {
         User user = outsider(1L);
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-        when(applicantRepository.findByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
+        when(applicantRepository.findLatestByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
                 .thenReturn(Optional.of(submittedApplicant(27, EvaluationDecision.FAIL)));
 
         PromoteUsersResponse res = userAdminService.bulkPromote(List.of(1L));
@@ -253,7 +253,7 @@ class UserAdminServiceTest {
     void pendingRejected() {
         User user = outsider(1L);
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-        when(applicantRepository.findByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
+        when(applicantRepository.findLatestByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
                 .thenReturn(Optional.of(submittedApplicant(27, EvaluationDecision.PENDING)));
 
         PromoteUsersResponse res = userAdminService.bulkPromote(List.of(1L));
@@ -270,9 +270,9 @@ class UserAdminServiceTest {
         User failUser = outsider(2L);
         when(userRepository.findById(1L)).thenReturn(Optional.of(passUser));
         when(userRepository.findById(2L)).thenReturn(Optional.of(failUser));
-        when(applicantRepository.findByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
+        when(applicantRepository.findLatestByUserIdAndStatus(1L, Applicant.ApplicantStatus.SUBMITTED))
                 .thenReturn(Optional.of(submittedApplicant(27, EvaluationDecision.PASS)));
-        when(applicantRepository.findByUserIdAndStatus(2L, Applicant.ApplicantStatus.SUBMITTED))
+        when(applicantRepository.findLatestByUserIdAndStatus(2L, Applicant.ApplicantStatus.SUBMITTED))
                 .thenReturn(Optional.of(submittedApplicant(27, EvaluationDecision.FAIL)));
 
         PromoteUsersResponse res = userAdminService.bulkPromote(List.of(1L, 2L));

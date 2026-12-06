@@ -19,11 +19,14 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import jakarta.persistence.PersistenceException;
+
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -160,8 +163,8 @@ class ApplicantRepositoryTest extends TestcontainersBase {
     }
 
     @Nested
-    @DisplayName("findByUserIdAndStatus")
-    class FindByUserIdAndStatus {
+    @DisplayName("findLatestByUserIdAndStatus")
+    class FindLatestByUserIdAndStatus {
 
         @Test
         @DisplayName("TC-005 userId + status 로 조회 (recruitment JOIN FETCH)")
@@ -171,13 +174,63 @@ class ApplicantRepositoryTest extends TestcontainersBase {
             persistApplicant(r, u, Track.ENGINEERING, Applicant.ApplicantStatus.SUBMITTED, LocalDateTime.now());
             em.clear();
 
-            Optional<Applicant> found = applicantRepository.findByUserIdAndStatus(
+            Optional<Applicant> found = applicantRepository.findLatestByUserIdAndStatus(
                     u.getId(), Applicant.ApplicantStatus.SUBMITTED);
 
             assertThat(found).isPresent();
             assertThat(found.get().getRecruitment().getTerm()).isEqualTo(27);
-            assertThat(applicantRepository.findByUserIdAndStatus(
+            assertThat(applicantRepository.findLatestByUserIdAndStatus(
                     u.getId(), Applicant.ApplicantStatus.DRAFT)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("TC-006 여러 기수에 SUBMITTED 지원서가 있으면 가장 최근 기수 1건 반환 (#278)")
+        void latestTermWins() {
+            Recruitment older = persistRecruitment(26);
+            Recruitment newer = persistRecruitment(27);
+            User u = persistUser("p1");
+            persistApplicant(newer, u, Track.ENGINEERING, Applicant.ApplicantStatus.SUBMITTED, LocalDateTime.now());
+            persistApplicant(older, u, Track.ANALYSIS, Applicant.ApplicantStatus.SUBMITTED, LocalDateTime.now().minusMonths(6));
+            em.clear();
+
+            Optional<Applicant> found = applicantRepository.findLatestByUserIdAndStatus(
+                    u.getId(), Applicant.ApplicantStatus.SUBMITTED);
+
+            assertThat(found).isPresent();
+            assertThat(found.get().getRecruitment().getTerm()).isEqualTo(27);
+        }
+    }
+
+    // ──────────────────────────────────────────────
+    // 지원서는 공고마다 사용자당 1개 (#278, uk_applicants_user_recruitment)
+    // ──────────────────────────────────────────────
+    @Nested
+    @DisplayName("UNIQUE (user_id, recruitment_id)")
+    class UniquePerRecruitment {
+
+        @Test
+        @DisplayName("TC-007 같은 사용자가 다른 공고에 지원서를 각각 저장할 수 있음")
+        void sameUserDifferentRecruitments() {
+            Recruitment older = persistRecruitment(26);
+            Recruitment newer = persistRecruitment(27);
+            User u = persistUser("p1");
+
+            persistApplicant(older, u, Track.ENGINEERING, Applicant.ApplicantStatus.SUBMITTED, LocalDateTime.now().minusMonths(6));
+            persistApplicant(newer, u, Track.ENGINEERING, Applicant.ApplicantStatus.DRAFT, null);
+
+            assertThat(applicantRepository.findByRecruitmentIdAndUserId(older.getId(), u.getId())).isPresent();
+            assertThat(applicantRepository.findByRecruitmentIdAndUserId(newer.getId(), u.getId())).isPresent();
+        }
+
+        @Test
+        @DisplayName("TC-008 같은 사용자가 같은 공고에 지원서 2건 저장 → 제약 위반")
+        void sameUserSameRecruitmentRejected() {
+            Recruitment r = persistRecruitment(27);
+            User u = persistUser("p1");
+            persistApplicant(r, u, Track.ENGINEERING, Applicant.ApplicantStatus.SUBMITTED, LocalDateTime.now());
+
+            assertThatThrownBy(() -> persistApplicant(r, u, Track.ANALYSIS, Applicant.ApplicantStatus.DRAFT, null))
+                    .isInstanceOf(PersistenceException.class);
         }
     }
 }
