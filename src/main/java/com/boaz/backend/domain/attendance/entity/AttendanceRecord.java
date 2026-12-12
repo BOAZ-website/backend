@@ -26,7 +26,11 @@ import java.time.LocalDateTime;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
 @EntityListeners(AuditingEntityListener.class)
-@Table(name = "attendance_record")
+@Table(name = "attendance_record", uniqueConstraints = {
+        // V2.5.7과 같은 이름. local 프로필(Flyway 없이 Hibernate가 테이블을 만듦)에도 같은 칸 중복을 막는다.
+        @UniqueConstraint(name = "uk_attendance_record_session_enrollment", columnNames = {"session_id", "enrollment_id"}),
+        @UniqueConstraint(name = "uk_attendance_record_session_guest", columnNames = {"session_id", "guest_id"})
+})
 public class AttendanceRecord {
 
     public enum Status {

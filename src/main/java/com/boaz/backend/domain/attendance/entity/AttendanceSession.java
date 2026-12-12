@@ -25,7 +25,11 @@ import static com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status.
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "attendance_session")
+@Table(name = "attendance_session", uniqueConstraints = {
+        // V2.5.6과 같은 이름. local 프로필(Flyway 없이 Hibernate가 테이블을 만듦)에도 같은 출석부 중복을 막는다.
+        @UniqueConstraint(name = "uk_attendance_session_key", columnNames = "session_key"),
+        @UniqueConstraint(name = "uk_attendance_session_event_column", columnNames = "event_column_id")
+})
 public class AttendanceSession {
 
     public enum ActivityType {
@@ -93,7 +97,18 @@ public class AttendanceSession {
     /** BASE 진행일. 출석부를 처음 만들 때 서버가 계산한 값이다. 다른 활동은 NULL. */
     private LocalDate heldOn;
 
-    @Column(nullable = false, length = 100, insertable = false, updatable = false)
+    /**
+     * DB가 만드는 생성 컬럼. 생성식은 {@code V2.5.6}과 같다. local 프로필은 Flyway 없이 Hibernate가 테이블을 만들므로
+     * 여기에도 생성식을 적어 둔다. 적지 않으면 기본값 없는 일반 NOT NULL 컬럼이 되어 출석부를 넣을 수 없다.
+     */
+    @Column(nullable = false, insertable = false, updatable = false, columnDefinition = """
+            varchar(100) GENERATED ALWAYS AS (
+              CASE `activity_type`
+                WHEN 'BASE' THEN CONCAT('BASE:', `week_id`, ':', `track`)
+                WHEN 'ADV' THEN CONCAT('ADV:', `week_id`, ':', `group_id`)
+                WHEN 'STUDY' THEN CONCAT('STUDY:', `study_round_id`, ':', `study_row`)
+                WHEN 'EVENT' THEN CONCAT('EVENT:', `event_id`, ':', `event_column_id`)
+              END) STORED""")
     private String sessionKey;
 
     private AttendanceSession(Long activitySeasonId, ActivityType activityType, Long weekId, Long groupId,
