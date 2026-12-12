@@ -375,4 +375,35 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         assertThat(again.getHeldOn()).isEqualTo(LocalDate.of(2026, 7, 11));
         assertThat(again.getSessionKey()).isEqualTo("BASE:11:ANALYSIS");
     }
+
+    @Test
+    @DisplayName("TC-031 직접 입력과 같은 상태로 제출 승인 반영 → UNCHANGED가 아니라 UPDATED(source=SUBMISSION, recorded_by=제출자, 이력). 같은 승인 재반영은 UNCHANGED")
+    void submissionOverDirectWithSameStatus() throws Exception {
+        AttendanceRecord direct = recordMinsu(Status.PRESENT);
+        Admin leader = fx.admin(fx.member("이리더"));
+        WriteContext approve = WriteContext.submission(operator.getId(), leader.getId());
+
+        CellResult applied = recordService.write(baseSession, approve,
+                List.of(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 0L, null))).get(0);
+
+        assertThat(applied.result()).isEqualTo(Result.UPDATED);
+        assertThat(applied.record().getSource()).isEqualTo(AttendanceRecord.Source.SUBMISSION);
+        assertThat(applied.record().getRecordedBy()).isEqualTo(leader.getId());
+        assertThat(applied.record().getVersion()).isEqualTo(1L);
+        AttendanceRecordHistory updated = histories(direct.getId()).get(1);
+        assertThat(updated.getAction()).isEqualTo(AttendanceRecordHistory.Action.UPDATE);
+        assertThat(json(updated.getBeforeJson()).get("source").asText()).isEqualTo("DIRECT");
+        assertThat(json(updated.getBeforeJson()).get("recorded_by").asLong()).isEqualTo(operator.getId());
+        assertThat(json(updated.getAfterJson()).get("source").asText()).isEqualTo("SUBMISSION");
+        assertThat(json(updated.getAfterJson()).get("recorded_by").asLong()).isEqualTo(leader.getId());
+        assertThat(updated.getReason()).isNull();
+
+        CellResult reapplied = recordService.write(baseSession, approve,
+                List.of(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 1L, null))).get(0);
+        CellResult directSame = writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 1L, null));
+
+        assertThat(reapplied.result()).as("같은 제출자의 같은 상태").isEqualTo(Result.UNCHANGED);
+        assertThat(directSame.result()).as("직접 입력은 상태만 본다").isEqualTo(Result.UNCHANGED);
+        assertThat(histories(direct.getId())).hasSize(2);
+    }
 }

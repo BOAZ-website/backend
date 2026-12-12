@@ -175,7 +175,14 @@ public class AttendanceRecordService {
         }
     }
 
-    /** 같은 값 판정과 이력 JSON이 함께 보는 칸의 값. 두 곳이 서로 다른 값을 보지 않도록 한곳에 모았다. */
+    /**
+     * 같은 값 판정과 이력 JSON이 함께 보는 칸의 값. 두 곳이 서로 다른 값을 보지 않도록 한곳에 모았다.
+     *
+     * <p>판정·이력에 넣을 값이 늘면 이 레코드에 필드를 더하고 {@link #of}·{@link #requested}·{@link #sameAs}를 함께
+     * 고친다. 예: 출결-06(#284)의 일반 스터디 진행일 변경(ATT-50)은 상태가 같아도 {@code UPDATED}이고 사유가 필수이며,
+     * 이력에 변경 전후 {@code held_on}을 남긴다. 회차 진행일을 {@link WriteContext}로 넘겨 여기에 {@code heldOn}을
+     * 더하면, 이 서비스를 우회하지 않고 같은 판정 순서·사유 검사·이력을 그대로 쓴다.
+     */
     record CellValue(Status status, Modifier modifier, Source source, Long recordedBy) {
 
         static CellValue of(AttendanceRecord record) {
@@ -186,9 +193,17 @@ public class AttendanceRecordService {
             return new CellValue(cell.status(), cell.modifier(), context.source(), context.recordedBy());
         }
 
-        /** 저장값({@code this})과 요청값이 같은가. 상태·신입 특칙만 본다. */
+        /**
+         * 저장값({@code this})과 요청값이 같은가. 직접 입력은 상태·신입 특칙만 본다. 제출 승인 반영은 입력 경로와 기록
+         * 계정도 본다. 승인하면 기록이 {@code source=SUBMISSION}, {@code recorded_by=제출자}로 바뀌고 이력이 남아야 하므로
+         * (ATT-46), 상태가 같아도 직접 입력 기록이나 다른 제출자의 기록이면 {@code UPDATED}다.
+         */
         boolean sameAs(CellValue requested) {
-            return status == requested.status && modifier == requested.modifier;
+            boolean sameStatus = status == requested.status && modifier == requested.modifier;
+            if (requested.source != Source.SUBMISSION) {
+                return sameStatus;
+            }
+            return sameStatus && source == requested.source && Objects.equals(recordedBy, requested.recordedBy);
         }
     }
 
