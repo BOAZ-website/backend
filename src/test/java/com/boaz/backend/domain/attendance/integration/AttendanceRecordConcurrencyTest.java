@@ -148,7 +148,17 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
 
     private CellResult writeOne(AttendanceSession session, Status status, Long version, String reason) {
         return recordService.write(session, WriteContext.direct(adminId),
-                List.of(Cell.ofEnrollment(enrollmentId, status, version, reason))).get(0);
+                List.of(Cell.ofEnrollment(enrollmentId, status, recordIdOf(session, enrollmentId, version), version,
+                        reason))).get(0);
+    }
+
+    /** 조회 때 받은 {@code record_id}. 화면이 version을 보낼 때는 그 칸에 지금 저장된 기록의 id를 같이 보낸다. */
+    private Long recordIdOf(AttendanceSession session, Long enrollment, Long version) {
+        if (version == null) {
+            return null;
+        }
+        return jdbc.queryForObject("SELECT id FROM attendance_record WHERE session_id = ? AND enrollment_id = ?",
+                Long.class, session.getId(), enrollment);
     }
 
     private Result writeCell(AttendanceSession session, Status status, Long version, String reason) {
@@ -231,8 +241,9 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
                     throw new IllegalStateException(e);
                 }
                 return recordService.write(session, WriteContext.direct(adminId), List.of(
-                        Cell.ofEnrollment(enrollmentId, Status.PRESENT, 0L, "먼저 화면을 연 운영진의 정정"),
-                        Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null)));
+                        Cell.ofEnrollment(enrollmentId, Status.PRESENT, recordIdOf(session, enrollmentId, 0L), 0L,
+                                "먼저 화면을 연 운영진의 정정"),
+                        Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null, null)));
             });
         } finally {
             pool.shutdownNow();
@@ -383,11 +394,11 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         AttendanceSession session = baseSession(1);
         // 화면 전체를 저장하는 요청처럼, 비어 있는 칸(미기록 그대로)과 새로 입력한 칸을 함께 보낸다.
         List<Cell> first = List.of(
-                Cell.ofEnrollment(enrollmentId, null, null, null),
-                Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null));
+                Cell.ofEnrollment(enrollmentId, null, null, null, null),
+                Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null, null));
         List<Cell> second = List.of(
-                Cell.ofEnrollment(enrollmentId, null, null, null),
-                Cell.ofEnrollment(thirdEnrollmentId, Status.LATE, null, null));
+                Cell.ofEnrollment(enrollmentId, null, null, null, null),
+                Cell.ofEnrollment(thirdEnrollmentId, Status.LATE, null, null, null));
 
         CountDownLatch reached = new CountDownLatch(1);
         CountDownLatch proceed = new CountDownLatch(1);

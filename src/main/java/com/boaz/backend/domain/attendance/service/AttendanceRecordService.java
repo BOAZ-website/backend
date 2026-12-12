@@ -40,9 +40,11 @@ import java.util.stream.IntStream;
  *
  * <p><b>셀 판정 순서</b>(ATT-38). 앞 단계에 걸리면 뒤 단계는 보지 않는다.
  * <ol>
- *     <li>형식: 활동에 허용되지 않은 상태, 행사가 아닌데 {@code modifier}, 사유 200자 초과 → {@link Result#INVALID}</li>
- *     <li>버전: 저장된 기록의 {@code version}과 요청 {@code version}이 다름 → {@link Result#CONFLICT}.
- *         요청이 {@code null}(새 셀)인데 기록이 있거나, 값을 보냈는데 기록이 없는 경우도 포함한다</li>
+ *     <li>형식: 활동에 허용되지 않은 상태, 행사가 아닌데 {@code modifier}, 사유 200자 초과, {@code record_id}와
+ *         {@code version} 중 하나만 옴 → {@link Result#INVALID}</li>
+ *     <li>버전: 저장된 기록의 {@code record_id}·{@code version}과 요청 값이 다름 → {@link Result#CONFLICT}.
+ *         요청이 {@code null}(새 셀)인데 기록이 있거나, 값을 보냈는데 기록이 없는 경우도 포함한다. 기록을 지우고 다시
+ *         만들면 새 기록의 {@code version}도 0이라, {@code record_id}까지 봐야 예전 화면의 요청을 가려낸다</li>
  *     <li>같은 값: 저장값과 같음(기록 없음에 미기록 요청 포함) → {@link Result#UNCHANGED}. 사유를 보지 않는다.
  *         무엇을 같은 값으로 보는지는 {@link CellValue#sameAs}에 있다</li>
  *     <li>사유: 기존 기록을 정정·삭제하는데 사유가 없거나, 공백·특수기호·이모지를 뺀 글자가 5자 미만 → {@link Result#INVALID}</li>
@@ -134,18 +136,22 @@ public class AttendanceRecordService {
     /**
      * 셀 하나의 요청. 회원({@code enrollmentId})과 외부 참가자({@code guestId}) 중 하나만 채운다.
      *
-     * @param status  {@code null}이면 미기록(기록 삭제)
-     * @param version 조회 때 받은 기록 {@code version}. 기록이 없던 칸이면 {@code null}
+     * @param status   {@code null}이면 미기록(기록 삭제)
+     * @param recordId 조회 때 받은 기록 {@code record_id}. 기록이 없던 칸이면 {@code null}
+     * @param version  조회 때 받은 기록 {@code version}. 기록이 없던 칸이면 {@code null}.
+     *                 {@code recordId}와 둘 다 {@code null}이거나 둘 다 값이 있어야 한다
      */
-    public record Cell(Long enrollmentId, Long guestId, Status status, Modifier modifier, Long version,
-                       String reason) {
+    public record Cell(Long enrollmentId, Long guestId, Status status, Modifier modifier, Long recordId,
+                       Long version, String reason) {
 
-        public static Cell ofEnrollment(Long enrollmentId, Status status, Long version, String reason) {
-            return new Cell(enrollmentId, null, status, null, version, reason);
+        public static Cell ofEnrollment(Long enrollmentId, Status status, Long recordId, Long version,
+                                        String reason) {
+            return new Cell(enrollmentId, null, status, null, recordId, version, reason);
         }
 
-        public static Cell ofGuest(Long guestId, Status status, Modifier modifier, Long version, String reason) {
-            return new Cell(null, guestId, status, modifier, version, reason);
+        public static Cell ofGuest(Long guestId, Status status, Modifier modifier, Long recordId, Long version,
+                                   String reason) {
+            return new Cell(null, guestId, status, modifier, recordId, version, reason);
         }
 
         private boolean hasOneSubject() {
@@ -268,7 +274,8 @@ public class AttendanceRecordService {
 
         // ② 버전. 고칠 칸을 잠금 읽기해 최신 커밋 값으로 판정한다.
         AttendanceRecord existing = lockRecord(session.getId(), cell, LockModeType.PESSIMISTIC_WRITE).orElse(null);
-        if (existing == null || !existing.getVersion().equals(cell.version())) {
+        if (existing == null || !existing.getId().equals(cell.recordId())
+                || !existing.getVersion().equals(cell.version())) {
             return CellResult.of(cell, Result.CONFLICT, existing);
         }
 
@@ -300,6 +307,9 @@ public class AttendanceRecordService {
             return false;
         }
         if (cell.guestId() != null && session.getActivityType() != AttendanceSession.ActivityType.EVENT) {
+            return false;
+        }
+        if ((cell.recordId() == null) != (cell.version() == null)) {
             return false;
         }
         return cell.reason() == null

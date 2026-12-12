@@ -97,9 +97,9 @@ class AttendanceLocalSchemaTest {
         Admin operator = fx.admin(member);
         WriteContext direct = WriteContext.direct(operator.getId());
         Result first = recordService.write(session, direct,
-                List.of(Cell.ofEnrollment(enrollment.getId(), Status.PRESENT, null, null))).get(0).result();
+                List.of(Cell.ofEnrollment(enrollment.getId(), Status.PRESENT, null, null, null))).get(0).result();
         Result second = recordService.write(session, direct,
-                List.of(Cell.ofEnrollment(enrollment.getId(), Status.LATE, null, null))).get(0).result();
+                List.of(Cell.ofEnrollment(enrollment.getId(), Status.LATE, null, null, null))).get(0).result();
 
         assertThat(first).isEqualTo(Result.CREATED);
         assertThat(second).as("UNIQUE(session_id, enrollment_id)").isEqualTo(Result.CONFLICT);

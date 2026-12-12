@@ -87,7 +87,13 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
 
     /** 김민수 칸에 최초 입력해 둔다. 저장된 기록의 version은 0이다. */
     private AttendanceRecord recordMinsu(Status status) {
-        return writeOne(Cell.ofEnrollment(minsu.getId(), status, null, null)).record();
+        return writeOne(Cell.ofEnrollment(minsu.getId(), status, null, null, null)).record();
+    }
+
+    /** 그 회원 칸에 지금 저장된 기록의 id. 화면이 조회 때 받은 {@code record_id}에 해당한다. */
+    private Long idOf(MemberEnrollment enrollment) {
+        return recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), enrollment.getId())
+                .orElseThrow().getId();
     }
 
     private List<AttendanceRecordHistory> histories(Long recordId) {
@@ -102,7 +108,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-001 최초 입력(기록 없음 → 상태) → CREATED, source=DIRECT, version 0, CREATE 이력에 사유 없음")
     void firstInput() throws Exception {
-        CellResult result = writeOne(Cell.ofEnrollment(minsu.getId(), Status.LATE, null, null));
+        CellResult result = writeOne(Cell.ofEnrollment(minsu.getId(), Status.LATE, null, null, null));
 
         assertThat(result.result()).isEqualTo(Result.CREATED);
         assertThat(result.errorCode()).isNull();
@@ -127,7 +133,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-002 최초 입력에 사유가 와도 저장하지 않는다")
     void firstInputIgnoresReason() {
-        AttendanceRecord record = writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, REASON)).record();
+        AttendanceRecord record = writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, REASON)).record();
 
         assertThat(histories(record.getId()).get(0).getReason()).isNull();
     }
@@ -137,7 +143,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     void correction() throws Exception {
         AttendanceRecord before = recordMinsu(Status.LATE);
 
-        CellResult result = writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 0L, "  " + REASON + " "));
+        CellResult result = writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 0L, "  " + REASON + " "));
 
         assertThat(result.result()).isEqualTo(Result.UPDATED);
         assertThat(result.record().getStatus()).isEqualTo(Status.PRESENT);
@@ -159,7 +165,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     void deleteRecord() throws Exception {
         AttendanceRecord before = recordMinsu(Status.LATE);
 
-        CellResult result = writeOne(Cell.ofEnrollment(minsu.getId(), null, 0L, "중복 입력 정정"));
+        CellResult result = writeOne(Cell.ofEnrollment(minsu.getId(), null, idOf(minsu), 0L, "중복 입력 정정"));
 
         assertThat(result.result()).isEqualTo(Result.DELETED);
         assertThat(result.record()).isNull();
@@ -180,9 +186,9 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         AttendanceRecord before = recordMinsu(Status.LATE);
 
         List<CellResult> results = write(
-                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 0L, null),
-                Cell.ofEnrollment(haneul.getId(), Status.PRESENT, null, null));
-        CellResult blank = writeOne(Cell.ofEnrollment(minsu.getId(), null, 0L, "   "));
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 0L, null),
+                Cell.ofEnrollment(haneul.getId(), Status.PRESENT, null, null, null));
+        CellResult blank = writeOne(Cell.ofEnrollment(minsu.getId(), null, idOf(minsu), 0L, "   "));
 
         assertThat(results.get(0).result()).isEqualTo(Result.INVALID);
         assertThat(results.get(0).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
@@ -197,11 +203,11 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     void reasonMeaningfulLength() {
         recordMinsu(Status.LATE);
 
-        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 0L, "정정 !! 😀🙏 사유")).result())
+        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 0L, "정정 !! 😀🙏 사유")).result())
                 .isEqualTo(Result.INVALID);
-        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 0L, "a b-c.d?😀")).result())
+        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 0L, "a b-c.d?😀")).result())
                 .isEqualTo(Result.INVALID);
-        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 0L, "정정 사유 1!")).result())
+        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 0L, "정정 사유 1!")).result())
                 .isEqualTo(Result.UPDATED);
     }
 
@@ -210,8 +216,8 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     void unchanged() {
         AttendanceRecord before = recordMinsu(Status.LATE);
 
-        CellResult same = writeOne(Cell.ofEnrollment(minsu.getId(), Status.LATE, 0L, null));
-        CellResult emptyToEmpty = writeOne(Cell.ofEnrollment(haneul.getId(), null, null, null));
+        CellResult same = writeOne(Cell.ofEnrollment(minsu.getId(), Status.LATE, idOf(minsu), 0L, null));
+        CellResult emptyToEmpty = writeOne(Cell.ofEnrollment(haneul.getId(), null, null, null, null));
 
         assertThat(same.result()).isEqualTo(Result.UNCHANGED);
         assertThat(same.record().getVersion()).isZero();
@@ -227,8 +233,8 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         recordMinsu(Status.LATE);
 
         List<CellResult> results = write(
-                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 3L, REASON),
-                Cell.ofEnrollment(haneul.getId(), Status.PRESENT, null, null));
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 3L, REASON),
+                Cell.ofEnrollment(haneul.getId(), Status.PRESENT, null, null, null));
 
         assertThat(results.get(0).result()).isEqualTo(Result.CONFLICT);
         assertThat(results.get(0).errorCode()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
@@ -241,9 +247,10 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     void conflictOnCreatedOrDeletedMeanwhile() {
         recordMinsu(Status.LATE);
 
-        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null)).result())
+        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null)).result())
                 .isEqualTo(Result.CONFLICT);
-        assertThat(writeOne(Cell.ofEnrollment(haneul.getId(), Status.PRESENT, 0L, REASON)).result())
+        // 예전 화면에서 본 기록(id 999999)이 지금은 없다.
+        assertThat(writeOne(Cell.ofEnrollment(haneul.getId(), Status.PRESENT, 999_999L, 0L, REASON)).result())
                 .isEqualTo(Result.CONFLICT);
     }
 
@@ -252,11 +259,11 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     void decisionOrder() {
         recordMinsu(Status.LATE);
 
-        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.REMOTE, 9L, REASON)).result())
+        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.REMOTE, idOf(minsu), 9L, REASON)).result())
                 .as("REMOTE는 BASE 허용 상태가 아니다").isEqualTo(Result.INVALID);
-        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 9L, null)).result())
+        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 9L, null)).result())
                 .as("사유가 없어도 버전 충돌이 먼저다").isEqualTo(Result.CONFLICT);
-        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.LATE, 0L, "x".repeat(201))).result())
+        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), Status.LATE, idOf(minsu), 0L, "x".repeat(201))).result())
                 .as("사유 200자 초과는 형식 오류라 같은 값보다 먼저다").isEqualTo(Result.INVALID);
     }
 
@@ -270,11 +277,11 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         WriteContext direct = WriteContext.direct(operator.getId());
 
         List<CellResult> advResults = recordService.write(adv, direct, List.of(
-                Cell.ofEnrollment(minsu.getId(), Status.REMOTE, null, null),
-                Cell.ofEnrollment(haneul.getId(), Status.LATE, null, null)));
+                Cell.ofEnrollment(minsu.getId(), Status.REMOTE, null, null, null),
+                Cell.ofEnrollment(haneul.getId(), Status.LATE, null, null, null)));
         List<CellResult> studyResults = recordService.write(study, direct, List.of(
-                Cell.ofEnrollment(minsu.getId(), Status.ABSENT_STUDY, null, null),
-                Cell.ofEnrollment(haneul.getId(), Status.UNEXCUSED_ABSENCE, null, null)));
+                Cell.ofEnrollment(minsu.getId(), Status.ABSENT_STUDY, null, null, null),
+                Cell.ofEnrollment(haneul.getId(), Status.UNEXCUSED_ABSENCE, null, null, null)));
 
         assertThat(advResults).extracting(CellResult::result).containsExactly(Result.CREATED, Result.INVALID);
         assertThat(studyResults).extracting(CellResult::result).containsExactly(Result.CREATED, Result.INVALID);
@@ -284,8 +291,8 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     @DisplayName("TC-012 [예외] BASE 출석부에 외부 참가자 셀·신입 특칙 표시 → INVALID")
     void guestAndModifierOnlyForEvent() {
         List<CellResult> results = write(
-                Cell.ofGuest(77L, Status.PRESENT, null, null, null),
-                new Cell(minsu.getId(), null, Status.PRESENT, AttendanceRecord.Modifier.EXCUSED, null, null));
+                Cell.ofGuest(77L, Status.PRESENT, null, null, null, null),
+                new Cell(minsu.getId(), null, Status.PRESENT, AttendanceRecord.Modifier.EXCUSED, null, null, null));
 
         assertThat(results).extracting(CellResult::result).containsExactly(Result.INVALID, Result.INVALID);
     }
@@ -298,7 +305,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
 
         CellResult result = recordService.write(baseSession,
                 WriteContext.submission(operator.getId(), leader.getId()),
-                List.of(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 0L, "무시되는 사유입니다"))).get(0);
+                List.of(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 0L, "무시되는 사유입니다"))).get(0);
 
         assertThat(result.result()).isEqualTo(Result.UPDATED);
         assertThat(result.record().getSource()).isEqualTo(AttendanceRecord.Source.SUBMISSION);
@@ -314,11 +321,11 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         AttendanceSession event = sessionService.getOrCreate(AttendanceSession.event(season.getId(), 51L, 61L));
         WriteContext direct = WriteContext.directReasonOptional(operator.getId());
         AttendanceRecord created = recordService.write(event, direct,
-                List.of(Cell.ofGuest(71L, Status.PRESENT, AttendanceRecord.Modifier.FIRST_ONLY, null, null)))
+                List.of(Cell.ofGuest(71L, Status.PRESENT, AttendanceRecord.Modifier.FIRST_ONLY, null, null, null)))
                 .get(0).record();
 
         CellResult result = recordService.write(event, direct,
-                List.of(Cell.ofGuest(71L, Status.LATE, null, 0L, null))).get(0);
+                List.of(Cell.ofGuest(71L, Status.LATE, null, created.getId(), 0L, null))).get(0);
 
         assertThat(result.result()).isEqualTo(Result.UPDATED);
         assertThat(result.record().getModifier()).isNull();
@@ -332,8 +339,8 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
                 .isInstanceOf(CustomException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         assertThatThrownBy(() -> write(
-                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null),
-                Cell.ofEnrollment(minsu.getId(), Status.LATE, null, null)))
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null),
+                Cell.ofEnrollment(minsu.getId(), Status.LATE, null, null, null)))
                 .isInstanceOf(CustomException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         assertThat(recordRepository.findBySessionId(baseSession.getId())).isEmpty();
@@ -346,7 +353,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
                 "UPDATE activity_season SET status = 'ARCHIVED' WHERE id = " + season.getId()).executeUpdate();
         em.clear();
 
-        assertThatThrownBy(() -> write(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null)))
+        assertThatThrownBy(() -> write(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null)))
                 .isInstanceOf(CustomException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.SEASON_ARCHIVED);
         assertThatThrownBy(() -> sessionService.getOrCreate(
@@ -384,7 +391,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         WriteContext approve = WriteContext.submission(operator.getId(), leader.getId());
 
         CellResult applied = recordService.write(baseSession, approve,
-                List.of(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 0L, null))).get(0);
+                List.of(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 0L, null))).get(0);
 
         assertThat(applied.result()).isEqualTo(Result.UPDATED);
         assertThat(applied.record().getSource()).isEqualTo(AttendanceRecord.Source.SUBMISSION);
@@ -399,11 +406,55 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         assertThat(updated.getReason()).isNull();
 
         CellResult reapplied = recordService.write(baseSession, approve,
-                List.of(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 1L, null))).get(0);
-        CellResult directSame = writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, 1L, null));
+                List.of(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 1L, null))).get(0);
+        CellResult directSame = writeOne(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 1L, null));
 
         assertThat(reapplied.result()).as("같은 제출자의 같은 상태").isEqualTo(Result.UNCHANGED);
         assertThat(directSame.result()).as("직접 입력은 상태만 본다").isEqualTo(Result.UNCHANGED);
         assertThat(histories(direct.getId())).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("TC-035 [예외] 예전 화면의 정정·삭제가 지우고 다시 만든 기록에 옴(version은 같고 record_id가 다름) → CONFLICT와 최신 기록, 덮어쓰지 않음")
+    void conflictOnRecreatedRecord() {
+        AttendanceRecord old = recordMinsu(Status.LATE);
+        // 다른 운영진이 그 칸을 지우고 다시 입력했다. 새 기록도 version 0이다.
+        assertThat(writeOne(Cell.ofEnrollment(minsu.getId(), null, old.getId(), 0L, REASON)).result())
+                .isEqualTo(Result.DELETED);
+        AttendanceRecord recreated = recordMinsu(Status.PRESENT);
+        assertThat(recreated.getId()).isNotEqualTo(old.getId());
+        assertThat(recreated.getVersion()).isZero();
+
+        CellResult staleUpdate = writeOne(Cell.ofEnrollment(minsu.getId(), Status.EARLY_LEAVE, old.getId(), 0L, REASON));
+        CellResult staleDelete = writeOne(Cell.ofEnrollment(minsu.getId(), null, old.getId(), 0L, REASON));
+
+        for (CellResult stale : List.of(staleUpdate, staleDelete)) {
+            assertThat(stale.result()).isEqualTo(Result.CONFLICT);
+            assertThat(stale.errorCode()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            assertThat(stale.record().getId()).as("최신 기록").isEqualTo(recreated.getId());
+            assertThat(stale.record().getStatus()).isEqualTo(Status.PRESENT);
+        }
+        assertThat(histories(recreated.getId())).as("다시 만든 기록에는 CREATE 이력만").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("TC-036 [예외] record_id와 version 중 하나만 옴 → 그 셀만 INVALID(INVALID_INPUT_VALUE), 다른 셀은 저장")
+    void recordIdAndVersionTogether() {
+        AttendanceRecord minsuRecord = recordMinsu(Status.LATE);
+        MemberEnrollment jisu = fx.enroll(fx.member("박지수"), season);
+
+        List<CellResult> results = write(
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, 0L, REASON),
+                Cell.ofEnrollment(haneul.getId(), Status.PRESENT, minsuRecord.getId(), null, null),
+                Cell.ofEnrollment(jisu.getId(), Status.PRESENT, null, null, null));
+
+        assertThat(results).extracting(CellResult::result)
+                .containsExactly(Result.INVALID, Result.INVALID, Result.CREATED);
+        assertThat(results.get(0).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(results.get(1).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), minsu.getId()))
+                .get().extracting(AttendanceRecord::getStatus, AttendanceRecord::getVersion)
+                .containsExactly(Status.LATE, 0L);
+        assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), haneul.getId())).isEmpty();
     }
 }
