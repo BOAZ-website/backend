@@ -402,7 +402,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
 
         CountDownLatch reached = new CountDownLatch(1);
         CountDownLatch proceed = new CountDownLatch(1);
-        // 먼저 시작한 요청을 빈 칸을 본 뒤, 새 칸을 넣기 직전에 멈춘다.
+        // 먼저 시작한 요청을 새 칸을 넣기 직전에 멈춘다. 빈 칸은 쓰는 칸을 다 처리한 뒤에 확인한다.
         doAnswer(pauseBeforeFirstCall(recordRepository, reached, proceed))
                 .when(recordRepository).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
 
@@ -426,5 +426,39 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
 
         assertThat(storedStatus(session, otherEnrollmentId)).isEqualTo("PRESENT");
         assertThat(storedStatus(session, thirdEnrollmentId)).isEqualTo("LATE");
+    }
+
+    @Test
+    @DisplayName("TC-037 [예외] 같은 트랜잭션에서 빈 칸을 먼저 읽어 둔 사이 다른 요청이 그 칸에 입력, 이쪽은 미기록 그대로(version·status 모두 null) → CONFLICT와 최신 기록")
+    void conflictOnEmptyCellAfterStaleRead() {
+        AttendanceSession session = baseSession(1);
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        List<CellResult> results;
+        try {
+            results = tx.execute(status -> {
+                // 빈 칸을 먼저 읽어 트랜잭션 스냅숏이 생겼다. 이 스냅숏에는 뒤에 들어올 기록이 없다.
+                assertThat(recordRepository.findBySessionIdAndEnrollmentId(session.getId(), enrollmentId)).isEmpty();
+                try {
+                    assertThat(pool.submit(() -> writeCell(session, Status.LATE, null, null))
+                            .get(20, TimeUnit.SECONDS)).isEqualTo(Result.CREATED);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                return recordService.write(session, WriteContext.direct(adminId), List.of(
+                        Cell.ofEnrollment(enrollmentId, null, null, null, null),
+                        Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null, null)));
+            });
+        } finally {
+            pool.shutdownNow();
+        }
+
+        CellResult empty = results.get(0);
+        assertThat(empty.result()).isEqualTo(Result.CONFLICT);
+        assertThat(empty.errorCode()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(empty.record().getStatus()).as("최신 기록").isEqualTo(Status.LATE);
+        assertThat(empty.record().getVersion()).isZero();
+        assertThat(results.get(1).result()).as("다른 칸은 저장").isEqualTo(Result.CREATED);
+        assertThat(storedStatus(session, otherEnrollmentId)).isEqualTo("PRESENT");
     }
 }

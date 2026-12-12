@@ -18,11 +18,6 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
 
     List<AttendanceRecord> findBySessionId(Long sessionId);
 
-    /** 잠그지 않는 일반 읽기. 트랜잭션 스냅숏 기준이다. */
-    boolean existsBySessionIdAndEnrollmentId(Long sessionId, Long enrollmentId);
-
-    boolean existsBySessionIdAndGuestId(Long sessionId, Long guestId);
-
     /**
      * 잠금 읽기로 찾은 칸 기록의 id와 version. 잠금 읽기는 REPEATABLE READ 스냅숏이 아니라 최신 커밋을 본다.
      *

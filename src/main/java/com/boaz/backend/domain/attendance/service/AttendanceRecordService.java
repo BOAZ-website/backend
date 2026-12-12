@@ -61,8 +61,10 @@ import java.util.stream.IntStream;
  *         고치지 못하므로, 같은 칸을 동시에 고치면 나중 요청이 기다렸다가 판정 단계에서 CONFLICT를 받는다</li>
  *     <li>최초 입력: 중복이면 넣지 않는 INSERT로 넣는다. 그사이 다른 요청이 같은 칸을 먼저 넣었으면 그 기록을 읽어
  *         CONFLICT로 돌려준다</li>
- *     <li>기록이 없던 칸에 미기록 요청은 쓰지 않으므로 잠그지 않고 읽는다. 없는 행을 잠그면 갭 잠금이 걸려, 화면 전체를
- *         저장하는 요청끼리 교착 상태가 될 수 있다</li>
+ *     <li>기록이 없던 칸에 미기록 요청({@code version}·{@code status} 모두 {@code null}): 쓰는 셀을 모두 처리한 뒤
+ *         마지막에 잠금 읽기({@code FOR SHARE})로 확인한다. 그사이 기록이 생겼으면 CONFLICT다. 없는 행을 잠그면 InnoDB가
+ *         갭 잠금을 거는데, 이를 쥔 채 다른 칸을 INSERT하면 화면 전체를 저장하는 요청끼리 서로의 갭 잠금을 기다려 교착
+ *         상태가 된다. 마지막에 확인하면 갭 잠금을 쥔 채 INSERT하는 순서가 생기지 않는다</li>
  *     <li>요청끼리 칸을 잠그는 순서가 엇갈리지 않도록 셀을 회원 id → 외부 참가자 id 순서로 처리한다(결과는 요청 순서).
  *         그래도 교착 상태나 잠금 대기 시간 초과가 나면 요청 전체를 409 {@code OPTIMISTIC_LOCK_CONFLICT}로 실패시킨다</li>
  * </ul>
@@ -154,6 +156,11 @@ public class AttendanceRecordService {
             return new Cell(null, guestId, status, modifier, recordId, version, reason);
         }
 
+        /** 기록이 없던 칸에 미기록 요청. 아무것도 쓰지 않는다. */
+        private boolean isEmptyToEmpty() {
+            return recordId == null && version == null && status == null;
+        }
+
         private boolean hasOneSubject() {
             return (enrollmentId == null) != (guestId == null);
         }
@@ -234,8 +241,16 @@ public class AttendanceRecordService {
                 .mapToInt(Integer::intValue)
                 .toArray();
         try {
+            // 쓰는 셀을 먼저, 기록이 없던 칸에 미기록 요청은 마지막에 처리한다(클래스 설명 "동시 수정").
             for (int i : order) {
-                results[i] = writeCell(session, context, cells.get(i));
+                if (!cells.get(i).isEmptyToEmpty()) {
+                    results[i] = writeCell(session, context, cells.get(i));
+                }
+            }
+            for (int i : order) {
+                if (cells.get(i).isEmptyToEmpty()) {
+                    results[i] = writeCell(session, context, cells.get(i));
+                }
             }
         } catch (PessimisticLockingFailureException e) {
             // 교착 상태나 잠금 대기 시간 초과. MySQL이 트랜잭션을 이미 되돌렸을 수 있어 이어 가지 않는다.
@@ -267,9 +282,11 @@ public class AttendanceRecordService {
             return createOrConflict(session, context, cell);
         }
 
-        // 기록이 없던 칸에 미기록 요청. 아무것도 쓰지 않는다.
-        if (cell.version() == null) {
-            return unchangedOrConflict(session, cell);
+        // 기록이 없던 칸에 미기록 요청. 아무것도 쓰지 않는다. 그사이 기록이 생겼으면 ② 버전 불일치다.
+        if (cell.isEmptyToEmpty()) {
+            return lockRecord(session.getId(), cell, LockModeType.PESSIMISTIC_READ)
+                    .map(record -> CellResult.of(cell, Result.CONFLICT, record))
+                    .orElseGet(() -> CellResult.of(cell, Result.UNCHANGED, null));
         }
 
         // ② 버전. 고칠 칸을 잠금 읽기해 최신 커밋 값으로 판정한다.
@@ -350,27 +367,6 @@ public class AttendanceRecordService {
         attendanceRecordHistoryRepository.save(
                 AttendanceRecordHistory.created(record, snapshot(record), null, context.actorAdminId()));
         return CellResult.of(cell, Result.CREATED, record);
-    }
-
-    /**
-     * 기록이 없던 칸에 미기록 요청({@code version}·{@code status} 모두 {@code null}). 그사이 기록이 생겼으면 ② 버전
-     * 불일치로 {@link Result#CONFLICT}, 아니면 {@link Result#UNCHANGED}다.
-     *
-     * <p>기록이 있는지는 일반 읽기로 먼저 본다. 없는 행을 잠금 읽기하면 InnoDB가 그 자리의 갭 잠금을 건다. 화면 전체를
-     * 저장하는 요청 둘이 같은 출석부의 빈 칸을 갭 잠금한 채 각자 새 칸을 넣으면 서로의 갭 잠금을 기다려 교착 상태가
-     * 된다(TC-034). 일반 읽기는 트랜잭션 스냅숏 뒤에 생긴 기록을 못 보지만, 이 요청은 아무것도 쓰지 않으므로 덮어쓰는
-     * 일은 없다. 기록이 보이면 잠금 읽기로 최신 기록을 다시 읽어 돌려준다.
-     */
-    private CellResult unchangedOrConflict(AttendanceSession session, Cell cell) {
-        boolean seen = cell.enrollmentId() != null
-                ? attendanceRecordRepository.existsBySessionIdAndEnrollmentId(session.getId(), cell.enrollmentId())
-                : attendanceRecordRepository.existsBySessionIdAndGuestId(session.getId(), cell.guestId());
-        if (!seen) {
-            return CellResult.of(cell, Result.UNCHANGED, null);
-        }
-        return lockRecord(session.getId(), cell, LockModeType.PESSIMISTIC_READ)
-                .map(record -> CellResult.of(cell, Result.CONFLICT, record))
-                .orElseGet(() -> CellResult.of(cell, Result.UNCHANGED, null));
     }
 
     /**
