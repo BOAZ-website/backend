@@ -1,0 +1,108 @@
+package com.boaz.backend.domain.attendance;
+
+import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.member.entity.Member;
+import com.boaz.backend.global.common.enums.Track;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+/**
+ * 출결 테스트 데이터. 그룹 생성 API 없이 반기·기간·반기 등록·그룹·그룹장 지정을 바로 저장한다.
+ * 모든 메서드는 저장 후 flush해서 DB 제약을 그 자리에서 확인한다.
+ */
+public class AttendanceFixtures {
+
+    private final TestEntityManager em;
+
+    public AttendanceFixtures(TestEntityManager em) {
+        this.em = em;
+    }
+
+    /** {@code year}년 {@code half} 반기. 기수는 반기마다 겹치지 않게 연도·반기로 정한다. */
+    public ActivitySeason season(int year, ActivitySeason.Half half, ActivitySeason.Status status) {
+        int baseTerm = (year - 2000) * 2 + (half == ActivitySeason.Half.H1 ? 0 : 1) - 24;
+        LocalDate start = LocalDate.of(year, half == ActivitySeason.Half.H1 ? 1 : 7, 6);
+        return em.persistFlushFind(ActivitySeason.builder()
+                .name("%d-%d".formatted(year % 100, half == ActivitySeason.Half.H1 ? 1 : 2))
+                .baseTerm(baseTerm).advTerm(baseTerm - 1)
+                .baseStartOn(start).advStartOn(start)
+                .vacationStudyStartOn(start).semesterStudyStartOn(start.plusMonths(2))
+                .year(year).half(half).status(status)
+                .build());
+    }
+
+    public SeasonPeriod period(ActivitySeason season, SeasonPeriod.Type type) {
+        LocalDate start = type == SeasonPeriod.Type.VACATION
+                ? season.getVacationStudyStartOn() : season.getSemesterStudyStartOn();
+        return em.persistFlushFind(SeasonPeriod.builder()
+                .activitySeasonId(season.getId()).periodType(type)
+                .startDate(start).endDate(start.plusWeeks(7))
+                .build());
+    }
+
+    public Member member(String name) {
+        return em.persistFlushFind(Member.builder()
+                .term(27).track(Track.ENGINEERING).name(name).status(Member.Status.ACTIVE)
+                .build());
+    }
+
+    /** 회원에 연결된 그룹리더 관리자 계정. */
+    public Admin admin(Member member) {
+        return em.persistFlushFind(Admin.builder()
+                .username("leader" + member.getId()).password("{noop}pw")
+                .role(Admin.Role.HOST).name(member.getName()).track(member.getTrack()).term(member.getTerm())
+                .teamName(Admin.TeamName.그룹리더).memberId(member.getId())
+                .build());
+    }
+
+    public MemberEnrollment enroll(Member member, ActivitySeason season) {
+        return em.persistFlushFind(MemberEnrollment.builder()
+                .memberId(member.getId()).activitySeasonId(season.getId())
+                .seasonRole(MemberEnrollment.SeasonRole.ADV).menmenJoined(true)
+                .build());
+    }
+
+    public ActivityGroup generalStudy(SeasonPeriod period, String name) {
+        return em.persistFlushFind(ActivityGroup.builder()
+                .activitySeasonId(period.getActivitySeasonId()).seasonPeriodId(period.getId())
+                .groupType(ActivityGroup.GroupType.STUDY).studyKind(ActivityGroup.StudyKind.GENERAL)
+                .name(name).plannedSessions(10)
+                .build());
+    }
+
+    public ActivityGroup advTeam(ActivitySeason season, String name) {
+        return em.persistFlushFind(ActivityGroup.builder()
+                .activitySeasonId(season.getId())
+                .groupType(ActivityGroup.GroupType.ADV_TEAM)
+                .name(name).track(Track.ENGINEERING)
+                .build());
+    }
+
+    /** 반기는 그룹의 반기로 넣는다. 등록이 다른 반기면 복합 FK가 막는다. */
+    public AdminGroupLeader assignLeader(ActivityGroup group, MemberEnrollment enrollment) {
+        return em.persistFlushFind(AdminGroupLeader.builder()
+                .groupId(group.getId()).enrollmentId(enrollment.getId())
+                .activitySeasonId(group.getActivitySeasonId())
+                .assignedAt(LocalDateTime.now())
+                .build());
+    }
+
+    /** 그룹장 교체: 현재 그룹장을 해임하고 새 그룹장을 지정한다. */
+    public AdminGroupLeader changeLeader(AdminGroupLeader current, MemberEnrollment next) {
+        AdminGroupLeader managed = em.find(AdminGroupLeader.class, current.getId());
+        managed.revoke(LocalDateTime.now());
+        em.flush();
+        return em.persistFlushFind(AdminGroupLeader.builder()
+                .groupId(managed.getGroupId()).enrollmentId(next.getId())
+                .activitySeasonId(managed.getActivitySeasonId())
+                .assignedAt(LocalDateTime.now())
+                .build());
+    }
+}
