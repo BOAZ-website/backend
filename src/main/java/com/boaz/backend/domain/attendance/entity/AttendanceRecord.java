@@ -18,8 +18,9 @@ import java.time.LocalDateTime;
  * 정확히 하나를 채운다. 직접 만들거나 고치지 말고 {@code AttendanceRecordService}를 거친다. 그래야 정정 사유 검사와
  * 변경 이력이 빠지지 않는다.
  *
- * <p>{@link #version}은 같은 칸의 동시 수정을 막는 낙관적 잠금 값이다. ERD에 생성 시각이 없어 {@code BaseEntity}를
- * 상속하지 않고 수정 시각만 둔다.
+ * <p>{@link #version}은 같은 칸의 동시 수정을 막는 낙관적 잠금 값이다. 서비스는 칸을 잠금 읽기한 뒤 요청의 version과
+ * 비교해 충돌을 판정한다. 최초 입력은 서비스가 중복이면 넣지 않는 INSERT로 넣으므로 version 0과 수정 시각도 서비스가
+ * 넣는다. ERD에 생성 시각이 없어 {@code BaseEntity}를 상속하지 않고 수정 시각만 둔다.
  */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -104,9 +105,5 @@ public class AttendanceRecord {
         this.modifier = modifier;
         this.source = source;
         this.recordedBy = recordedBy;
-    }
-
-    public boolean hasSameValue(Status status, Modifier modifier) {
-        return this.status == status && this.modifier == modifier;
     }
 }
