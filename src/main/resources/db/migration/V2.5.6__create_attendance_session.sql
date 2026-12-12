@@ -2,6 +2,7 @@
 -- BASE·ADV는 주차(week_id), 스터디는 회차(study_round_id), 행사는 출결 열(event_column_id) 기준으로 출석부가 하나씩 있다.
 -- week_id·study_round_id·event_id·event_column_id의 FK는 아직 대상 테이블이 없어 걸지 않는다.
 --   season_week는 출결-03(#281), study_round는 출결-06(#284), event·event_column은 행사 이슈에서 만들고 그때 FK를 추가한다.
+--   event_column_id는 ERD대로 (event_column_id, event_id) → event_column(id, event_id) 복합 FK로 건다.
 -- group_id는 (group_id, activity_season_id) 복합 FK다. ADV 팀이 출석부와 같은 반기인지 DB가 확인한다.
 -- session_key는 STORED 생성 컬럼이고 엔티티에서는 읽기만 한다. 동시에 같은 출석부를 만들면 이 UNIQUE에 걸리고,
 --   앱은 INSERT ... ON DUPLICATE KEY UPDATE로 기존 행을 그대로 두고 다시 읽는다.

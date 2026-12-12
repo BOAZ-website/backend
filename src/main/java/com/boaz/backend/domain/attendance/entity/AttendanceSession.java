@@ -75,7 +75,7 @@ public class AttendanceSession {
     /** {@code event.id}. 행사. FK는 행사 이슈에서 건다. */
     private Long eventId;
 
-    /** {@code event_column.id}. 행사 출결 열. FK는 행사 이슈에서 건다. */
+    /** {@code event_column.id}. 행사 출결 열. FK는 행사 이슈에서 {@code (event_column_id, event_id)} 복합 FK로 건다. */
     private Long eventColumnId;
 
     /** {@code study_round.id}. 스터디. FK는 출결-06(#284)에서 건다. */
