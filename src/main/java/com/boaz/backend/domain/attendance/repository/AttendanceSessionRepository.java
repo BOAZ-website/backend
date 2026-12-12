@@ -1,0 +1,50 @@
+package com.boaz.backend.domain.attendance.repository;
+
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDate;
+import java.util.Optional;
+
+public interface AttendanceSessionRepository extends JpaRepository<AttendanceSession, Long> {
+
+    Optional<AttendanceSession> findBySessionKey(String sessionKey);
+
+    /**
+     * {@link #insertIfAbsent} 뒤에 다시 읽을 때 쓴다. 잠금 읽기라 REPEATABLE READ 스냅숏이 아니라 최신 커밋을 본다.
+     * 다른 요청이 먼저 만든 출석부도 이 읽기로 찾는다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT s FROM AttendanceSession s WHERE s.sessionKey = :sessionKey")
+    Optional<AttendanceSession> findBySessionKeyForShare(@Param("sessionKey") String sessionKey);
+
+    /**
+     * 출석부가 없을 때만 넣는다. 같은 {@code session_key}가 이미 있으면(동시에 먼저 만든 요청 포함) 기존 행을 그대로 둔다.
+     * 중복 키 예외를 내지 않으므로 호출한 트랜잭션이 롤백 대상이 되지 않는다. 넣은 뒤에는 {@link #findBySessionKeyForShare}로 다시 읽는다.
+     * 활동별 필수 칸이 빠지면 CHECK 위반으로 실패한다.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = false)
+    @Query(value = """
+            INSERT INTO attendance_session
+                (activity_season_id, activity_type, week_id, group_id, event_id, event_column_id,
+                 study_round_id, track, study_row, held_on)
+            VALUES (:seasonId, :activityType, :weekId, :groupId, :eventId, :eventColumnId,
+                    :studyRoundId, :track, :studyRow, :heldOn)
+            ON DUPLICATE KEY UPDATE id = id
+            """, nativeQuery = true)
+    int insertIfAbsent(@Param("seasonId") Long seasonId,
+                       @Param("activityType") String activityType,
+                       @Param("weekId") Long weekId,
+                       @Param("groupId") Long groupId,
+                       @Param("eventId") Long eventId,
+                       @Param("eventColumnId") Long eventColumnId,
+                       @Param("studyRoundId") Long studyRoundId,
+                       @Param("track") String track,
+                       @Param("studyRow") String studyRow,
+                       @Param("heldOn") LocalDate heldOn);
+}
