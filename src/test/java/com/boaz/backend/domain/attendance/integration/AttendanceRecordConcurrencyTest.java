@@ -75,6 +75,8 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     private Long enrollmentId;
     private Long otherMemberId;
     private Long otherEnrollmentId;
+    private Long thirdMemberId;
+    private Long thirdEnrollmentId;
     private Long adminId;
 
     @BeforeEach
@@ -101,6 +103,13 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
                     .memberId(otherMember.getId()).activitySeasonId(season.getId())
                     .seasonRole(MemberEnrollment.SeasonRole.BASE).menmenJoined(true).build();
             em.persist(otherEnrollment);
+            Member thirdMember = Member.builder()
+                    .term(90).track(Track.ENGINEERING).name("세번째칸").status(Member.Status.ACTIVE).build();
+            em.persist(thirdMember);
+            MemberEnrollment thirdEnrollment = MemberEnrollment.builder()
+                    .memberId(thirdMember.getId()).activitySeasonId(season.getId())
+                    .seasonRole(MemberEnrollment.SeasonRole.BASE).menmenJoined(true).build();
+            em.persist(thirdEnrollment);
             Admin admin = Admin.builder()
                     .username("att_conc_" + member.getId()).password("{noop}pw").role(Admin.Role.TEAM)
                     .name("운영").track(Track.ENGINEERING).term(90).teamName(Admin.TeamName.운영지원팀)
@@ -111,6 +120,8 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
             enrollmentId = enrollment.getId();
             otherMemberId = otherMember.getId();
             otherEnrollmentId = otherEnrollment.getId();
+            thirdMemberId = thirdMember.getId();
+            thirdEnrollmentId = thirdEnrollment.getId();
             adminId = admin.getId();
         });
     }
@@ -124,8 +135,9 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
                 + " WHERE s.activity_season_id = ?", seasonId);
         jdbc.update("DELETE FROM attendance_session WHERE activity_season_id = ?", seasonId);
         jdbc.update("DELETE FROM admin WHERE id = ?", adminId);
-        jdbc.update("DELETE FROM member_enrollment WHERE id IN (?, ?)", enrollmentId, otherEnrollmentId);
-        jdbc.update("DELETE FROM member WHERE id IN (?, ?)", memberId, otherMemberId);
+        jdbc.update("DELETE FROM member_enrollment WHERE id IN (?, ?, ?)",
+                enrollmentId, otherEnrollmentId, thirdEnrollmentId);
+        jdbc.update("DELETE FROM member WHERE id IN (?, ?, ?)", memberId, otherMemberId, thirdMemberId);
         jdbc.update("DELETE FROM activity_season WHERE id = ?", seasonId);
     }
 
@@ -159,6 +171,19 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
                 assertThat(proceed.await(10, TimeUnit.SECONDS)).isTrue();
             }
             return value;
+        };
+    }
+
+    /** 첫 호출만 실제 메서드를 부르기 전에 {@code reached}를 알리고 {@code proceed}까지 멈춘다. */
+    private static Answer<?> pauseBeforeFirstCall(Object spy, CountDownLatch reached, CountDownLatch proceed) {
+        Answer<?> real = mockingDetails(spy).getMockCreationSettings().getDefaultAnswer();
+        AtomicBoolean first = new AtomicBoolean(true);
+        return inv -> {
+            if (first.compareAndSet(true, false)) {
+                reached.countDown();
+                assertThat(proceed.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            return real.answer(inv);
         };
     }
 
@@ -350,5 +375,45 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         assertThat(result.record().getStatus()).isEqualTo(Status.LATE);
         assertThat(result.record().getVersion()).isZero();
         assertThat(storedStatus(session, enrollmentId)).isEqualTo("LATE");
+    }
+
+    @Test
+    @DisplayName("TC-034 [예외] 빈 칸 미기록과 새 칸 입력이 섞인 저장 둘이 같은 출석부에 동시에 옴 → 교착 상태 없이 둘 다 저장")
+    void concurrentGridSavesWithEmptyCells() throws Exception {
+        AttendanceSession session = baseSession(1);
+        // 화면 전체를 저장하는 요청처럼, 비어 있는 칸(미기록 그대로)과 새로 입력한 칸을 함께 보낸다.
+        List<Cell> first = List.of(
+                Cell.ofEnrollment(enrollmentId, null, null, null),
+                Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null));
+        List<Cell> second = List.of(
+                Cell.ofEnrollment(enrollmentId, null, null, null),
+                Cell.ofEnrollment(thirdEnrollmentId, Status.LATE, null, null));
+
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        // 먼저 시작한 요청을 빈 칸을 본 뒤, 새 칸을 넣기 직전에 멈춘다.
+        doAnswer(pauseBeforeFirstCall(recordRepository, reached, proceed))
+                .when(recordRepository).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<List<CellResult>> slow = pool.submit(
+                    () -> recordService.write(session, WriteContext.direct(adminId), first));
+            assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<List<CellResult>> fast = pool.submit(
+                    () -> recordService.write(session, WriteContext.direct(adminId), second));
+
+            assertThat(fast.get(10, TimeUnit.SECONDS)).extracting(CellResult::result)
+                    .as("먼저 시작한 요청을 기다리지 않는다").containsExactly(Result.UNCHANGED, Result.CREATED);
+            proceed.countDown();
+            assertThat(slow.get(20, TimeUnit.SECONDS)).extracting(CellResult::result)
+                    .containsExactly(Result.UNCHANGED, Result.CREATED);
+        } finally {
+            proceed.countDown();
+            pool.shutdownNow();
+        }
+
+        assertThat(storedStatus(session, otherEnrollmentId)).isEqualTo("PRESENT");
+        assertThat(storedStatus(session, thirdEnrollmentId)).isEqualTo("LATE");
     }
 }
