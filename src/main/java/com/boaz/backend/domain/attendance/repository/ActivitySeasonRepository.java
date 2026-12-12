@@ -1,0 +1,21 @@
+package com.boaz.backend.domain.attendance.repository;
+
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Optional;
+
+public interface ActivitySeasonRepository extends JpaRepository<ActivitySeason, Long> {
+
+    /**
+     * 반기 쓰기 공통 검사({@code SeasonWriteGuard})가 쓰는 공유 잠금({@code FOR SHARE}). 같은 반기에 쓰는 요청끼리는
+     * 서로 막지 않고, 반기 상태를 바꾸는 요청(반기 종료 등의 {@code FOR UPDATE})은 이 잠금이 풀릴 때까지 기다린다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT s FROM ActivitySeason s WHERE s.id = :id")
+    Optional<ActivitySeason> findByIdForShare(@Param("id") Long id);
+}

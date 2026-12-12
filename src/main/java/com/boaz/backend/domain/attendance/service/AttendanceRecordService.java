@@ -1,0 +1,444 @@
+package com.boaz.backend.domain.attendance.service;
+
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Modifier;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Source;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecordHistory;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.repository.AttendanceRecordHistoryRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository.LockedRecord;
+import com.boaz.backend.global.exception.CustomException;
+import com.boaz.backend.global.exception.ErrorCode;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.IntStream;
+
+/**
+ * 공식 출결 기록 쓰기. BASE·ADV·스터디·행사의 직접 입력과 제출 승인 반영이 모두 이 서비스로 기록을 바꾼다.
+ * 기록을 바꾼 셀마다 같은 트랜잭션에서 {@code attendance_record_history}를 한 행 남긴다.
+ *
+ * <p><b>셀 판정 순서</b>(ATT-38). 앞 단계에 걸리면 뒤 단계는 보지 않는다.
+ * <ol>
+ *     <li>형식: 활동에 허용되지 않은 상태, 행사가 아닌데 {@code modifier}, 사유 200자 초과, {@code record_id}와
+ *         {@code version} 중 하나만 옴 → {@link Result#INVALID}</li>
+ *     <li>버전: 저장된 기록의 {@code record_id}·{@code version}과 요청 값이 다름 → {@link Result#CONFLICT}.
+ *         요청이 {@code null}(새 셀)인데 기록이 있거나, 값을 보냈는데 기록이 없는 경우도 포함한다. 기록을 지우고 다시
+ *         만들면 새 기록의 {@code version}도 0이라, {@code record_id}까지 봐야 예전 화면의 요청을 가려낸다</li>
+ *     <li>같은 값: 저장값과 같음(기록 없음에 미기록 요청 포함) → {@link Result#UNCHANGED}. 사유를 보지 않는다.
+ *         무엇을 같은 값으로 보는지는 {@link CellValue#sameAs}에 있다</li>
+ *     <li>사유: 기존 기록을 정정·삭제하는데 사유가 없거나, 공백·특수기호·이모지를 뺀 글자가 5자 미만 → {@link Result#INVALID}</li>
+ *     <li>저장 → {@link Result#CREATED}·{@link Result#UPDATED}·{@link Result#DELETED}</li>
+ * </ol>
+ *
+ * <p><b>최초 입력과 정정.</b> 기록이 없는 칸에 처음 넣으면 사유를 받지 않고, 요청에 와도 저장하지 않는다. 기존 기록의
+ * 상태를 바꾸거나 지우면(미기록) 사유가 필수다({@link ReasonPolicy#REQUIRED_ON_CORRECTION}).
+ *
+ * <p><b>동시 수정.</b> 충돌한 칸만 {@link Result#CONFLICT}(최신 기록 포함)로 돌려주고 나머지 칸은 저장한다.
+ * <ul>
+ *     <li>정정·삭제: 기존 기록을 잠금 읽기({@code FOR UPDATE})로 읽어 최신 커밋 값으로 버전을 판정한다. 호출하는 쪽이 같은
+ *         트랜잭션에서 기록을 먼저 읽어 두었어도 옛 값으로 판정하지 않는다. 잠근 칸은 이 트랜잭션이 끝날 때까지 다른 요청이
+ *         고치지 못하므로, 같은 칸을 동시에 고치면 나중 요청이 기다렸다가 판정 단계에서 CONFLICT를 받는다</li>
+ *     <li>최초 입력: 중복이면 넣지 않는 INSERT로 넣는다. 그사이 다른 요청이 같은 칸을 먼저 넣었으면 그 기록을 읽어
+ *         CONFLICT로 돌려준다</li>
+ *     <li>기록이 없던 칸에 미기록 요청({@code version}·{@code status} 모두 {@code null}): 쓰는 셀을 모두 처리한 뒤
+ *         마지막에 잠금 읽기({@code FOR SHARE})로 확인한다. 그사이 기록이 생겼으면 CONFLICT다. 없는 행을 잠그면 InnoDB가
+ *         갭 잠금을 거는데, 이를 쥔 채 다른 칸을 INSERT하면 화면 전체를 저장하는 요청끼리 서로의 갭 잠금을 기다려 교착
+ *         상태가 된다. 마지막에 확인하면 갭 잠금을 쥔 채 INSERT하는 순서가 생기지 않는다</li>
+ *     <li>요청끼리 칸을 잠그는 순서가 엇갈리지 않도록 셀을 회원 id → 외부 참가자 id 순서로 처리한다(결과는 요청 순서).
+ *         그래도 교착 상태나 잠금 대기 시간 초과가 나면 요청 전체를 409 {@code OPTIMISTIC_LOCK_CONFLICT}로 실패시킨다</li>
+ * </ul>
+ *
+ * <p>호출하는 쪽이 할 일: 권한, 주차·그룹·회차 정합성, 셀의 회원이 그 출석부 명단에 있는지 확인한다.
+ * 명단에 없는 셀은 이 서비스에 넘기지 말고 {@link Result#INVALID}로 처리한다.
+ */
+@Service
+@RequiredArgsConstructor
+public class AttendanceRecordService {
+
+    static final int REASON_MAX_LENGTH = 200;
+    static final int REASON_MIN_MEANINGFUL_LENGTH = 5;
+
+    /** 이력 JSON 직렬화용. 앱 설정(이름 규칙 등)에 따라 이력 모양이 바뀌지 않도록 따로 둔다. */
+    private static final ObjectMapper HISTORY_JSON = new ObjectMapper();
+
+    /** 처리 순서: 회원 셀을 id 순서로 먼저, 외부 참가자 셀을 id 순서로 나중에. */
+    private static final Comparator<Cell> LOCK_ORDER = Comparator
+            .comparing((Cell cell) -> cell.enrollmentId() == null)
+            .thenComparing(cell -> cell.enrollmentId() != null ? cell.enrollmentId() : cell.guestId());
+
+    private final AttendanceRecordRepository attendanceRecordRepository;
+    private final AttendanceRecordHistoryRepository attendanceRecordHistoryRepository;
+    private final SeasonWriteGuard seasonWriteGuard;
+    private final EntityManager entityManager;
+
+    public enum Result {
+        CREATED, UPDATED, DELETED, UNCHANGED, CONFLICT, INVALID
+    }
+
+    /** 정정 사유를 어떻게 다룰지. 입력 경로마다 다르다. */
+    public enum ReasonPolicy {
+        /** 운영지원팀 직접 입력(BASE·ADV·스터디). 기존 기록을 정정·삭제하면 사유 필수. */
+        REQUIRED_ON_CORRECTION,
+        /** 행사 직접 입력(ATT-59). 사유 선택. 오면 정정·삭제 이력에 남긴다. */
+        OPTIONAL,
+        /** 제출 승인 반영. 사유를 받지 않고 이력의 사유는 NULL이다. */
+        NONE
+    }
+
+    /**
+     * 한 요청의 공통 값.
+     *
+     * @param actorAdminId 변경을 수행한 계정. 이력의 {@code actor_admin_id}
+     * @param recordedBy   기록에 남길 계정. 직접 입력이면 수행 계정, 제출 승인이면 제출한 리더
+     */
+    public record WriteContext(Source source, ReasonPolicy reasonPolicy, Long actorAdminId, Long recordedBy) {
+
+        public WriteContext {
+            Objects.requireNonNull(source);
+            Objects.requireNonNull(reasonPolicy);
+        }
+
+        /** BASE·ADV·스터디 운영지원팀 직접 입력. */
+        public static WriteContext direct(Long actorAdminId) {
+            return new WriteContext(Source.DIRECT, ReasonPolicy.REQUIRED_ON_CORRECTION, actorAdminId, actorAdminId);
+        }
+
+        /** 행사 직접 입력. 사유는 선택이다. */
+        public static WriteContext directReasonOptional(Long actorAdminId) {
+            return new WriteContext(Source.DIRECT, ReasonPolicy.OPTIONAL, actorAdminId, actorAdminId);
+        }
+
+        /** 리더 제출 승인 반영. 기록에는 제출한 리더를, 이력에는 승인한 계정을 남긴다. */
+        public static WriteContext submission(Long approverAdminId, Long submitterAdminId) {
+            return new WriteContext(Source.SUBMISSION, ReasonPolicy.NONE, approverAdminId, submitterAdminId);
+        }
+    }
+
+    /**
+     * 셀 하나의 요청. 회원({@code enrollmentId})과 외부 참가자({@code guestId}) 중 하나만 채운다.
+     *
+     * @param status   {@code null}이면 미기록(기록 삭제)
+     * @param recordId 조회 때 받은 기록 {@code record_id}. 기록이 없던 칸이면 {@code null}
+     * @param version  조회 때 받은 기록 {@code version}. 기록이 없던 칸이면 {@code null}.
+     *                 {@code recordId}와 둘 다 {@code null}이거나 둘 다 값이 있어야 한다
+     */
+    public record Cell(Long enrollmentId, Long guestId, Status status, Modifier modifier, Long recordId,
+                       Long version, String reason) {
+
+        public static Cell ofEnrollment(Long enrollmentId, Status status, Long recordId, Long version,
+                                        String reason) {
+            return new Cell(enrollmentId, null, status, null, recordId, version, reason);
+        }
+
+        public static Cell ofGuest(Long guestId, Status status, Modifier modifier, Long recordId, Long version,
+                                   String reason) {
+            return new Cell(null, guestId, status, modifier, recordId, version, reason);
+        }
+
+        /** 기록이 없던 칸에 미기록 요청. 아무것도 쓰지 않는다. */
+        private boolean isEmptyToEmpty() {
+            return recordId == null && version == null && status == null;
+        }
+
+        private boolean hasOneSubject() {
+            return (enrollmentId == null) != (guestId == null);
+        }
+
+        private Object subjectKey() {
+            return enrollmentId != null ? "E" + enrollmentId : "G" + guestId;
+        }
+    }
+
+    /**
+     * 셀 하나의 결과.
+     *
+     * @param errorCode {@link Result#INVALID}면 {@code INVALID_INPUT_VALUE}, {@link Result#CONFLICT}면
+     *                  {@code OPTIMISTIC_LOCK_CONFLICT}. 성공이면 {@code null}
+     * @param record    저장 결과, 또는 충돌이면 최신 기록. 미기록이면 {@code null}
+     */
+    public record CellResult(Long enrollmentId, Long guestId, Result result, ErrorCode errorCode,
+                             AttendanceRecord record) {
+
+        private static CellResult of(Cell cell, Result result, AttendanceRecord record) {
+            ErrorCode errorCode = switch (result) {
+                case INVALID -> ErrorCode.INVALID_INPUT_VALUE;
+                case CONFLICT -> ErrorCode.OPTIMISTIC_LOCK_CONFLICT;
+                default -> null;
+            };
+            return new CellResult(cell.enrollmentId(), cell.guestId(), result, errorCode, record);
+        }
+    }
+
+    /**
+     * 같은 값 판정과 이력 JSON이 함께 보는 칸의 값. 두 곳이 서로 다른 값을 보지 않도록 한곳에 모았다.
+     *
+     * <p>판정·이력에 넣을 값이 늘면 이 레코드에 필드를 더하고 {@link #of}·{@link #requested}·{@link #sameAs}를 함께
+     * 고친다. 예: 출결-06(#284)의 일반 스터디 진행일 변경(ATT-50)은 상태가 같아도 {@code UPDATED}이고 사유가 필수이며,
+     * 이력에 변경 전후 {@code held_on}을 남긴다. 회차 진행일을 {@link WriteContext}로 넘겨 여기에 {@code heldOn}을
+     * 더하면, 이 서비스를 우회하지 않고 같은 판정 순서·사유 검사·이력을 그대로 쓴다.
+     */
+    record CellValue(Status status, Modifier modifier, Source source, Long recordedBy) {
+
+        static CellValue of(AttendanceRecord record) {
+            return new CellValue(record.getStatus(), record.getModifier(), record.getSource(), record.getRecordedBy());
+        }
+
+        static CellValue requested(Cell cell, WriteContext context) {
+            return new CellValue(cell.status(), cell.modifier(), context.source(), context.recordedBy());
+        }
+
+        /**
+         * 저장값({@code this})과 요청값이 같은가. 직접 입력은 상태·신입 특칙만 본다. 제출 승인 반영은 입력 경로와 기록
+         * 계정도 본다. 승인하면 기록이 {@code source=SUBMISSION}, {@code recorded_by=제출자}로 바뀌고 이력이 남아야 하므로
+         * (ATT-46), 상태가 같아도 직접 입력 기록이나 다른 제출자의 기록이면 {@code UPDATED}다.
+         */
+        boolean sameAs(CellValue requested) {
+            boolean sameStatus = status == requested.status && modifier == requested.modifier;
+            if (requested.source != Source.SUBMISSION) {
+                return sameStatus;
+            }
+            return sameStatus && source == requested.source && Objects.equals(recordedBy, requested.recordedBy);
+        }
+    }
+
+    /**
+     * 한 출석부의 셀들을 판정하고 저장한다. 반기 쓰기 검사를 먼저 거치므로 {@code ARCHIVED} 반기면 아무것도 쓰지 않고
+     * 409 {@code SEASON_ARCHIVED}다. 셀 목록이 비었거나 같은 회원·참가자가 두 번 나오면 400 {@code INVALID_INPUT_VALUE}로
+     * 전체를 거부한다.
+     *
+     * @return 요청 셀 순서대로의 결과
+     */
+    @Transactional
+    public List<CellResult> write(AttendanceSession session, WriteContext context, List<Cell> cells) {
+        Objects.requireNonNull(session.getId(), "저장된 출석부여야 한다");
+        seasonWriteGuard.lockForWrite(session.getActivitySeasonId());
+        validateRequest(cells);
+
+        CellResult[] results = new CellResult[cells.size()];
+        int[] order = IntStream.range(0, cells.size()).boxed()
+                .sorted(Comparator.comparing(cells::get, LOCK_ORDER))
+                .mapToInt(Integer::intValue)
+                .toArray();
+        try {
+            // 쓰는 셀을 먼저, 기록이 없던 칸에 미기록 요청은 마지막에 처리한다(클래스 설명 "동시 수정").
+            for (int i : order) {
+                if (!cells.get(i).isEmptyToEmpty()) {
+                    results[i] = writeCell(session, context, cells.get(i));
+                }
+            }
+            for (int i : order) {
+                if (cells.get(i).isEmptyToEmpty()) {
+                    results[i] = writeCell(session, context, cells.get(i));
+                }
+            }
+        } catch (PessimisticLockingFailureException e) {
+            // 교착 상태나 잠금 대기 시간 초과. MySQL이 트랜잭션을 이미 되돌렸을 수 있어 이어 가지 않는다.
+            throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        return Arrays.asList(results);
+    }
+
+    private static void validateRequest(List<Cell> cells) {
+        if (cells == null || cells.isEmpty()) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        Set<Object> seen = new HashSet<>();
+        for (Cell cell : cells) {
+            if (cell == null || !cell.hasOneSubject() || !seen.add(cell.subjectKey())) {
+                throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+            }
+        }
+    }
+
+    private CellResult writeCell(AttendanceSession session, WriteContext context, Cell cell) {
+        // ① 형식
+        if (!isValidFormat(session, cell)) {
+            return CellResult.of(cell, Result.INVALID, null);
+        }
+
+        // 기록이 없던 칸에 처음 넣는 요청. 넣어 보고, 그사이 생긴 기록이 있으면 ② 버전 불일치다.
+        if (cell.version() == null && cell.status() != null) {
+            return createOrConflict(session, context, cell);
+        }
+
+        // 기록이 없던 칸에 미기록 요청. 아무것도 쓰지 않는다. 그사이 기록이 생겼으면 ② 버전 불일치다.
+        if (cell.isEmptyToEmpty()) {
+            return lockRecord(session.getId(), cell, LockModeType.PESSIMISTIC_READ)
+                    .map(record -> CellResult.of(cell, Result.CONFLICT, record))
+                    .orElseGet(() -> CellResult.of(cell, Result.UNCHANGED, null));
+        }
+
+        // ② 버전. 고칠 칸을 잠금 읽기해 최신 커밋 값으로 판정한다.
+        AttendanceRecord existing = lockRecord(session.getId(), cell, LockModeType.PESSIMISTIC_WRITE).orElse(null);
+        if (existing == null || !existing.getId().equals(cell.recordId())
+                || !existing.getVersion().equals(cell.version())) {
+            return CellResult.of(cell, Result.CONFLICT, existing);
+        }
+
+        // ③ 같은 값
+        if (CellValue.of(existing).sameAs(CellValue.requested(cell, context))) {
+            return CellResult.of(cell, Result.UNCHANGED, existing);
+        }
+
+        // ④ 정정·삭제 사유
+        if (context.reasonPolicy() == ReasonPolicy.REQUIRED_ON_CORRECTION && !hasEnoughReason(cell.reason())) {
+            return CellResult.of(cell, Result.INVALID, existing);
+        }
+
+        // ⑤ 저장
+        String reason = correctionReason(context, cell.reason());
+        if (cell.status() == null) {
+            delete(existing, context, reason);
+            return CellResult.of(cell, Result.DELETED, null);
+        }
+        return CellResult.of(cell, Result.UPDATED, update(existing, context, cell, reason));
+    }
+
+    private static boolean isValidFormat(AttendanceSession session, Cell cell) {
+        if (cell.status() != null && !session.getActivityType().allows(cell.status())) {
+            return false;
+        }
+        if (cell.modifier() != null
+                && (cell.status() == null || session.getActivityType() != AttendanceSession.ActivityType.EVENT)) {
+            return false;
+        }
+        if (cell.guestId() != null && session.getActivityType() != AttendanceSession.ActivityType.EVENT) {
+            return false;
+        }
+        if ((cell.recordId() == null) != (cell.version() == null)) {
+            return false;
+        }
+        return cell.reason() == null
+                || cell.reason().codePointCount(0, cell.reason().length()) <= REASON_MAX_LENGTH;
+    }
+
+    /** 공백·특수기호·이모지를 빼고 남은 글자(문자·숫자)가 5자 이상인지. */
+    static boolean hasEnoughReason(String reason) {
+        if (reason == null) {
+            return false;
+        }
+        return reason.codePoints().filter(Character::isLetterOrDigit).count() >= REASON_MIN_MEANINGFUL_LENGTH;
+    }
+
+    private static String correctionReason(WriteContext context, String reason) {
+        if (context.reasonPolicy() == ReasonPolicy.NONE || reason == null || reason.isBlank()) {
+            return null;
+        }
+        return reason.strip();
+    }
+
+    /**
+     * 최초 입력. 중복이면 넣지 않는 INSERT로 넣고, 넣지 못했으면 그사이 다른 요청이 만든 기록을 CONFLICT로 돌려준다.
+     * 사유는 받지 않으므로 이력의 사유는 NULL이다.
+     */
+    private CellResult createOrConflict(AttendanceSession session, WriteContext context, Cell cell) {
+        int inserted = attendanceRecordRepository.insertIfAbsent(session.getId(), cell.enrollmentId(), cell.guestId(),
+                cell.status().name(), cell.modifier() == null ? null : cell.modifier().name(),
+                context.source().name(), context.recordedBy(), LocalDateTime.now());
+        LockModeType lock = inserted == 1 ? LockModeType.PESSIMISTIC_WRITE : LockModeType.PESSIMISTIC_READ;
+        AttendanceRecord record = lockRecord(session.getId(), cell, lock).orElseThrow(() ->
+                // INSERT IGNORE가 중복 말고 다른 이유(FK·CHECK 위반)로 넣지 않았다. 호출하는 쪽의 잘못이다.
+                new DataIntegrityViolationException("출결 기록을 넣지 못했다. 출석부·회원·외부 참가자·기록 계정을 확인한다: "
+                        + cell.subjectKey()));
+        if (inserted == 0) {
+            return CellResult.of(cell, Result.CONFLICT, record);
+        }
+        attendanceRecordHistoryRepository.save(
+                AttendanceRecordHistory.created(record, snapshot(record), null, context.actorAdminId()));
+        return CellResult.of(cell, Result.CREATED, record);
+    }
+
+    /**
+     * 칸의 기록을 잠금 읽기로 찾아 최신 커밋 값의 엔티티로 돌려준다.
+     *
+     * <p>먼저 id·version만 잠금 읽기로 얻는다({@link LockedRecord}). 영속성 컨텍스트나 트랜잭션 스냅숏에 남은 엔티티가
+     * 그보다 옛 값이거나 스냅숏에 아예 없으면, 같은 잠금으로 다시 읽어 최신 값으로 바꾼다. 이 칸은 이미 잠겨 있어 다시
+     * 읽는 동안 다른 요청이 바꾸지 못한다.
+     */
+    private Optional<AttendanceRecord> lockRecord(Long sessionId, Cell cell, LockModeType lock) {
+        boolean forUpdate = lock == LockModeType.PESSIMISTIC_WRITE;
+        Optional<LockedRecord> locked = cell.enrollmentId() != null
+                ? (forUpdate
+                        ? attendanceRecordRepository.lockForUpdateByEnrollment(sessionId, cell.enrollmentId())
+                        : attendanceRecordRepository.lockForShareByEnrollment(sessionId, cell.enrollmentId()))
+                : (forUpdate
+                        ? attendanceRecordRepository.lockForUpdateByGuest(sessionId, cell.guestId())
+                        : attendanceRecordRepository.lockForShareByGuest(sessionId, cell.guestId()));
+        return locked.map(row -> {
+            AttendanceRecord record = entityManager.find(AttendanceRecord.class, row.getId());
+            if (record == null) {
+                // 트랜잭션 스냅숏 뒤에 다른 요청이 만든 기록이다. 잠금 읽기는 최신 커밋을 본다.
+                return entityManager.find(AttendanceRecord.class, row.getId(), lock);
+            }
+            if (!record.getVersion().equals(row.getVersion())) {
+                entityManager.refresh(record, lock);
+            }
+            return record;
+        });
+    }
+
+    private AttendanceRecord update(AttendanceRecord record, WriteContext context, Cell cell, String reason) {
+        String before = snapshot(record);
+        record.change(cell.status(), cell.modifier(), context.source(), context.recordedBy());
+        flush();
+        attendanceRecordHistoryRepository.save(
+                AttendanceRecordHistory.updated(record, before, snapshot(record), reason, context.actorAdminId()));
+        return record;
+    }
+
+    private void delete(AttendanceRecord record, WriteContext context, String reason) {
+        String before = snapshot(record);
+        attendanceRecordRepository.delete(record);
+        flush();
+        attendanceRecordHistoryRepository.save(
+                AttendanceRecordHistory.deleted(record, before, reason, context.actorAdminId()));
+    }
+
+    /**
+     * 셀마다 바로 저장해 version을 올린다. 칸을 잠근 뒤 최신 값으로 판정했으므로 정상 흐름에서는 버전 검사에 걸리지
+     * 않는다. 그래도 걸리면(잠금 없이 기록을 바꾼 코드가 있는 경우 등) 트랜잭션을 이어 갈 수 없어 요청 전체를 409로 끝낸다.
+     */
+    private void flush() {
+        try {
+            attendanceRecordRepository.flush();
+        } catch (OptimisticLockingFailureException e) {
+            throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+    }
+
+    private static String snapshot(AttendanceRecord record) {
+        CellValue value = CellValue.of(record);
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("status", value.status().name());
+        values.put("modifier", value.modifier() == null ? null : value.modifier().name());
+        values.put("source", value.source().name());
+        values.put("recorded_by", value.recordedBy());
+        values.put("version", record.getVersion());
+        try {
+            return HISTORY_JSON.writeValueAsString(values);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("출결 이력 JSON을 만들지 못했다", e);
+        }
+    }
+}

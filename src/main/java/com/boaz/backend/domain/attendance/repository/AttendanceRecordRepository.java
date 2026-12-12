@@ -1,0 +1,78 @@
+package com.boaz.backend.domain.attendance.repository;
+
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
+public interface AttendanceRecordRepository extends JpaRepository<AttendanceRecord, Long> {
+
+    Optional<AttendanceRecord> findBySessionIdAndEnrollmentId(Long sessionId, Long enrollmentId);
+
+    Optional<AttendanceRecord> findBySessionIdAndGuestId(Long sessionId, Long guestId);
+
+    List<AttendanceRecord> findBySessionId(Long sessionId);
+
+    /**
+     * 잠금 읽기로 찾은 칸 기록의 id와 version. 잠금 읽기는 REPEATABLE READ 스냅숏이 아니라 최신 커밋을 본다.
+     *
+     * <p>엔티티가 아니라 두 값만 읽는다. 영속성 컨텍스트에 같은 기록의 옛 엔티티가 있으면 엔티티 잠금 조회는 버전이
+     * 다르다며 예외를 내고 트랜잭션을 롤백 전용으로 만든다. 값만 읽으면 그런 일 없이 최신 version을 알 수 있다.
+     */
+    interface LockedRecord {
+        Long getId();
+
+        Long getVersion();
+    }
+
+    /** 고치거나 지울 칸을 잠근다({@code FOR UPDATE}). 트랜잭션이 끝날 때까지 다른 요청은 이 칸을 고치지 못한다. */
+    @Query(value = "SELECT `id`, `version` FROM attendance_record"
+            + " WHERE session_id = :sessionId AND enrollment_id = :enrollmentId FOR UPDATE", nativeQuery = true)
+    Optional<LockedRecord> lockForUpdateByEnrollment(@Param("sessionId") Long sessionId,
+                                                     @Param("enrollmentId") Long enrollmentId);
+
+    @Query(value = "SELECT `id`, `version` FROM attendance_record"
+            + " WHERE session_id = :sessionId AND guest_id = :guestId FOR UPDATE", nativeQuery = true)
+    Optional<LockedRecord> lockForUpdateByGuest(@Param("sessionId") Long sessionId, @Param("guestId") Long guestId);
+
+    /**
+     * 읽기만 할 칸을 공유 잠금한다({@code FOR SHARE}). 충돌을 알려 줄 최신 기록을 읽을 때 쓴다. 같은 칸을 동시에 처음
+     * 입력한 요청 여럿이 함께 읽어도 서로 막지 않는다.
+     */
+    @Query(value = "SELECT `id`, `version` FROM attendance_record"
+            + " WHERE session_id = :sessionId AND enrollment_id = :enrollmentId FOR SHARE", nativeQuery = true)
+    Optional<LockedRecord> lockForShareByEnrollment(@Param("sessionId") Long sessionId,
+                                                    @Param("enrollmentId") Long enrollmentId);
+
+    @Query(value = "SELECT `id`, `version` FROM attendance_record"
+            + " WHERE session_id = :sessionId AND guest_id = :guestId FOR SHARE", nativeQuery = true)
+    Optional<LockedRecord> lockForShareByGuest(@Param("sessionId") Long sessionId, @Param("guestId") Long guestId);
+
+    /**
+     * 기록이 없던 칸에 처음 넣는다. 같은 칸(UNIQUE {@code (session_id, enrollment_id)}·{@code (session_id, guest_id)})에
+     * 이미 기록이 있으면 넣지 않고 0을 돌려준다. 다른 요청이 같은 칸을 넣는 중이면 그 요청이 끝날 때까지 기다린다.
+     *
+     * <p>중복 키 예외를 내지 않으므로 호출한 트랜잭션이 롤백 전용이 되지 않는다. {@code IGNORE}는 FK·CHECK 위반도
+     * 경고로 바꿔 0을 돌려주므로, 0이면 호출하는 쪽이 기록을 다시 읽어 중복인지 확인한다.
+     * local 프로필(Flyway 없이 Hibernate가 테이블을 만듦)에는 {@code version}·{@code updated_at} 기본값이 없어 직접 넣는다.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            INSERT IGNORE INTO attendance_record
+                (session_id, enrollment_id, guest_id, status, modifier, source, recorded_by, `version`, updated_at)
+            VALUES (:sessionId, :enrollmentId, :guestId, :status, :modifier, :source, :recordedBy, 0, :updatedAt)
+            """, nativeQuery = true)
+    int insertIfAbsent(@Param("sessionId") Long sessionId,
+                       @Param("enrollmentId") Long enrollmentId,
+                       @Param("guestId") Long guestId,
+                       @Param("status") String status,
+                       @Param("modifier") String modifier,
+                       @Param("source") String source,
+                       @Param("recordedBy") Long recordedBy,
+                       @Param("updatedAt") LocalDateTime updatedAt);
+}
