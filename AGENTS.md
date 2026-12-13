@@ -69,5 +69,5 @@
 ## 협업 규칙
 
 이 저장소에만 있는 규칙이다. 공통 규칙은 위 "작업별로 먼저 읽을 playbook 문서"를 따른다.
-- 커밋: `type: 설명 (#이슈번호)`(type은 feat fix docs style refactor test chore), 훅 있음(`commit-msg`. `git config core.hooksPath .githooks`)
+- 커밋: `type: 설명 (#이슈번호)`(type은 feat fix docs style refactor test chore ci build perf revert), 훅 있음(`commit-msg`. `git config core.hooksPath .githooks`)
 - PR 저장소별 확인: 엔티티 변경 시 마이그레이션 파일과 `./gradlew test`
