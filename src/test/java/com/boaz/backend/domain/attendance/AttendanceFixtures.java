@@ -6,12 +6,15 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.TemporalAdjusters;
 
 /**
  * 출결 테스트 데이터. 그룹 생성 API 없이 반기·기간·반기 등록·그룹·그룹장 지정을 바로 저장한다.
@@ -44,6 +47,18 @@ public class AttendanceFixtures {
         return em.persistFlushFind(SeasonPeriod.builder()
                 .activitySeasonId(season.getId()).periodType(type)
                 .startDate(start).endDate(start.plusWeeks(7))
+                .build());
+    }
+
+    /**
+     * 기간에 붙은 공통 주차. 시작일은 기간 시작일이 속한 주 월요일에서 {@code weekNo - 1}주 뒤다.
+     * 출석부의 {@code week_id}는 FK라 실제 주차가 있어야 한다.
+     */
+    public SeasonWeek week(SeasonPeriod period, int weekNo) {
+        LocalDate monday = period.getStartDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        return em.persistFlushFind(SeasonWeek.builder()
+                .activitySeasonId(period.getActivitySeasonId()).periodId(period.getId())
+                .weekNo(weekNo).startDate(monday.plusWeeks(weekNo - 1L))
                 .build());
     }
 

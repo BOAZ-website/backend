@@ -8,6 +8,7 @@ import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecordHistory;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordHistoryRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Cell;
@@ -64,6 +65,8 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     private MemberEnrollment minsu;
     private MemberEnrollment haneul;
     private Admin operator;
+    private Long week11;
+    private Long week12;
 
     @BeforeEach
     void setUp() {
@@ -73,8 +76,11 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         minsu = fx.enroll(minsuMember, season);
         haneul = fx.enroll(fx.member("정하늘"), season);
         operator = fx.admin(minsuMember);
+        SeasonPeriod vacation = fx.period(season, SeasonPeriod.Type.VACATION);
+        week11 = fx.week(vacation, 11).getId();
+        week12 = fx.week(vacation, 12).getId();
         baseSession = sessionService.getOrCreate(
-                AttendanceSession.base(season.getId(), 11L, Track.ANALYSIS, LocalDate.of(2026, 7, 11)));
+                AttendanceSession.base(season.getId(), week11, Track.ANALYSIS, LocalDate.of(2026, 7, 11)));
     }
 
     private List<CellResult> write(Cell... cells) {
@@ -271,7 +277,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     @DisplayName("TC-011 [예외] 활동별 허용 상태: ADV는 REMOTE 허용·LATE 거부, 스터디는 ABSENT_STUDY만 결석")
     void allowedStatusByActivity() {
         AttendanceSession adv = sessionService.getOrCreate(
-                AttendanceSession.adv(season.getId(), 11L, fx.advTeam(season, "ADV A").getId()));
+                AttendanceSession.adv(season.getId(), week11, fx.advTeam(season, "ADV A").getId()));
         AttendanceSession study = sessionService.getOrCreate(
                 AttendanceSession.study(season.getId(), 31L, AttendanceSession.StudyRow.GENERAL));
         WriteContext direct = WriteContext.direct(operator.getId());
@@ -357,7 +363,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
                 .isInstanceOf(CustomException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.SEASON_ARCHIVED);
         assertThatThrownBy(() -> sessionService.getOrCreate(
-                AttendanceSession.base(season.getId(), 12L, Track.ANALYSIS, LocalDate.of(2026, 7, 18))))
+                AttendanceSession.base(season.getId(), week12, Track.ANALYSIS, LocalDate.of(2026, 7, 18))))
                 .isInstanceOf(CustomException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.SEASON_ARCHIVED);
         assertThat(recordRepository.findBySessionId(baseSession.getId())).isEmpty();
@@ -376,11 +382,11 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     @DisplayName("TC-018 같은 키로 출석부를 다시 요청 → 새로 만들지 않고 기존 출석부(진행일 포함)를 돌려준다")
     void getOrCreateReturnsExisting() {
         AttendanceSession again = sessionService.getOrCreate(
-                AttendanceSession.base(season.getId(), 11L, Track.ANALYSIS, LocalDate.of(2026, 7, 12)));
+                AttendanceSession.base(season.getId(), week11, Track.ANALYSIS, LocalDate.of(2026, 7, 12)));
 
         assertThat(again.getId()).isEqualTo(baseSession.getId());
         assertThat(again.getHeldOn()).isEqualTo(LocalDate.of(2026, 7, 11));
-        assertThat(again.getSessionKey()).isEqualTo("BASE:11:ANALYSIS");
+        assertThat(again.getSessionKey()).isEqualTo("BASE:" + week11 + ":ANALYSIS");
     }
 
     @Test

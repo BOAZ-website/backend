@@ -4,6 +4,7 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
 import com.boaz.backend.global.config.JpaConfig;
@@ -43,12 +44,15 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
     private AttendanceFixtures fx;
     private ActivitySeason season;
     private MemberEnrollment enrollment;
+    /** 출석부 {@code week_id}에 쓰는 실제 주차 id. */
+    private String week;
 
     @BeforeEach
     void setUp() {
         fx = new AttendanceFixtures(em);
         season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
         enrollment = fx.enroll(fx.member("철수"), season);
+        week = fx.week(fx.period(season, SeasonPeriod.Type.SEMESTER), 3).getId().toString();
     }
 
     private void sql(String sql) {
@@ -79,13 +83,13 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
     void sessionKey() {
         ActivityGroup team = fx.advTeam(season, "ADV A");
 
-        Long base = insertSession("BASE", "3", null, null, null, null, "ANALYSIS", null, "2026-07-18");
-        Long adv = insertSession("ADV", "3", team.getId().toString(), null, null, null, null, null, null);
+        Long base = insertSession("BASE", week, null, null, null, null, "ANALYSIS", null, "2026-07-18");
+        Long adv = insertSession("ADV", week, team.getId().toString(), null, null, null, null, null, null);
         Long study = insertSession("STUDY", null, null, null, null, "5", null, "CHINBA", null);
         Long event = insertSession("EVENT", null, null, "8", "9", null, null, null, null);
 
-        assertThat(keyOf(base)).isEqualTo("BASE:3:ANALYSIS");
-        assertThat(keyOf(adv)).isEqualTo("ADV:3:" + team.getId());
+        assertThat(keyOf(base)).isEqualTo("BASE:" + week + ":ANALYSIS");
+        assertThat(keyOf(adv)).isEqualTo("ADV:" + week + ":" + team.getId());
         assertThat(keyOf(study)).isEqualTo("STUDY:5:CHINBA");
         assertThat(keyOf(event)).isEqualTo("EVENT:8:9");
     }
@@ -107,9 +111,9 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
     void sessionColumnsByType() {
         ActivityGroup team = fx.advTeam(season, "ADV A");
 
-        assertThatThrownBy(() -> insertSession("BASE", "3", null, null, null, null, "ANALYSIS", null, null))
+        assertThatThrownBy(() -> insertSession("BASE", week, null, null, null, null, "ANALYSIS", null, null))
                 .hasMessageContaining("ck_attendance_session_columns_by_type");
-        assertThatThrownBy(() -> insertSession("ADV", "3", team.getId().toString(), null, null, null,
+        assertThatThrownBy(() -> insertSession("ADV", week, team.getId().toString(), null, null, null,
                 "ANALYSIS", null, null))
                 .hasMessageContaining("ck_attendance_session_columns_by_type");
         assertThatThrownBy(() -> insertSession("STUDY", null, null, null, null, "5", "ANALYSIS", "GENERAL", null))
@@ -124,7 +128,7 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
         ActivitySeason other = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
         ActivityGroup otherTeam = fx.advTeam(other, "ADV B");
 
-        assertThatThrownBy(() -> insertSession("ADV", "3", otherTeam.getId().toString(), null, null, null,
+        assertThatThrownBy(() -> insertSession("ADV", week, otherTeam.getId().toString(), null, null, null,
                 null, null, null))
                 .hasMessageContaining("fk_attendance_session_group");
     }
@@ -150,7 +154,7 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-024 [예외] 한 출석부에 같은 회원 기록 두 개 → uk_attendance_record_session_enrollment 위반")
     void recordUniquePerSession() {
-        Long session = insertSession("BASE", "3", null, null, null, null, "ANALYSIS", null, "2026-07-18");
+        Long session = insertSession("BASE", week, null, null, null, null, "ANALYSIS", null, "2026-07-18");
         em.persistAndFlush(AttendanceRecord.builder()
                 .sessionId(session).enrollmentId(enrollment.getId())
                 .status(AttendanceRecord.Status.PRESENT).source(AttendanceRecord.Source.DIRECT).build());
@@ -165,7 +169,7 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-025 기록 저장 → version 0, updated_at 채움, 출석부·회원으로 다시 찾음")
     void recordSaveAndFind() {
-        Long session = insertSession("BASE", "3", null, null, null, null, "ANALYSIS", null, "2026-07-18");
+        Long session = insertSession("BASE", week, null, null, null, null, "ANALYSIS", null, "2026-07-18");
         AttendanceRecord saved = em.persistFlushFind(AttendanceRecord.builder()
                 .sessionId(session).enrollmentId(enrollment.getId())
                 .status(AttendanceRecord.Status.EXCUSED_ABSENCE).source(AttendanceRecord.Source.SUBMISSION).build());

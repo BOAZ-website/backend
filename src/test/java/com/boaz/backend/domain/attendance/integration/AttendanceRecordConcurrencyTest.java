@@ -6,6 +6,8 @@ import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService;
@@ -78,6 +80,8 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     private Long thirdMemberId;
     private Long thirdEnrollmentId;
     private Long adminId;
+    /** {@code baseSession(n)}의 n번째 주차 id. 출석부 {@code week_id}는 FK라 실제 주차를 만든다. */
+    private final List<Long> weekIds = new java.util.ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -89,6 +93,16 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
                     .year(2031).half(ActivitySeason.Half.H2).status(ActivitySeason.Status.ACTIVE)
                     .build();
             em.persist(season);
+            SeasonPeriod period = SeasonPeriod.builder()
+                    .activitySeasonId(season.getId()).periodType(SeasonPeriod.Type.VACATION)
+                    .startDate(start).endDate(start.plusWeeks(2).minusDays(1)).build();
+            em.persist(period);
+            for (int weekNo = 1; weekNo <= 2; weekNo++) {
+                SeasonWeek week = SeasonWeek.builder().activitySeasonId(season.getId()).periodId(period.getId())
+                        .weekNo(weekNo).startDate(start.plusWeeks(weekNo - 1L)).build();
+                em.persist(week);
+                weekIds.add(week.getId());
+            }
             Member member = Member.builder()
                     .term(90).track(Track.ENGINEERING).name("동시성").status(Member.Status.ACTIVE).build();
             em.persist(member);
@@ -138,12 +152,14 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         jdbc.update("DELETE FROM member_enrollment WHERE id IN (?, ?, ?)",
                 enrollmentId, otherEnrollmentId, thirdEnrollmentId);
         jdbc.update("DELETE FROM member WHERE id IN (?, ?, ?)", memberId, otherMemberId, thirdMemberId);
+        jdbc.update("DELETE FROM season_week WHERE activity_season_id = ?", seasonId);
+        jdbc.update("DELETE FROM season_period WHERE activity_season_id = ?", seasonId);
         jdbc.update("DELETE FROM activity_season WHERE id = ?", seasonId);
     }
 
-    private AttendanceSession baseSession(int weekId) {
+    private AttendanceSession baseSession(int weekNo) {
         return sessionService.getOrCreate(
-                AttendanceSession.base(seasonId, (long) weekId, Track.ENGINEERING, LocalDate.of(2031, 7, 12)));
+                AttendanceSession.base(seasonId, weekIds.get(weekNo - 1), Track.ENGINEERING, LocalDate.of(2031, 7, 12)));
     }
 
     private CellResult writeOne(AttendanceSession session, Status status, Long version, String reason) {
