@@ -108,7 +108,10 @@ public enum ErrorCode {
 
     // Attendance
     SEASON_NOT_FOUND(HttpStatus.NOT_FOUND, "SEASON_NOT_FOUND", "반기를 찾을 수 없습니다."),
-    SEASON_ARCHIVED(HttpStatus.CONFLICT, "SEASON_ARCHIVED", "종료된 반기는 수정할 수 없습니다.");
+    SEASON_ARCHIVED(HttpStatus.CONFLICT, "SEASON_ARCHIVED", "종료된 반기는 수정할 수 없습니다."),
+    SEASON_PERIOD_OVERLAP(HttpStatus.BAD_REQUEST, "SEASON_PERIOD_OVERLAP", "방학과 학기 기간이 겹칩니다."),
+    SEASON_VOID_WEEK_LIMIT_EXCEEDED(HttpStatus.BAD_REQUEST, "SEASON_VOID_WEEK_LIMIT_EXCEEDED",
+            "휴강은 최대 2주까지 지정할 수 있습니다.");
 
 
     private final HttpStatus httpStatus;
