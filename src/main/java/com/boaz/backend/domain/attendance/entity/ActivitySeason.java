@@ -71,10 +71,15 @@ public class ActivitySeason extends BaseEntity {
     /** ADV 리더가 출결을 입력할 수 있는 첫 활동 주차. NULL이면 HOST 제출을 열지 않는다. */
     private Integer advLeaderEntryFromWeekNo;
 
+    /** {@code score_rule_set.id}. 반기 확정 때 고르고 DRAFT 동안만 바꾼다. */
+    @Column(nullable = false)
+    private Long scoreRuleSetId;
+
     @Builder
     public ActivitySeason(String name, Integer baseTerm, Integer advTerm, LocalDate baseStartOn,
                           LocalDate advStartOn, LocalDate vacationStudyStartOn, LocalDate semesterStudyStartOn,
-                          Integer year, Half half, Status status, Integer advLeaderEntryFromWeekNo) {
+                          Integer year, Half half, Status status, Integer advLeaderEntryFromWeekNo,
+                          Long scoreRuleSetId) {
         this.name = name;
         this.baseTerm = baseTerm;
         this.advTerm = advTerm;
@@ -86,5 +91,6 @@ public class ActivitySeason extends BaseEntity {
         this.half = half;
         this.status = status;
         this.advLeaderEntryFromWeekNo = advLeaderEntryFromWeekNo;
+        this.scoreRuleSetId = scoreRuleSetId;
     }
 }

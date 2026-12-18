@@ -11,6 +11,7 @@ import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.support.CommittedRuleSet;
 import com.boaz.backend.support.TestcontainersBase;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
@@ -63,6 +64,7 @@ class RosterConcurrencyTest extends TestcontainersBase {
     @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
 
     private Long seasonId;
+    private CommittedRuleSet ruleSet;
     private final List<Long> memberIds = new ArrayList<>();
     private CyclicBarrier barrier;
 
@@ -80,11 +82,13 @@ class RosterConcurrencyTest extends TestcontainersBase {
         doAnswer(thenMeet).when(enrollmentRepository).findLiveKey(anyLong());
 
         tx.executeWithoutResult(status -> {
+            ruleSet = CommittedRuleSet.create(em);
             LocalDate start = LocalDate.of(2032, 1, 5);
             ActivitySeason season = ActivitySeason.builder()
                     .name("32-1").baseTerm(92).advTerm(91).baseStartOn(start).advStartOn(start)
                     .vacationStudyStartOn(start).semesterStudyStartOn(start.plusMonths(2))
                     .year(2032).half(ActivitySeason.Half.H1).status(ActivitySeason.Status.ACTIVE)
+                    .scoreRuleSetId(ruleSet.ruleSetId())
                     .build();
             em.persist(season);
             seasonId = season.getId();
@@ -103,6 +107,7 @@ class RosterConcurrencyTest extends TestcontainersBase {
         jdbc.update("DELETE FROM member_enrollment WHERE activity_season_id = ?", seasonId);
         jdbc.update("DELETE FROM member WHERE id IN (?, ?)", memberIds.get(0), memberIds.get(1));
         jdbc.update("DELETE FROM activity_season WHERE id = ?", seasonId);
+        ruleSet.delete(jdbc);
         memberIds.clear();
     }
 

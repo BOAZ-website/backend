@@ -11,12 +11,14 @@ import com.boaz.backend.domain.attendance.dto.response.TermOptionResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
 import com.boaz.backend.domain.attendance.entity.SeasonBaseWeekday;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.domain.attendance.repository.ActivitySeasonRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
+import com.boaz.backend.domain.attendance.repository.ScoreRuleSetRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonBaseWeekdayRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonPeriodRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
@@ -72,6 +74,7 @@ public class SeasonQueryService {
     private final MemberEnrollmentRepository enrollmentRepository;
     private final ActivityGroupRepository groupRepository;
     private final AdminGroupLeaderRepository leaderRepository;
+    private final ScoreRuleSetRepository scoreRuleSetRepository;
     private final Clock clock;
 
     // ── ATT-01 ──────────────────────────────────────────────────────
@@ -130,8 +133,15 @@ public class SeasonQueryService {
                 season.getStatus(), isEditable(season), season.getBaseTerm(), season.getAdvTerm(),
                 season.getBaseStartOn(), season.getAdvStartOn(), season.getVacationStudyStartOn(),
                 season.getSemesterStudyStartOn(), weekdays, firstWeeks, season.getAdvLeaderEntryFromWeekNo(),
-                entryWeek, null, periods, stored.weeks().size(), voidWeeks,
+                entryWeek, scoreRuleSetOf(season), periods, stored.weeks().size(), voidWeeks,
                 RosterCountResponse.sorted(enrollmentRepository.countLiveByTermAndRole(season.getId())));
+    }
+
+    /** FK라 버전은 항상 있다. */
+    private SeasonDetailResponse.ScoreRuleSet scoreRuleSetOf(ActivitySeason season) {
+        ScoreRuleSet ruleSet = scoreRuleSetRepository.findById(season.getScoreRuleSetId())
+                .orElseThrow(() -> new IllegalStateException("점수 규칙 버전이 없다: " + season.getScoreRuleSetId()));
+        return new SeasonDetailResponse.ScoreRuleSet(ruleSet.getId(), ruleSet.getName());
     }
 
     private static SeasonDetailResponse.WeekRef firstWeek(StoredSeasonSchedule stored, Activity activity) {

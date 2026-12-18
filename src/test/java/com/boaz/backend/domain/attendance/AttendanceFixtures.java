@@ -2,11 +2,14 @@ package com.boaz.backend.domain.attendance;
 
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
+import com.boaz.backend.domain.attendance.config.ScoreRuleProperties;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.ScoreRule;
+import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule;
@@ -14,11 +17,13 @@ import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 
+import java.math.BigDecimal;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -30,9 +35,49 @@ import java.util.Map;
 public class AttendanceFixtures {
 
     private final TestEntityManager em;
+    private Long ruleCreatorId;
+    private Long defaultRuleSetId;
 
     public AttendanceFixtures(TestEntityManager em) {
         this.em = em;
+    }
+
+    /** 점수 규칙 버전을 만든 운영진 계정. 픽스처마다 하나다. */
+    public Long ruleCreatorId() {
+        if (ruleCreatorId == null) {
+            ruleCreatorId = em.persistFlushFind(Admin.builder()
+                    .username("rule_creator_" + System.nanoTime()).password("{noop}pw")
+                    .role(Admin.Role.MASTER).name("규칙 작성자").track(Track.ENGINEERING).term(20)
+                    .teamName(Admin.TeamName.서비스운영팀)
+                    .build()).getId();
+        }
+        return ruleCreatorId;
+    }
+
+    /** 반기가 가리킬 기본 점수 규칙 버전. 규칙 행이 없어 필수 키 검사를 통과하지 못한다. */
+    public Long ruleSetId() {
+        if (defaultRuleSetId == null) {
+            defaultRuleSetId = scoreRuleSet("기본 규칙").getId();
+        }
+        return defaultRuleSetId;
+    }
+
+    /** 점수 규칙 버전과 주어진 키의 규칙 행(모두 1.00점). */
+    public ScoreRuleSet scoreRuleSet(String name, ScoreRuleProperties.RuleKey... rules) {
+        return scoreRuleSet(name, Arrays.asList(rules));
+    }
+
+    public ScoreRuleSet scoreRuleSet(String name, Collection<ScoreRuleProperties.RuleKey> rules) {
+        ScoreRuleSet ruleSet = em.persistFlushFind(ScoreRuleSet.builder()
+                .name(name).calcVersion(1).unexcusedLateBundleSize(3).studyCompleteMaxAbsences(2)
+                .createdAt(LocalDateTime.now()).createdBy(ruleCreatorId())
+                .build());
+        for (ScoreRuleProperties.RuleKey rule : rules) {
+            em.persist(ScoreRule.builder().ruleSetId(ruleSet.getId()).scope(rule.scope()).ruleKey(rule.ruleKey())
+                    .points(BigDecimal.ONE).build());
+        }
+        em.flush();
+        return ruleSet;
     }
 
     /** {@code year}년 {@code half} 반기. 기수는 반기마다 겹치지 않게 연도·반기로 정한다. */
@@ -44,7 +89,7 @@ public class AttendanceFixtures {
                 .baseTerm(baseTerm).advTerm(baseTerm - 1)
                 .baseStartOn(start).advStartOn(start)
                 .vacationStudyStartOn(start).semesterStudyStartOn(start.plusMonths(2))
-                .year(year).half(half).status(status)
+                .year(year).half(half).status(status).scoreRuleSetId(ruleSetId())
                 .build());
     }
 

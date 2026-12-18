@@ -78,6 +78,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
                 .baseStartOn(LocalDate.of(2026, 7, 9)).advStartOn(LocalDate.of(2026, 7, 9))
                 .vacationStudyStartOn(LocalDate.of(2026, 7, 20)).semesterStudyStartOn(LocalDate.of(2026, 9, 7))
                 .year(2026).half(ActivitySeason.Half.H2).status(status).advLeaderEntryFromWeekNo(entryFrom)
+                .scoreRuleSetId(fx.ruleSetId())
                 .build());
     }
 
@@ -130,7 +131,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
     class Detail {
 
         @Test
-        @DisplayName("TC-001 설정·요일·활동별 1주차·리더 입력 시작 주차·기간별 주차 수·휴강 주차·명단 인원을 계산해 준다")
+        @DisplayName("TC-001 설정·요일·활동별 1주차·리더 입력 시작 주차·점수 규칙 버전·기간별 주차 수·휴강 주차·명단 인원을 계산해 준다")
         void detail() {
             ActivitySeason season = season26H2(ActivitySeason.Status.DRAFT, 4);
             AttendanceFixtures.Schedule s = schedule(season, 3, 12);
@@ -158,7 +159,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
             assertThat(detail.advLeaderEntryFromWeekNo()).isEqualTo(4);
             assertThat(detail.advLeaderEntryFromWeek()).isEqualTo(new SeasonDetailResponse.EntryWeek(
                     s.week(5).getId(), 5, LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 9)));
-            assertThat(detail.scoreRuleSet()).isNull();
+            assertThat(detail.scoreRuleSet()).isEqualTo(new SeasonDetailResponse.ScoreRuleSet(fx.ruleSetId(), "기본 규칙"));
             assertThat(detail.periods()).extracting(SeasonDetailResponse.Period::periodType,
                             SeasonDetailResponse.Period::weekCount)
                     .containsExactly(tuple(SeasonPeriod.Type.VACATION, 7), tuple(SeasonPeriod.Type.SEMESTER, 15));
@@ -438,7 +439,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
                     .baseStartOn(LocalDate.of(2026, 7, 9)).advStartOn(LocalDate.of(2026, 7, 9))
                     .vacationStudyStartOn(LocalDate.of(2026, 7, 20)).semesterStudyStartOn(LocalDate.of(2026, 9, 7))
                     .year(2027).half(ActivitySeason.Half.H1).status(ActivitySeason.Status.DRAFT)
-                    .advLeaderEntryFromWeekNo(4).build());
+                    .advLeaderEntryFromWeekNo(4).scoreRuleSetId(fx.ruleSetId()).build());
             schedule(other, 4);
 
             List<SeasonWeekResponse> weeks = service.getWeeks(other.getId(), null, 1L, OPERATOR);

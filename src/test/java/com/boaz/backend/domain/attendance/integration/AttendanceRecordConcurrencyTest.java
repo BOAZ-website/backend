@@ -19,6 +19,7 @@ import com.boaz.backend.domain.attendance.service.AttendanceSessionService;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.support.CommittedRuleSet;
 import com.boaz.backend.support.TestcontainersBase;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
@@ -73,6 +74,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     @MockitoSpyBean AttendanceSessionRepository sessionRepository;
 
     private Long seasonId;
+    private CommittedRuleSet ruleSet;
     private Long memberId;
     private Long enrollmentId;
     private Long otherMemberId;
@@ -86,11 +88,13 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     @BeforeEach
     void setUp() {
         tx.executeWithoutResult(status -> {
+            ruleSet = CommittedRuleSet.create(em);
             LocalDate start = LocalDate.of(2031, 7, 7);
             ActivitySeason season = ActivitySeason.builder()
                     .name("31-2").baseTerm(90).advTerm(89).baseStartOn(start).advStartOn(start)
                     .vacationStudyStartOn(start).semesterStudyStartOn(start.plusMonths(2))
                     .year(2031).half(ActivitySeason.Half.H2).status(ActivitySeason.Status.ACTIVE)
+                    .scoreRuleSetId(ruleSet.ruleSetId())
                     .build();
             em.persist(season);
             SeasonPeriod period = SeasonPeriod.builder()
@@ -155,6 +159,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         jdbc.update("DELETE FROM season_week WHERE activity_season_id = ?", seasonId);
         jdbc.update("DELETE FROM season_period WHERE activity_season_id = ?", seasonId);
         jdbc.update("DELETE FROM activity_season WHERE id = ?", seasonId);
+        ruleSet.delete(jdbc);
     }
 
     private AttendanceSession baseSession(int weekNo) {

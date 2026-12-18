@@ -129,7 +129,10 @@ public enum ErrorCode {
     /** 응답 {@code data.member_ids}에 걸린 회원 id를 담는다. MEMBER_WITHDRAWN·MEMBER_EXPELLED·MEMBER_NOT_FOUND도 ATT-19에서는 같다. */
     DUPLICATE_ENROLLMENT(HttpStatus.CONFLICT, "DUPLICATE_ENROLLMENT", "이미 이번 반기에 등록된 회원입니다."),
     MEMBER_WITHDRAWN(HttpStatus.CONFLICT, "MEMBER_WITHDRAWN", "탈퇴한 회원입니다."),
-    MEMBER_EXPELLED(HttpStatus.CONFLICT, "MEMBER_EXPELLED", "제명된 회원입니다.");
+    MEMBER_EXPELLED(HttpStatus.CONFLICT, "MEMBER_EXPELLED", "제명된 회원입니다."),
+    SCORE_RULE_SET_NOT_FOUND(HttpStatus.NOT_FOUND, "SCORE_RULE_SET_NOT_FOUND", "점수 규칙 버전을 찾을 수 없습니다."),
+    /** 응답 {@code data.missing_rule_keys}에 빠진 필수 키({@code scope}, {@code rule_key})를 담는다. 명세에 없어 #281에서 정했다. */
+    SCORE_RULE_SET_INCOMPLETE(HttpStatus.CONFLICT, "SCORE_RULE_SET_INCOMPLETE", "필수 점수 규칙이 빠진 버전입니다.");
 
 
     private final HttpStatus httpStatus;

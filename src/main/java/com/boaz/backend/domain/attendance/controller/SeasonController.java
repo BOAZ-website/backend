@@ -60,8 +60,7 @@ public class SeasonController {
     }
 
     @Operation(summary = "반기 상세 조회 (ATT-02)",
-            description = "반기 설정, 활동별 1주차, ADV 리더 입력 시작 주차, 기간, 휴강 주차, 명단 인원. "
-                    + "점수 규칙 버전(score_rule_set)은 점수 규칙 테이블이 아직 없어 null이다.")
+            description = "반기 설정, 활동별 1주차, ADV 리더 입력 시작 주차, 점수 규칙 버전, 기간, 휴강 주차, 명단 인원.")
     @PreAuthorize(SEASON_READ)
     @GetMapping("/{seasonId}")
     public ResponseEntity<ApiResponse<SeasonDetailResponse>> getSeason(@PathVariable Long seasonId) {

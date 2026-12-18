@@ -30,8 +30,7 @@ public record SeasonDetailResponse(
         Integer advLeaderEntryFromWeekNo,
         @Schema(description = "adv_leader_entry_from_week_no가 지금 가리키는 공통 주차. 없으면 null", nullable = true)
         EntryWeek advLeaderEntryFromWeek,
-        @Schema(description = "적용 점수 규칙 버전. 점수 규칙 테이블이 아직 없어 지금은 항상 null", nullable = true)
-        ScoreRuleSet scoreRuleSet,
+        @Schema(description = "적용 점수 규칙 버전") ScoreRuleSet scoreRuleSet,
         @Schema(description = "방학·학기 기간. 시작일 오름차순") List<Period> periods,
         @Schema(description = "반기 전체 주차 수", example = "22") Integer totalWeekCount,
         @Schema(description = "휴강 주차. week_no 오름차순, 최대 2개") List<VoidWeek> voidWeeks,
@@ -62,7 +61,10 @@ public record SeasonDetailResponse(
     ) {
     }
 
-    public record ScoreRuleSet(Long id, String name) {
+    public record ScoreRuleSet(
+            @Schema(description = "점수 규칙 버전 id", example = "801") Long id,
+            @Schema(description = "버전 이름", example = "Version 3") String name
+    ) {
     }
 
     public record Period(
