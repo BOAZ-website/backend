@@ -9,11 +9,21 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.Optional;
 
 public interface AttendanceSessionRepository extends JpaRepository<AttendanceSession, Long> {
 
     Optional<AttendanceSession> findBySessionKey(String sessionKey);
+
+    /**
+     * 반기 수정(ATT-04)이 지울 주차를 출석부가 가리키는지 본다. 출석부를 만드는 쪽은 반기를 먼저 공유 잠금하므로
+     * ({@code SeasonWriteGuard#lockForWrite}), 반기를 배타 잠금한 뒤의 일반 읽기로 충분하다.
+     */
+    boolean existsByWeekIdIn(Collection<Long> weekIds);
+
+    /** 휴강 변경(ATT-09)의 영향 건수. */
+    long countByWeekId(Long weekId);
 
     /**
      * {@link #insertIfAbsent} 뒤에 다시 읽을 때 쓴다. 잠금 읽기라 REPEATABLE READ 스냅숏이 아니라 최신 커밋을 본다.

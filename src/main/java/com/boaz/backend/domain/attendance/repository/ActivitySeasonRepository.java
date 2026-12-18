@@ -20,6 +20,25 @@ public interface ActivitySeasonRepository extends JpaRepository<ActivitySeason, 
     @Query("SELECT s FROM ActivitySeason s WHERE s.id = :id")
     Optional<ActivitySeason> findByIdForShare(@Param("id") Long id);
 
+    /**
+     * 반기 행 하나를 배타 잠금({@code FOR UPDATE})한다. 반기 수정(ATT-04)과 휴강 변경(ATT-09)이 쓴다.
+     * 같은 반기에 쓰는 다른 요청({@code FOR SHARE} 포함)은 이 잠금이 풀릴 때까지 기다린다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM ActivitySeason s WHERE s.id = :id")
+    Optional<ActivitySeason> findByIdForUpdate(@Param("id") Long id);
+
+    /** 반기 활성화(ATT-05). 모든 반기 행을 id 오름차순으로 배타 잠금한다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM ActivitySeason s ORDER BY s.id")
+    List<ActivitySeason> findAllForUpdate();
+
+    boolean existsByYearAndHalf(Integer year, ActivitySeason.Half half);
+
+    boolean existsByYearAndHalfAndIdNot(Integer year, ActivitySeason.Half half, Long id);
+
+    boolean existsByBaseTerm(Integer baseTerm);
+
     /** ACTIVE는 최대 1개지만 DB 제약이 없어 목록으로 받는다. id 오름차순. */
     List<ActivitySeason> findByStatusOrderByIdAsc(ActivitySeason.Status status);
 }

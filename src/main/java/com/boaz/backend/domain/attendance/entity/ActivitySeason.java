@@ -93,4 +93,24 @@ public class ActivitySeason extends BaseEntity {
         this.advLeaderEntryFromWeekNo = advLeaderEntryFromWeekNo;
         this.scoreRuleSetId = scoreRuleSetId;
     }
+
+    /** 반기 수정(ATT-04). DRAFT 반기만 부른다. {@code year}는 {@code name}에서 파싱한 값이다. */
+    public void changeSettings(String name, Integer year, Half half, LocalDate baseStartOn, LocalDate advStartOn,
+                               LocalDate vacationStudyStartOn, LocalDate semesterStudyStartOn,
+                               Integer advLeaderEntryFromWeekNo, Long scoreRuleSetId) {
+        this.name = name;
+        this.year = year;
+        this.half = half;
+        this.baseStartOn = baseStartOn;
+        this.advStartOn = advStartOn;
+        this.vacationStudyStartOn = vacationStudyStartOn;
+        this.semesterStudyStartOn = semesterStudyStartOn;
+        this.advLeaderEntryFromWeekNo = advLeaderEntryFromWeekNo;
+        this.scoreRuleSetId = scoreRuleSetId;
+    }
+
+    /** 반기 활성화(ATT-05). DRAFT 반기만 부른다. */
+    public void activate() {
+        this.status = Status.ACTIVE;
+    }
 }

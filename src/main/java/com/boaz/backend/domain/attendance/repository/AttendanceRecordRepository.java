@@ -12,6 +12,11 @@ import java.util.Optional;
 
 public interface AttendanceRecordRepository extends JpaRepository<AttendanceRecord, Long> {
 
+    /** 휴강 변경(ATT-09)의 영향 건수. 그 주차 출석부들의 출결 기록 수. */
+    @Query("SELECT COUNT(r) FROM AttendanceRecord r WHERE r.sessionId IN"
+            + " (SELECT s.id FROM AttendanceSession s WHERE s.weekId = :weekId)")
+    long countByWeekId(@Param("weekId") Long weekId);
+
     Optional<AttendanceRecord> findBySessionIdAndEnrollmentId(Long sessionId, Long enrollmentId);
 
     Optional<AttendanceRecord> findBySessionIdAndGuestId(Long sessionId, Long guestId);

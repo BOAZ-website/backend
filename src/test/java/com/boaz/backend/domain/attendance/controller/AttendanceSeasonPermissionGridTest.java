@@ -4,7 +4,10 @@ import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.response.CurrentSeasonResponse;
 import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
+import com.boaz.backend.domain.attendance.SeasonRequests;
 import com.boaz.backend.domain.attendance.service.RosterCommandService;
+import com.boaz.backend.domain.attendance.service.SeasonCommandService;
+import com.boaz.backend.domain.attendance.service.SeasonWeekCommandService;
 import com.boaz.backend.domain.attendance.service.RosterQueryService;
 import com.boaz.backend.domain.attendance.service.SeasonQueryService;
 import com.boaz.backend.global.config.JacksonConfig;
@@ -53,11 +56,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @ActiveProfiles("test")
 @WebMvcTest(
-    controllers = {SeasonController.class, SeasonEnrollmentController.class},
+    controllers = {SeasonController.class, SeasonEnrollmentController.class, SeasonWeekController.class},
     excludeAutoConfiguration = {SecurityAutoConfiguration.class, SecurityFilterAutoConfiguration.class}
 )
 @Import({PermissionTestSecurityConfig.class, JacksonConfig.class})
-@DisplayName("반기·명단 API 권한")
+@DisplayName("반기·명단·주차 API 권한")
 class AttendanceSeasonPermissionGridTest {
 
     private static final String BASE = "/api/v1/admin/attendance";
@@ -67,6 +70,8 @@ class AttendanceSeasonPermissionGridTest {
     @MockitoBean SeasonQueryService seasonQueryService;
     @MockitoBean RosterQueryService rosterQueryService;
     @MockitoBean RosterCommandService rosterCommandService;
+    @MockitoBean SeasonCommandService seasonCommandService;
+    @MockitoBean SeasonWeekCommandService seasonWeekCommandService;
 
     private record Subject(String label, Admin.Role role, Admin.TeamName team) {
 
@@ -112,20 +117,29 @@ class AttendanceSeasonPermissionGridTest {
             new Endpoint("ATT-21 PATCH /enrollments/{id}", () -> patch(BASE + "/enrollments/205")
                     .contentType(MediaType.APPLICATION_JSON).content("{\"version\": 0}")),
             new Endpoint("ATT-22 DELETE /enrollments/{id}", () -> delete(BASE + "/enrollments/205")
-                    .contentType(MediaType.APPLICATION_JSON).content("{\"version\": 0}"))
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"version\": 0}")),
+            new Endpoint("ATT-82 POST /seasons/preview", () -> post(BASE + "/seasons/preview")
+                    .contentType(MediaType.APPLICATION_JSON).content(SeasonRequests.json(SeasonRequests.previewBody()))),
+            new Endpoint("ATT-03 POST /seasons", () -> post(BASE + "/seasons")
+                    .contentType(MediaType.APPLICATION_JSON).content(SeasonRequests.json(SeasonRequests.createBody(801L)))),
+            new Endpoint("ATT-04 PATCH /seasons/{id}", () -> patch(BASE + "/seasons/1")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"name\": \"26-2\"}")),
+            new Endpoint("ATT-05 PATCH /seasons/{id}/activate", () -> patch(BASE + "/seasons/1/activate")),
+            new Endpoint("ATT-09 PATCH /weeks/{id}/void", () -> patch(BASE + "/weeks/112/void")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"is_void\": true}"))
     );
 
     /** O = 2층 통과, X = 403. */
     private static final String[] GRID = {
-            //                       01    02    06    07    08    18    19    21    22
-            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O",
-            "(SUPER,대표진)            O     O     O     O     O     O     X     X     X",
-            "(SUPER,차기대표진)         O     O     O     O     O     O     X     X     X",
-            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X",
-            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O",
-            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X",
-            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X",
-            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X",
+            //                       01    02    06    07    08    18    19    21    22    82    03    04    05    09
+            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O     O     O     O     O     O",
+            "(SUPER,대표진)            O     O     O     O     O     O     X     X     X     X     X     X     X     X",
+            "(SUPER,차기대표진)         O     O     O     O     O     O     X     X     X     X     X     X     X     X",
+            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O     O     O     O     O     O",
+            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X     X     X     X     X     X",
     };
 
     static Stream<Arguments> grid() {
@@ -177,12 +191,13 @@ class AttendanceSeasonPermissionGridTest {
         } else {
             result.andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
-            verifyNoInteractions(seasonQueryService, rosterQueryService, rosterCommandService);
+            verifyNoInteractions(seasonQueryService, rosterQueryService, rosterCommandService, seasonCommandService,
+                    seasonWeekCommandService);
         }
     }
 
     @Test
-    @DisplayName("TC-002 권한 하나만 가진 계정: 반기 설정 권한은 반기 조회만, 명단 권한은 명단 조회·쓰기만, "
+    @DisplayName("TC-002 권한 하나만 가진 계정: 반기 설정 권한은 반기 조회·설정만, 명단 권한은 명단 조회·쓰기만, "
             + "HOST 담당 그룹 권한은 주차 목록(ATT-08)만 통과한다")
     void singlePermission() throws Exception {
         Admin admin = AuthFixtures.admin(1L, Admin.Role.TEAM, Admin.TeamName.운영지원팀);
@@ -210,6 +225,7 @@ class AttendanceSeasonPermissionGridTest {
             mockMvc.perform(endpoint.request().get())
                     .andExpect(status().isUnauthorized());
         }
-        verifyNoInteractions(seasonQueryService, rosterQueryService, rosterCommandService);
+        verifyNoInteractions(seasonQueryService, rosterQueryService, rosterCommandService, seasonCommandService,
+                seasonWeekCommandService);
     }
 }

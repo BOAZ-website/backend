@@ -49,4 +49,10 @@ public class SeasonPeriod {
         this.startDate = startDate;
         this.endDate = endDate;
     }
+
+    /** 반기 수정(ATT-04). */
+    public void changeDates(LocalDate startDate, LocalDate endDate) {
+        this.startDate = startDate;
+        this.endDate = endDate;
+    }
 }

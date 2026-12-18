@@ -10,6 +10,9 @@ import com.fasterxml.jackson.databind.deser.ContextualDeserializer;
 import org.openapitools.jackson.nullable.JsonNullable;
 
 import java.io.IOException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 
 /**
  * 출결 요청 필드의 JSON 타입을 변환 전에 검사한다. Jackson 기본 동작은 {@code "100"}을 Long으로,
@@ -35,6 +38,10 @@ final class AttendanceRequestValueDeserializer extends JsonDeserializer<Object> 
         if (fieldType.hasRawClass(JsonNullable.class)) {
             return new AttendanceRequestValueDeserializer(fieldType.getReferencedType(), true);
         }
+        // contentUsing으로 목록 원소에 붙이면 property 타입이 목록이라 원소 타입으로 바꾼다.
+        if (fieldType.isCollectionLikeType()) {
+            return new AttendanceRequestValueDeserializer(fieldType.getContentType(), false);
+        }
         return new AttendanceRequestValueDeserializer(fieldType, false);
     }
 
@@ -53,6 +60,17 @@ final class AttendanceRequestValueDeserializer extends JsonDeserializer<Object> 
         Class<?> type = valueType.getRawClass();
         if (type == Long.class && parser.hasToken(JsonToken.VALUE_NUMBER_INT)) {
             return parser.getLongValue();
+        }
+        if (type == Integer.class && parser.hasToken(JsonToken.VALUE_NUMBER_INT)
+                && parser.getNumberType() == JsonParser.NumberType.INT) {
+            return parser.getIntValue();
+        }
+        if (type == LocalDate.class && parser.hasToken(JsonToken.VALUE_STRING)) {
+            try {
+                return LocalDate.parse(parser.getText(), DateTimeFormatter.ISO_LOCAL_DATE);
+            } catch (DateTimeParseException e) {
+                return context.reportInputMismatch(valueType, "Expected a yyyy-MM-dd date");
+            }
         }
         if (type == Boolean.class && parser.currentToken().isBoolean()) {
             return parser.getBooleanValue();
