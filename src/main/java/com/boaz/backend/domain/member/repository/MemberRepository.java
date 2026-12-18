@@ -53,6 +53,14 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
     @Query("SELECT m FROM Member m WHERE m.id = :id AND m.deletedAt IS NULL")
     Optional<Member> findLiveByIdForShare(@Param("id") Long id);
 
+    /**
+     * 반기 명단 추가(ATT-19)가 여러 회원을 검사하는 동안 상태 변경·삭제를 막는다({@code FOR SHARE}). 기본 키 IN 조회라
+     * InnoDB가 id 오름차순으로 잠근다. 같은 회원을 담은 요청끼리 요청 순서와 관계없이 같은 순서로 잠근다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT m FROM Member m WHERE m.id IN :ids AND m.deletedAt IS NULL ORDER BY m.id")
+    List<Member> findAllLiveByIdInForShare(@Param("ids") Collection<Long> ids);
+
     /** 상태 변경이 같은 회원의 계정 생성, 반기 등록과 겹치지 않도록 회원 행을 잠근다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT m FROM Member m WHERE m.id = :id AND m.deletedAt IS NULL")

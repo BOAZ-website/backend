@@ -2,14 +2,10 @@ package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.dto.response.RosterCountResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
-import com.boaz.backend.domain.attendance.entity.ActivitySeason;
-import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.repository.ActivitySeasonRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.RosterRow;
-import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.TermEnrollment;
-import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
@@ -20,15 +16,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 
 /**
  * 반기 명단 조회(ATT-18). 반기 명단은 100명 안팎이라 반기의 등록을 한 번에 읽고 필터·정렬은 여기서 한다.
  *
- * <p>소속 그룹(group_membership)은 테이블이 아직 없어 빈 배열로 준다.
+ * <p>행 응답은 {@link RosterAssembler}가 만든다.
  */
 @Service
 @RequiredArgsConstructor
@@ -44,6 +38,7 @@ public class RosterQueryService {
 
     private final ActivitySeasonRepository seasonRepository;
     private final MemberEnrollmentRepository enrollmentRepository;
+    private final RosterAssembler rosterAssembler;
 
     /**
      * 명단 필터. 빈 집합이면 그 조건을 걸지 않는다. {@code keyword}는 앞뒤 공백을 뺀 뒤 비어 있으면 무시한다.
@@ -73,56 +68,9 @@ public class RosterQueryService {
                 .filter(filter.predicate())
                 .sorted(ROSTER_ORDER)
                 .toList();
-        Map<Long, List<TermEnrollment>> termEnrollments = termEnrollmentsOf(rows);
-
-        List<RosterResponse.Enrollment> enrollments = rows.stream()
-                .map(row -> toResponse(row, termEnrollments.getOrDefault(row.member().getId(), List.of())))
-                .toList();
+        List<RosterResponse.Enrollment> enrollments = rosterAssembler.toResponses(rows);
         return new RosterResponse(
                 RosterCountResponse.sorted(enrollmentRepository.countLiveByTermAndRole(seasonId)),
                 enrollments.size(), enrollments);
-    }
-
-    /** 병행 회원의 BASE·ADV 등록을 한 번에 읽는다. 회원마다 따로 조회하지 않는다. */
-    private Map<Long, List<TermEnrollment>> termEnrollmentsOf(List<RosterRow> rows) {
-        List<Long> parallelMemberIds = rows.stream()
-                .filter(r -> r.enrollment().getParallelTrack() != null)
-                .map(r -> r.member().getId())
-                .distinct()
-                .toList();
-        if (parallelMemberIds.isEmpty()) {
-            return Map.of();
-        }
-        return enrollmentRepository.findLiveTermEnrollments(parallelMemberIds).stream()
-                .collect(Collectors.groupingBy(TermEnrollment::getMemberId));
-    }
-
-    private static RosterResponse.Enrollment toResponse(RosterRow row, List<TermEnrollment> termEnrollments) {
-        MemberEnrollment enrollment = row.enrollment();
-        Member member = row.member();
-        return new RosterResponse.Enrollment(enrollment.getId(), member.getId(), member.getName(),
-                member.getNameSuffix(), member.getTerm(), member.getTrack(), member.getStatus(),
-                enrollment.getSeasonRole(), enrollment.getMenmenJoined(), enrollment.getParallelTrack(),
-                isParallelCompleted(enrollment.getParallelTrack(), member, termEnrollments), enrollment.getNote(),
-                List.of(), enrollment.getDeletedAt() != null, enrollment.getVersion());
-    }
-
-    /**
-     * 병행 수료 여부. 병행하지 않으면 null이다. 같은 회원의 BASE·ADV 등록이 모두 같은 병행 부문으로 있고, 두 반기가 모두
-     * ARCHIVED이며, 회원이 COMPLETED이면 true다.
-     */
-    static Boolean isParallelCompleted(Track parallelTrack, Member member, List<TermEnrollment> termEnrollments) {
-        if (parallelTrack == null) {
-            return null;
-        }
-        return member.getStatus() == Member.Status.COMPLETED
-                && hasArchived(termEnrollments, SeasonRole.BASE, parallelTrack)
-                && hasArchived(termEnrollments, SeasonRole.ADV, parallelTrack);
-    }
-
-    private static boolean hasArchived(List<TermEnrollment> termEnrollments, SeasonRole role, Track parallelTrack) {
-        return termEnrollments.stream().anyMatch(e -> e.getSeasonRole() == role
-                && e.getParallelTrack() == parallelTrack
-                && e.getSeasonStatus() == ActivitySeason.Status.ARCHIVED);
     }
 }

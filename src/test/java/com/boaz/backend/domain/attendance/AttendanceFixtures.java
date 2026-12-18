@@ -4,6 +4,8 @@ import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
@@ -121,11 +123,22 @@ public class AttendanceFixtures {
                 .build());
     }
 
-    /** 등록 취소(deleted_at 채움). 엔티티에 취소 메서드가 아직 없어 SQL로 바꾼다. */
+    /** 등록 취소(deleted_at 채움). version도 1 오른다. */
     public void cancel(MemberEnrollment enrollment) {
-        em.getEntityManager().createNativeQuery(
-                "UPDATE member_enrollment SET deleted_at = NOW(6) WHERE id = " + enrollment.getId()).executeUpdate();
+        em.find(MemberEnrollment.class, enrollment.getId()).cancel(LocalDateTime.now());
+        em.flush();
         em.clear();
+    }
+
+    /** 등록에 BASE 출결 기록 하나를 남긴다. 반기의 방학 기간·1주차·출석부를 함께 만든다. */
+    public AttendanceRecord record(ActivitySeason season, MemberEnrollment enrollment) {
+        SeasonWeek week = week(period(season, SeasonPeriod.Type.VACATION), 1);
+        AttendanceSession session = em.persistFlushFind(
+                AttendanceSession.base(season.getId(), week.getId(), Track.ANALYSIS, week.getStartDate()));
+        return em.persistFlushFind(AttendanceRecord.builder()
+                .sessionId(session.getId()).enrollmentId(enrollment.getId())
+                .status(AttendanceRecord.Status.PRESENT).source(AttendanceRecord.Source.DIRECT)
+                .build());
     }
 
     public Member member(String name) {

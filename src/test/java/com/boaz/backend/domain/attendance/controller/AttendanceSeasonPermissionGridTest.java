@@ -2,7 +2,9 @@ package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.response.CurrentSeasonResponse;
+import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
+import com.boaz.backend.domain.attendance.service.RosterCommandService;
 import com.boaz.backend.domain.attendance.service.RosterQueryService;
 import com.boaz.backend.domain.attendance.service.SeasonQueryService;
 import com.boaz.backend.global.config.JacksonConfig;
@@ -20,6 +22,7 @@ import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfi
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -37,13 +40,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 반기·명단 조회 API의 {@code @PreAuthorize}(2층)만 본다. HOST 그룹장 검사(3층)는 {@code SeasonQueryServiceTest}가 본다.
- * 기대값은 명세서(ATT-01·02·06·07·08·18)의 "필요한 permission"·"기본으로 가진 계정"에서 옮겼다.
+ * 반기·명단 API의 {@code @PreAuthorize}(2층)만 본다. HOST 그룹장 검사(3층)는 {@code SeasonQueryServiceTest}가 본다.
+ * 기대값은 명세서(ATT-01·02·06·07·08·18·19·21·22)의 "필요한 permission"·"기본으로 가진 계정"에서 옮겼다.
  */
 @ActiveProfiles("test")
 @WebMvcTest(
@@ -51,7 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     excludeAutoConfiguration = {SecurityAutoConfiguration.class, SecurityFilterAutoConfiguration.class}
 )
 @Import({PermissionTestSecurityConfig.class, JacksonConfig.class})
-@DisplayName("반기·명단 조회 API 권한")
+@DisplayName("반기·명단 API 권한")
 class AttendanceSeasonPermissionGridTest {
 
     private static final String BASE = "/api/v1/admin/attendance";
@@ -60,6 +66,7 @@ class AttendanceSeasonPermissionGridTest {
 
     @MockitoBean SeasonQueryService seasonQueryService;
     @MockitoBean RosterQueryService rosterQueryService;
+    @MockitoBean RosterCommandService rosterCommandService;
 
     private record Subject(String label, Admin.Role role, Admin.TeamName team) {
 
@@ -98,20 +105,27 @@ class AttendanceSeasonPermissionGridTest {
             new Endpoint("ATT-06 GET /seasons/current", () -> get(BASE + "/seasons/current")),
             new Endpoint("ATT-07 GET /seasons/{id}/term-options", () -> get(BASE + "/seasons/1/term-options")),
             new Endpoint("ATT-08 GET /seasons/{id}/weeks", () -> get(BASE + "/seasons/1/weeks")),
-            new Endpoint("ATT-18 GET /seasons/{id}/enrollments", () -> get(BASE + "/seasons/1/enrollments"))
+            new Endpoint("ATT-18 GET /seasons/{id}/enrollments", () -> get(BASE + "/seasons/1/enrollments")),
+            new Endpoint("ATT-19 POST /seasons/{id}/enrollments", () -> post(BASE + "/seasons/1/enrollments")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"enrollments\": [{\"member_id\": 5, \"season_role\": \"BASE\"}]}")),
+            new Endpoint("ATT-21 PATCH /enrollments/{id}", () -> patch(BASE + "/enrollments/205")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"version\": 0}")),
+            new Endpoint("ATT-22 DELETE /enrollments/{id}", () -> delete(BASE + "/enrollments/205")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"version\": 0}"))
     );
 
     /** O = 2층 통과, X = 403. */
     private static final String[] GRID = {
-            //                       01    02    06    07    08    18
-            "(MASTER,서비스운영팀)      O     O     O     O     O     O",
-            "(SUPER,대표진)            O     O     O     O     O     O",
-            "(SUPER,차기대표진)         O     O     O     O     O     O",
-            "(TEAM,서비스운영팀)        X     X     X     X     X     X",
-            "(TEAM,운영지원팀)          O     O     O     O     O     O",
-            "(TEAM,기획팀)폴백          X     X     X     X     X     X",
-            "(HOST,그룹리더)           X     X     X     X     X     X",
-            "(SUPER,그룹리더)권한0      X     X     X     X     X     X",
+            //                       01    02    06    07    08    18    19    21    22
+            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O",
+            "(SUPER,대표진)            O     O     O     O     O     O     X     X     X",
+            "(SUPER,차기대표진)         O     O     O     O     O     O     X     X     X",
+            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X",
+            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O",
+            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X",
+            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X",
+            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X",
     };
 
     static Stream<Arguments> grid() {
@@ -138,15 +152,22 @@ class AttendanceSeasonPermissionGridTest {
         when(seasonQueryService.getTermOptions(any())).thenReturn(List.of());
         when(seasonQueryService.getWeeks(any(), any(), any(), any())).thenReturn(List.of());
         when(rosterQueryService.getRoster(any(), any())).thenReturn(new RosterResponse(List.of(), 0, List.of()));
+        when(rosterCommandService.addEnrollments(any(), any())).thenReturn(new EnrollmentCreateResponse(List.of()));
     }
 
-    private int statusOf(Endpoint endpoint, UsernamePasswordAuthenticationToken auth) throws Exception {
-        return mockMvc.perform(endpoint.request().get().with(authentication(auth))).andReturn().getResponse()
+    /** 2xx면 "통과", 403이면 "거부", 그 밖이면 상태 코드. */
+    private String outcomeOf(Endpoint endpoint, UsernamePasswordAuthenticationToken auth) throws Exception {
+        int status = mockMvc.perform(endpoint.request().get().with(authentication(auth))).andReturn().getResponse()
                 .getStatus();
+        return status / 100 == 2 ? "통과" : status == 403 ? "거부" : String.valueOf(status);
+    }
+
+    private static String expected(boolean allowed) {
+        return allowed ? "통과" : "거부";
     }
 
     @ParameterizedTest(name = "{0}, {1}: {2}")
-    @DisplayName("TC-001 반기·명단 조회 API 2층 격자: 기본 세트 주체와 엔드포인트")
+    @DisplayName("TC-001 반기·명단 API 2층 격자: 기본 세트 주체와 엔드포인트")
     @MethodSource("grid")
     void grid(Subject subject, Endpoint endpoint, boolean allowed) throws Exception {
         var result = mockMvc.perform(endpoint.request().get().with(authentication(subject.auth())));
@@ -156,12 +177,12 @@ class AttendanceSeasonPermissionGridTest {
         } else {
             result.andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
-            verifyNoInteractions(seasonQueryService, rosterQueryService);
+            verifyNoInteractions(seasonQueryService, rosterQueryService, rosterCommandService);
         }
     }
 
     @Test
-    @DisplayName("TC-002 권한 하나만 가진 계정: 반기 설정 권한은 반기 조회만, 명단 권한은 명단 조회만, "
+    @DisplayName("TC-002 권한 하나만 가진 계정: 반기 설정 권한은 반기 조회만, 명단 권한은 명단 조회·쓰기만, "
             + "HOST 담당 그룹 권한은 주차 목록(ATT-08)만 통과한다")
     void singlePermission() throws Exception {
         Admin admin = AuthFixtures.admin(1L, Admin.Role.TEAM, Admin.TeamName.운영지원팀);
@@ -174,14 +195,11 @@ class AttendanceSeasonPermissionGridTest {
                 Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ));
 
         for (Endpoint endpoint : ENDPOINTS) {
-            boolean isRoster = endpoint.label().startsWith("ATT-18");
+            boolean isRoster = endpoint.label().matches("ATT-(18|19|21|22) .*");
             boolean isWeeks = endpoint.label().startsWith("ATT-08");
-            assertThat(statusOf(endpoint, config)).as("설정 권한 %s", endpoint)
-                    .isEqualTo(isRoster ? 403 : 200);
-            assertThat(statusOf(endpoint, roster)).as("명단 권한 %s", endpoint)
-                    .isEqualTo(isRoster ? 200 : 403);
-            assertThat(statusOf(endpoint, host)).as("HOST %s", endpoint)
-                    .isEqualTo(isWeeks ? 200 : 403);
+            assertThat(outcomeOf(endpoint, config)).as("설정 권한 %s", endpoint).isEqualTo(expected(!isRoster));
+            assertThat(outcomeOf(endpoint, roster)).as("명단 권한 %s", endpoint).isEqualTo(expected(isRoster));
+            assertThat(outcomeOf(endpoint, host)).as("HOST %s", endpoint).isEqualTo(expected(isWeeks));
         }
     }
 
@@ -192,6 +210,6 @@ class AttendanceSeasonPermissionGridTest {
             mockMvc.perform(endpoint.request().get())
                     .andExpect(status().isUnauthorized());
         }
-        verifyNoInteractions(seasonQueryService, rosterQueryService);
+        verifyNoInteractions(seasonQueryService, rosterQueryService, rosterCommandService);
     }
 }

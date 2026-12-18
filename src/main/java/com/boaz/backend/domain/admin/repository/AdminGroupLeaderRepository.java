@@ -65,4 +65,12 @@ public interface AdminGroupLeaderRepository extends JpaRepository<AdminGroupLead
             """)
     List<ActivityGroup> findCurrentGroupsByAdminIdAndSeasonStatus(@Param("adminId") Long adminId,
                                                                   @Param("seasonStatus") ActivitySeason.Status seasonStatus);
+
+    /**
+     * 반기 등록이 그룹장 이력(현재·과거)에 있는지 잠금 읽기로 본다(ATT-22). 행이 없으면 그 범위에 갭 잠금이 걸려 확인한
+     * 뒤 커밋할 때까지 이 등록을 그룹장으로 넣지 못한다. 호출하는 쪽은 반기 등록 행을 먼저 잠근다(전역 잠금 순서).
+     */
+    @Query(value = "SELECT id FROM admin_group_leader WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
+            nativeQuery = true)
+    List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
 }

@@ -75,4 +75,12 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
                        @Param("source") String source,
                        @Param("recordedBy") Long recordedBy,
                        @Param("updatedAt") LocalDateTime updatedAt);
+
+    /**
+     * 반기 등록에 출결 기록이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 행이 없으면 그 범위에 갭 잠금이
+     * 걸려 확인한 뒤 커밋할 때까지 이 등록의 기록을 넣지 못한다. 호출하는 쪽은 반기 등록 행을 먼저 잠근다(전역 잠금 순서).
+     */
+    @Query(value = "SELECT id FROM attendance_record WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
+            nativeQuery = true)
+    List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
 }

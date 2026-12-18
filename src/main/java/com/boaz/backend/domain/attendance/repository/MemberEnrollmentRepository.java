@@ -4,12 +4,16 @@ import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollment, Long> {
 
@@ -64,4 +68,45 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
 
         ActivitySeason.Status getSeasonStatus();
     }
+
+    /**
+     * 명단 추가(ATT-19)가 회원별 기존 등록(살아 있음·취소됨)을 고르는 잠금 없는 읽기. 없는 행을 잠그면 갭 잠금이 걸려
+     * 동시 INSERT끼리 교착 상태가 되므로 여기서는 잠그지 않는다. 엔티티가 아니라 값만 읽어, 뒤의 잠금 읽기가 영속성
+     * 컨텍스트에 남은 옛 값을 돌려주지 않게 한다.
+     */
+    @Query("""
+            SELECT e.id AS id, e.memberId AS memberId, e.deletedAt AS deletedAt
+            FROM MemberEnrollment e
+            WHERE e.activitySeasonId = :seasonId AND e.memberId IN :memberIds
+            """)
+    List<EnrollmentState> findStates(@Param("seasonId") Long seasonId, @Param("memberIds") Collection<Long> memberIds);
+
+    interface EnrollmentState {
+        Long getId();
+
+        Long getMemberId();
+
+        LocalDateTime getDeletedAt();
+    }
+
+    /** 등록 수정·취소(ATT-21·22)가 잠그기 전에 반기·회원을 찾는 읽기. 엔티티를 읽지 않는 이유는 {@link #findStates}와 같다. */
+    @Query("""
+            SELECT e.id AS id, e.activitySeasonId AS activitySeasonId, e.memberId AS memberId
+            FROM MemberEnrollment e
+            WHERE e.id = :id AND e.deletedAt IS NULL
+            """)
+    Optional<EnrollmentKey> findLiveKey(@Param("id") Long id);
+
+    interface EnrollmentKey {
+        Long getId();
+
+        Long getActivitySeasonId();
+
+        Long getMemberId();
+    }
+
+    /** 등록 행을 잠그고 최신 커밋 값을 읽는다. 취소된 행도 돌려준다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM MemberEnrollment e WHERE e.id = :id")
+    Optional<MemberEnrollment> findByIdForUpdate(@Param("id") Long id);
 }

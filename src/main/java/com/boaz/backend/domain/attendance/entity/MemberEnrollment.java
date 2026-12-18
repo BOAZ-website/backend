@@ -72,4 +72,27 @@ public class MemberEnrollment {
         this.parallelTrack = parallelTrack;
         this.note = note;
     }
+
+    /** 등록 취소한 행을 되살리고 요청 값으로 덮어쓴다(ATT-19 재참여). */
+    public void rejoin(SeasonRole seasonRole, Boolean menmenJoined, Track parallelTrack, String note) {
+        this.deletedAt = null;
+        change(seasonRole, menmenJoined, parallelTrack, note);
+    }
+
+    /** 구분·참여 속성을 고친다(ATT-21). 값 검사는 서비스가 한다. */
+    public void change(SeasonRole seasonRole, Boolean menmenJoined, Track parallelTrack, String note) {
+        this.seasonRole = seasonRole;
+        this.menmenJoined = menmenJoined;
+        this.parallelTrack = parallelTrack;
+        this.note = note;
+    }
+
+    /** 등록 취소(ATT-22). 행은 지우지 않는다. */
+    public void cancel(LocalDateTime now) {
+        this.deletedAt = now;
+    }
+
+    public boolean isCancelled() {
+        return deletedAt != null;
+    }
 }

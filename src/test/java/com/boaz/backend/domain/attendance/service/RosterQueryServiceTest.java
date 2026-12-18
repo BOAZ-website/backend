@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.tuple;
 /** 반기 명단 조회(ATT-18). 실제 MySQL에 회원·등록을 저장해 확인한다. */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({JpaConfig.class, RosterQueryService.class})
+@Import({JpaConfig.class, RosterQueryService.class, RosterAssembler.class})
 @ActiveProfiles("test")
 @DisplayName("반기 명단 조회")
 class RosterQueryServiceTest extends TestcontainersBase {
