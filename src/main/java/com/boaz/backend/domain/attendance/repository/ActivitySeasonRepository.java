@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface ActivitySeasonRepository extends JpaRepository<ActivitySeason, Long> {
@@ -18,4 +19,7 @@ public interface ActivitySeasonRepository extends JpaRepository<ActivitySeason, 
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("SELECT s FROM ActivitySeason s WHERE s.id = :id")
     Optional<ActivitySeason> findByIdForShare(@Param("id") Long id);
+
+    /** ACTIVE는 최대 1개지만 DB 제약이 없어 목록으로 받는다. id 오름차순. */
+    List<ActivitySeason> findByStatusOrderByIdAsc(ActivitySeason.Status status);
 }

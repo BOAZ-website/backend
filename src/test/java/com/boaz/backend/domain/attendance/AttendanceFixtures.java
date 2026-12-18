@@ -7,6 +7,7 @@ import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
+import com.boaz.backend.domain.attendance.service.SeasonSchedule;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
@@ -15,6 +16,10 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.TemporalAdjusters;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 출결 테스트 데이터. 그룹 생성 API 없이 반기·기간·반기 등록·그룹·그룹장 지정을 바로 저장한다.
@@ -60,6 +65,67 @@ public class AttendanceFixtures {
                 .activitySeasonId(period.getActivitySeasonId()).periodId(period.getId())
                 .weekNo(weekNo).startDate(monday.plusWeeks(weekNo - 1L))
                 .build());
+    }
+
+    /** 시작일·리더 입력 시작 주차를 직접 정한 반기. */
+    public ActivitySeason season(ActivitySeason season) {
+        return em.persistFlushFind(season);
+    }
+
+    /** 저장한 기간과 공통 주차. */
+    public record Schedule(Map<SeasonPeriod.Type, SeasonPeriod> periods, List<SeasonWeek> weeks) {
+
+        public SeasonPeriod period(SeasonPeriod.Type type) {
+            return periods.get(type);
+        }
+
+        /** 공통 주차 번호의 주차. */
+        public SeasonWeek week(int weekNo) {
+            return weeks.get(weekNo - 1);
+        }
+    }
+
+    /** 방학·학기 기간을 저장하고 {@link SeasonSchedule}로 계산한 공통 주차를 그대로 저장한다. */
+    public Schedule schedule(ActivitySeason season, LocalDate vacationStart, LocalDate vacationEnd,
+                             LocalDate semesterStart, LocalDate semesterEnd, Integer... voidWeekNos) {
+        Map<SeasonPeriod.Type, SeasonPeriod> periods = new EnumMap<>(SeasonPeriod.Type.class);
+        periods.put(SeasonPeriod.Type.VACATION, em.persistFlushFind(SeasonPeriod.builder()
+                .activitySeasonId(season.getId()).periodType(SeasonPeriod.Type.VACATION)
+                .startDate(vacationStart).endDate(vacationEnd).build()));
+        periods.put(SeasonPeriod.Type.SEMESTER, em.persistFlushFind(SeasonPeriod.builder()
+                .activitySeasonId(season.getId()).periodType(SeasonPeriod.Type.SEMESTER)
+                .startDate(semesterStart).endDate(semesterEnd).build()));
+        List<SeasonSchedule.Week> weeks = SeasonSchedule.markVoid(SeasonSchedule.generateWeeks(List.of(
+                new SeasonSchedule.Period(SeasonPeriod.Type.VACATION, vacationStart, vacationEnd),
+                new SeasonSchedule.Period(SeasonPeriod.Type.SEMESTER, semesterStart, semesterEnd))),
+                Arrays.asList(voidWeekNos));
+        List<SeasonWeek> saved = weeks.stream().map(w -> em.persistFlushFind(SeasonWeek.builder()
+                .activitySeasonId(season.getId()).periodId(periods.get(w.periodType()).getId())
+                .weekNo(w.weekNo()).startDate(w.startDate()).voided(w.isVoid())
+                .build())).toList();
+        return new Schedule(periods, saved);
+    }
+
+    public Member member(String name, String nameSuffix, int term, Track track, Member.Status status) {
+        return em.persistFlushFind(Member.builder()
+                .term(term).track(track).name(name).nameSuffix(nameSuffix).status(status)
+                .build());
+    }
+
+    public MemberEnrollment enroll(Member member, ActivitySeason season, MemberEnrollment.SeasonRole role,
+                                   Track parallelTrack) {
+        return em.persistFlushFind(MemberEnrollment.builder()
+                .memberId(member.getId()).activitySeasonId(season.getId())
+                .seasonRole(role).menmenJoined(role != MemberEnrollment.SeasonRole.COMPLETED)
+                .parallelTrack(parallelTrack)
+                .build());
+    }
+
+    /** 등록 취소(deleted_at 채움). 엔티티에 취소 메서드가 아직 없어 SQL로 바꾼다. */
+    public void cancel(MemberEnrollment enrollment) {
+        em.getEntityManager().createNativeQuery(
+                "UPDATE member_enrollment SET deleted_at = NOW(6) WHERE id = " + enrollment.getId()).executeUpdate();
+        em.clear();
     }
 
     public Member member(String name) {
