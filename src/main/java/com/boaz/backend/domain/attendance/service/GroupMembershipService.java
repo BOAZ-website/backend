@@ -28,8 +28,8 @@ import java.util.Objects;
  * 구성원 배정·해제(ATT-29·30)와, 그룹 생성(ATT-26)도 쓰는 소속 검사(ADV 팀·멘멘은 반기에 같은 유형 그룹 하나, 멘멘 부문).
  *
  * <p>잠금 순서는 반기 S → 그룹 X({@link GroupWriteGuard}) → 멘멘이면 회원 S → 등록 X다. 해제는 등록을 S로 잠근다.
- * {@code assign}·{@code release}는 READ COMMITTED로 실행한다. 소속은 그룹·등록을 배타 잠금한 뒤의 일반 읽기로 판정하므로,
- * 잠금을 기다리는 동안 커밋된 소속까지 봐야 한다. 격리 수준은 새 트랜잭션에서만 적용되므로 두 메서드는 다른 트랜잭션 안에서
+ * {@code assign}·{@code release}는 READ COMMITTED로 실행한다. 배정은 소속을 그룹·등록을 배타 잠금한 뒤의 일반 읽기로
+ * 판정하므로 잠금을 기다리는 동안 커밋된 소속까지 봐야 하고, 해제는 지운 행 수로 판정한다. 격리 수준은 새 트랜잭션에서만 적용되므로 두 메서드는 다른 트랜잭션 안에서
  * 부르지 않는다. 두 검사 메서드({@code checkTrack}·{@code checkNoOtherGroup})는 호출하는 쪽이 READ COMMITTED로 등록을
  * 배타 잠금한 뒤 부른다.
  */
@@ -101,8 +101,9 @@ public class GroupMembershipService {
      *
      * <p>소속 행을 지우기 전에 대상 등록을 공유 잠금한다. 등록 취소(ATT-22)는 등록 X를 잡고 같은 소속 행을
      * {@code enrollment_id} 인덱스로 지우는데, 해제는 (group_id, enrollment_id) UNIQUE 인덱스로 지워 두 DELETE가 보조
-     * 인덱스와 클러스터 레코드를 반대 순서로 잠근다. 등록에서 먼저 줄 세우지 않으면 교착된다(ATT-30 TC-009의 잠금을 뺀
-     * 변이로 확인). READ COMMITTED라 없는 등록 id를 잠금 읽기해도 갭 잠금은 걸리지 않는다.
+     * 인덱스와 클러스터 레코드를 반대 순서로 잠근다. 등록에서 먼저 줄 세우지 않으면 교착된다(두 DELETE 직전에 만나게 한
+     * 실험에서 15번 중 15번. ATT-30 TC-009는 등록 잠금으로 줄 서는지만 확인한다). 잠금 결과는 줄 세우기에만 쓴다.
+     * READ COMMITTED라 없는 등록 id를 잠금 읽기해도 갭 잠금은 걸리지 않는다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupMembershipResponse release(Long groupId, GroupMembershipRequest request) {

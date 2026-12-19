@@ -82,8 +82,10 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
                        @Param("updatedAt") LocalDateTime updatedAt);
 
     /**
-     * 반기 등록에 출결 기록이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 행이 없으면 그 범위에 갭 잠금이
-     * 걸려 확인한 뒤 커밋할 때까지 이 등록의 기록을 넣지 못한다. 호출하는 쪽은 반기 등록 행을 먼저 잠근다(전역 잠금 순서).
+     * 반기 등록에 출결 기록이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 호출하는 쪽은 반기 등록 행을 먼저
+     * 배타 잠금한다(전역 잠금 순서). 확인한 뒤 커밋할 때까지 이 등록의 기록이 생기지 않는 것은, 기록 쓰기가 등록을 먼저
+     * 공유 잠금해 그 배타 잠금 뒤에 줄 서기 때문이다. REPEATABLE READ인 ATT-22는 행이 없으면 그 범위에 갭 잠금도 걸리고,
+     * READ COMMITTED인 ATT-21은 갭 잠금 없이 이 순서에만 기댄다.
      */
     @Query(value = "SELECT id FROM attendance_record WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
             nativeQuery = true)

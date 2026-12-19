@@ -30,7 +30,7 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
 
     /**
      * 등록들이 이미 속한 같은 유형(ADV 팀 또는 멘멘)의 살아 있는 그룹 소속. 등록 id 오름차순. 그룹 생성(ATT-26)·구성원
-     * 배정(ATT-29)이 등록을 배타 잠금한 뒤 READ COMMITTED 일반 읽기로 부른다. 잠금 읽기로 바꾸면 다른 그룹 행을 공유 잠금해
+     * 배정(ATT-29)·등록 수정(ATT-21)이 등록을 배타 잠금한 뒤 READ COMMITTED 일반 읽기로 부른다. 잠금 읽기로 바꾸면 다른 그룹 행을 공유 잠금해
      * 맞바꾸기 배정끼리 교착된다(그룹 X → 다른 그룹 S).
      */
     default List<MembershipOwner> findSameKind(Collection<Long> enrollmentIds, ActivityGroup.Kind kind) {
@@ -74,7 +74,10 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
      */
     boolean existsByGroupIdAndEnrollmentId(Long groupId, Long enrollmentId);
 
-    /** 구성원 해제(ATT-30). 지운 행 수를 돌려준다. 호출하는 쪽은 그룹 행을 먼저 배타 잠금한다. */
+    /**
+     * 구성원 해제(ATT-30). 지운 행 수를 돌려준다. 호출하는 쪽은 그룹 행을 배타 잠금하고 대상 등록을 공유 잠금한 뒤
+     * 부른다(이유는 {@code GroupMembershipService.release}).
+     */
     @Modifying
     @Query("DELETE FROM GroupMembership gm WHERE gm.groupId = :groupId AND gm.enrollmentId = :enrollmentId")
     int deleteMember(@Param("groupId") Long groupId, @Param("enrollmentId") Long enrollmentId);
