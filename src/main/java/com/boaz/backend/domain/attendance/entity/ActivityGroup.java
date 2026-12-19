@@ -41,6 +41,12 @@ public class ActivityGroup {
         @Schema(description = "일반 스터디") GENERAL
     }
 
+    /** 방학 스터디 계획 회차 하한(ATT-26·32). */
+    public static final int MIN_VACATION_PLANNED_SESSIONS = 7;
+
+    /** 학기 스터디 계획 회차 하한(ATT-26·32). */
+    public static final int MIN_SEMESTER_PLANNED_SESSIONS = 10;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -86,6 +92,16 @@ public class ActivityGroup {
     @Column(insertable = false, updatable = false,
             columnDefinition = "varchar(100) GENERATED ALWAYS AS (IF(`deleted_at` IS NULL, `name`, NULL)) STORED")
     private String liveName;
+
+    /** 스터디 기간 종류별 계획 회차 하한. 상한은 없다(BE/FE 7차 회의 2026-11-26). */
+    public static int minPlannedSessions(SeasonPeriod.Type periodType) {
+        return periodType == SeasonPeriod.Type.VACATION
+                ? MIN_VACATION_PLANNED_SESSIONS : MIN_SEMESTER_PLANNED_SESSIONS;
+    }
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
 
     @Builder
     public ActivityGroup(Long activitySeasonId, Long seasonPeriodId, GroupType groupType, StudyKind studyKind,
