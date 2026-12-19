@@ -2,9 +2,6 @@ package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.SeasonRequests;
-import com.boaz.backend.domain.attendance.config.ScoreRuleConfig;
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties;
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties.RuleKey;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonPreviewRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonUpdateRequest;
@@ -22,6 +19,7 @@ import com.boaz.backend.domain.attendance.entity.ScoreRule;
 import com.boaz.backend.domain.attendance.entity.SeasonBaseWeekday;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
+import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys.RuleKey;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
@@ -63,14 +61,13 @@ import static org.assertj.core.api.Assertions.tuple;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, SeasonCommandService.class, SeasonQueryService.class, SeasonWriteGuard.class,
-        ScoreRuleSetValidator.class, ScoreRuleConfig.class, MutableClock.Config.class})
+        ScoreRuleSetValidator.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("반기 설정 쓰기")
 class SeasonCommandServiceTest extends TestcontainersBase {
 
     @Autowired TestEntityManager em;
     @Autowired SeasonCommandService service;
-    @Autowired ScoreRuleProperties ruleProperties;
 
     private AttendanceFixtures fx;
     /** 필수 점수 키를 모두 가진 버전. */
@@ -79,7 +76,7 @@ class SeasonCommandServiceTest extends TestcontainersBase {
     @BeforeEach
     void setUp() {
         fx = new AttendanceFixtures(em);
-        completeRuleSetId = fx.scoreRuleSet("Version 3", ruleProperties.requiredKeys()).getId();
+        completeRuleSetId = fx.scoreRuleSet("Version 3", RequiredScoreRuleKeys.ALL).getId();
     }
 
     // ── 도우미 ──────────────────────────────────────────────────────
@@ -367,7 +364,7 @@ class SeasonCommandServiceTest extends TestcontainersBase {
                 + "SCORE_RULE_SET_INCOMPLETE(data.missing_rule_keys). 아무것도 저장하지 않는다")
         void invalidScoreRuleSet() {
             long seasons = countSeasons();
-            List<RuleKey> rules = new ArrayList<>(ruleProperties.requiredKeys());
+            List<RuleKey> rules = new ArrayList<>(RequiredScoreRuleKeys.ALL);
             rules.remove(new RuleKey(ScoreRule.Scope.STUDY, "STUDY_LEADER"));
             Long incomplete = fx.scoreRuleSet("빠진 버전", rules).getId();
 
@@ -453,7 +450,7 @@ class SeasonCommandServiceTest extends TestcontainersBase {
         @DisplayName("TC-001 보낸 필드만 바꾼다: 이름·반기(연도 다시 파싱)·시작일·BASE 요일·리더 입력 시작·점수 규칙 버전. "
                 + "응답은 반기 상세와 같다")
         void updatesFields() {
-            Long nextRuleSet = fx.scoreRuleSet("Version 4", ruleProperties.requiredKeys()).getId();
+            Long nextRuleSet = fx.scoreRuleSet("Version 4", RequiredScoreRuleKeys.ALL).getId();
 
             SeasonDetailResponse result = service.update(seasonId, update(body(
                     "name", "27-1", "half", "H1",
@@ -605,7 +602,7 @@ class SeasonCommandServiceTest extends TestcontainersBase {
         @DisplayName("TC-008 점수 규칙 버전은 지금 값과 다를 때만 검사한다: 같은 값이면 필수 키가 빠진 버전도 통과, "
                 + "[예외] 다른 빠진 버전 → SCORE_RULE_SET_INCOMPLETE, 없는 버전 → SCORE_RULE_SET_NOT_FOUND")
         void scoreRuleSet() {
-            // 반기가 이미 필수 키가 빠진 버전을 가리키는 경우(필수 키 설정이 나중에 늘어난 경우 등)
+            // 반기가 이미 필수 키가 빠진 버전을 가리키는 경우(필수 키 상수가 나중에 늘어난 경우 등)
             Long current = fx.scoreRuleSet("지금 버전").getId();
             Long other = fx.scoreRuleSet("다른 빠진 버전").getId();
             em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.scoreRuleSetId = :r WHERE s.id = :id")

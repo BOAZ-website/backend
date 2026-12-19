@@ -1,11 +1,11 @@
 package com.boaz.backend.domain.attendance.integration;
 
 import com.boaz.backend.domain.attendance.SeasonRequests;
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonUpdateRequest;
 import com.boaz.backend.domain.attendance.repository.ActivitySeasonRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
+import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
 import com.boaz.backend.domain.attendance.service.SeasonCommandService;
 import com.boaz.backend.domain.attendance.service.SeasonWeekCommandService;
 import com.boaz.backend.domain.member.entity.Member;
@@ -61,7 +61,6 @@ class SeasonConcurrencyTest extends TestcontainersBase {
 
     @Autowired SeasonCommandService seasonService;
     @Autowired SeasonWeekCommandService weekService;
-    @Autowired ScoreRuleProperties ruleProperties;
     @Autowired EntityManager em;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
@@ -78,7 +77,7 @@ class SeasonConcurrencyTest extends TestcontainersBase {
         barrier = new CyclicBarrier(2);
         threads.onClose(barrier::reset);
         tx.executeWithoutResult(status -> {
-            ruleSet = CommittedRuleSet.create(em, ruleProperties.requiredKeys());
+            ruleSet = CommittedRuleSet.create(em, RequiredScoreRuleKeys.ALL);
             for (int term : List.of(93, 93, 95, 95)) {
                 Member member = Member.builder().term(term).track(Track.ENGINEERING).name("동시" + term)
                         .status(Member.Status.ACTIVE).build();

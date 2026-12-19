@@ -1,9 +1,9 @@
 package com.boaz.backend.support;
 
 import com.boaz.backend.domain.admin.entity.Admin;
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties;
 import com.boaz.backend.domain.attendance.entity.ScoreRule;
 import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
+import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
 import com.boaz.backend.global.common.enums.Track;
 import jakarta.persistence.EntityManager;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,7 +20,7 @@ import java.util.List;
 public record CommittedRuleSet(Long adminId, Long ruleSetId) {
 
     /** 트랜잭션 안에서 부른다. */
-    public static CommittedRuleSet create(EntityManager em, Collection<ScoreRuleProperties.RuleKey> rules) {
+    public static CommittedRuleSet create(EntityManager em, Collection<RequiredScoreRuleKeys.RuleKey> rules) {
         Admin creator = Admin.builder()
                 .username("rule_creator_" + System.nanoTime()).password("{noop}pw")
                 .role(Admin.Role.MASTER).name("규칙 작성자").track(Track.ENGINEERING).term(20)
@@ -32,7 +32,7 @@ public record CommittedRuleSet(Long adminId, Long ruleSetId) {
                 .createdAt(LocalDateTime.now()).createdBy(creator.getId())
                 .build();
         em.persist(ruleSet);
-        for (ScoreRuleProperties.RuleKey rule : rules) {
+        for (RequiredScoreRuleKeys.RuleKey rule : rules) {
             em.persist(ScoreRule.builder().ruleSetId(ruleSet.getId()).scope(rule.scope()).ruleKey(rule.ruleKey())
                     .points(BigDecimal.ONE).build());
         }

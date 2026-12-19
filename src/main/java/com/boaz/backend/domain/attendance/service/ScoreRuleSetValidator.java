@@ -1,10 +1,9 @@
 package com.boaz.backend.domain.attendance.service;
 
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties;
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties.RuleKey;
 import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
 import com.boaz.backend.domain.attendance.repository.ScoreRuleRepository;
 import com.boaz.backend.domain.attendance.repository.ScoreRuleSetRepository;
+import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys.RuleKey;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -30,11 +29,10 @@ public class ScoreRuleSetValidator {
 
     private final ScoreRuleSetRepository ruleSetRepository;
     private final ScoreRuleRepository ruleRepository;
-    private final ScoreRuleProperties properties;
 
     /**
      * 없는 버전이면 404 {@code SCORE_RULE_SET_NOT_FOUND}, 필수 키가 빠졌으면 409 {@code SCORE_RULE_SET_INCOMPLETE}다.
-     * 빠진 키는 {@code data.missing_rule_keys}에 범위 순서 → 설정의 키 순서로 담는다.
+     * 빠진 키는 {@code data.missing_rule_keys}에 {@link RequiredScoreRuleKeys#ALL} 순서(범위 순서 → 범위 안 키 순서)로 담는다.
      */
     public ScoreRuleSet requireComplete(Long ruleSetId) {
         ScoreRuleSet ruleSet = ruleSetRepository.findById(ruleSetId)
@@ -42,7 +40,7 @@ public class ScoreRuleSetValidator {
         Set<RuleKey> present = ruleRepository.findByRuleSetId(ruleSetId).stream()
                 .map(rule -> new RuleKey(rule.getScope(), rule.getRuleKey()))
                 .collect(Collectors.toSet());
-        List<Map<String, Object>> missing = properties.requiredKeys().stream()
+        List<Map<String, Object>> missing = RequiredScoreRuleKeys.ALL.stream()
                 .filter(key -> !present.contains(key))
                 .map(ScoreRuleSetValidator::toData)
                 .toList();

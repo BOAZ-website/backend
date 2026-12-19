@@ -1,11 +1,9 @@
 package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
-import com.boaz.backend.domain.attendance.config.ScoreRuleConfig;
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties;
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties.RuleKey;
 import com.boaz.backend.domain.attendance.entity.ScoreRule.Scope;
 import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
+import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys.RuleKey;
 import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
@@ -22,7 +20,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,19 +27,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 점수 규칙 버전 검사(ATT-03·04 공통)와 필수 키 설정. 필수 키는 {@code application.yml}에서 읽는다.
+ * 점수 규칙 버전 검사(ATT-03·04 공통)와 필수 키 상수({@link RequiredScoreRuleKeys}).
  * TC 번호는 {@code ScoreRuleSchemaTest}(ATT-03 TC-008~012)에 이어 매긴다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({JpaConfig.class, ScoreRuleConfig.class, ScoreRuleSetValidator.class})
+@Import({JpaConfig.class, ScoreRuleSetValidator.class})
 @ActiveProfiles("test")
 @DisplayName("ATT-03 반기 확정 — 점수 규칙 버전 검사")
 class ScoreRuleSetValidatorTest extends TestcontainersBase {
 
     @Autowired TestEntityManager em;
     @Autowired ScoreRuleSetValidator validator;
-    @Autowired ScoreRuleProperties properties;
 
     private AttendanceFixtures fx;
 
@@ -52,47 +48,32 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
     }
 
     @Nested
-    @DisplayName("필수 키 설정")
-    class Properties {
+    @DisplayName("필수 키 상수")
+    class RequiredKeys {
+
+        /** 명세 ATT-12 required_rule_keys 예시를 그대로 옮긴 기대값. 상수에서 만들지 않아야 키 누락·순서·오타를 잡는다. */
+        private static final List<String> SESSION_KEYS = List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE",
+                "APPROVED_ABSENCE", "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE");
+        private static final List<String> EVENT_KEYS = List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE",
+                "APPROVED_ABSENCE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE");
+        private static final List<String> NEWBIE_EXTRA_KEYS = List.of("EXCUSED", "FORCE_MAJEURE", "FIRST_ONLY",
+                "SECOND_ONLY");
+        private static final List<String> STUDY_KEYS = List.of("STUDY_PERFECT", "STUDY_COMPLETE", "STUDY_FAIL",
+                "STUDY_NONE_COMPLETED", "STUDY_LEADER", "STUDY_CHINBA_PRESENT");
 
         @Test
-        @DisplayName("TC-013 application.yml의 필수 키를 범위 순서(SESSION → … → STUDY)로 읽는다. STUDY는 친바 키를 포함해 6개")
-        void loadedFromYaml() {
-            assertThat(properties.requiredRuleKeys().keySet()).containsExactly(Scope.values());
-            assertThat(properties.requiredRuleKeys().get(Scope.SESSION)).hasSize(8);
-            assertThat(properties.requiredRuleKeys().get(Scope.EVENT_GENERAL)).hasSize(7);
-            assertThat(properties.requiredRuleKeys().get(Scope.EVENT_NEWBIE)).hasSize(11);
-            assertThat(properties.requiredRuleKeys().get(Scope.EVENT_CHECK)).hasSize(7);
-            assertThat(properties.requiredRuleKeys().get(Scope.STUDY)).containsExactly("STUDY_PERFECT",
-                    "STUDY_COMPLETE", "STUDY_FAIL", "STUDY_NONE_COMPLETED", "STUDY_LEADER", "STUDY_CHINBA_PRESENT");
-            assertThat(properties.requiredKeys()).hasSize(39).first()
-                    .isEqualTo(new RuleKey(Scope.SESSION, "PRESENT"));
-        }
+        @DisplayName("TC-013 필수 키는 범위 순서(SESSION → … → STUDY) → 범위 안 키 순서로 39개이고, 명세 ATT-12 예시와 같다. "
+                + "STUDY는 친바 키를 포함해 6개")
+        void requiredKeys() {
+            List<RuleKey> expected = new ArrayList<>();
+            SESSION_KEYS.forEach(key -> expected.add(new RuleKey(Scope.SESSION, key)));
+            EVENT_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_GENERAL, key)));
+            EVENT_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_NEWBIE, key)));
+            NEWBIE_EXTRA_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_NEWBIE, key)));
+            EVENT_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_CHECK, key)));
+            STUDY_KEYS.forEach(key -> expected.add(new RuleKey(Scope.STUDY, key)));
 
-        @Test
-        @DisplayName("TC-014 [예외] 범위가 빠졌거나, 키가 비었거나, 빈 키·중복 키가 있으면 설정을 만들 수 없다(앱이 뜨지 않음)")
-        void invalidConfig() {
-            Map<Scope, List<String>> missingScope = full();
-            missingScope.remove(Scope.EVENT_CHECK);
-            Map<Scope, List<String>> emptyKeys = full();
-            emptyKeys.put(Scope.STUDY, List.of());
-            Map<Scope, List<String>> blankKey = full();
-            blankKey.put(Scope.STUDY, List.of(" "));
-            Map<Scope, List<String>> duplicateKey = full();
-            duplicateKey.put(Scope.SESSION, List.of("LATE", "LATE"));
-
-            for (Map<Scope, List<String>> config : List.of(missingScope, emptyKeys, blankKey, duplicateKey)) {
-                assertThatThrownBy(() -> new ScoreRuleProperties(config)).isInstanceOf(IllegalArgumentException.class);
-            }
-            assertThatThrownBy(() -> new ScoreRuleProperties(null)).isInstanceOf(IllegalArgumentException.class);
-        }
-
-        private Map<Scope, List<String>> full() {
-            Map<Scope, List<String>> config = new EnumMap<>(Scope.class);
-            for (Scope scope : Scope.values()) {
-                config.put(scope, List.of("KEY"));
-            }
-            return config;
+            assertThat(RequiredScoreRuleKeys.ALL).hasSize(39).containsExactlyElementsOf(expected);
         }
     }
 
@@ -103,7 +84,7 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
         @Test
         @DisplayName("TC-015 필수 키를 모두 가진 버전은 통과한다. 필수 키 밖의 키가 더 있어도 된다")
         void complete() {
-            List<RuleKey> rules = new ArrayList<>(properties.requiredKeys());
+            List<RuleKey> rules = new ArrayList<>(RequiredScoreRuleKeys.ALL);
             rules.add(new RuleKey(Scope.SESSION, "EXTRA"));
             ScoreRuleSet ruleSet = fx.scoreRuleSet("완전한 버전", rules);
 
@@ -119,9 +100,9 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-017 [예외] 필수 키가 빠진 버전 → 409 SCORE_RULE_SET_INCOMPLETE, data.missing_rule_keys에 범위·설정 순서로")
+        @DisplayName("TC-017 [예외] 필수 키가 빠진 버전 → 409 SCORE_RULE_SET_INCOMPLETE, data.missing_rule_keys에 범위 순서 → 범위 안 키 순서로")
         void incomplete() {
-            List<RuleKey> rules = new ArrayList<>(properties.requiredKeys());
+            List<RuleKey> rules = new ArrayList<>(RequiredScoreRuleKeys.ALL);
             rules.remove(new RuleKey(Scope.STUDY, "STUDY_CHINBA_PRESENT"));
             rules.remove(new RuleKey(Scope.SESSION, "REMOTE"));
             // 같은 키라도 다른 범위에 있으면 채운 것이 아니다.

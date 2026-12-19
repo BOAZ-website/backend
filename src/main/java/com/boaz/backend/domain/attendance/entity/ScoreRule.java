@@ -12,8 +12,8 @@ import java.math.BigDecimal;
 /**
  * 점수 규칙 버전의 점수값({@code V2.5.13__create_score_rule.sql}). 만든 뒤에는 고치지 않는다.
  *
- * <p>{@link #ruleKey}는 문자열이다. 범위별 필수 키 목록은 코드에 고정하지 않고 설정
- * ({@code attendance.score.required-rule-keys})으로 둔다.
+ * <p>{@link #ruleKey}는 문자열이다. 범위마다 같은 키 이름이 겹쳐서 enum으로 두지 않고, 범위별 필수 키 목록은 코드 상수
+ * ({@code RequiredScoreRuleKeys})로 검사한다.
  */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
