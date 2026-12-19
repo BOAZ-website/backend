@@ -16,7 +16,7 @@ import java.util.Optional;
  * 리더십 파생과 {@code ScopeGuard} 축 ②가 쓸 리포지토리.
  *
  * <p>"현재 그룹장"은 {@code revoked_at}이 NULL인 행이다. 그룹장을 교체하면 이전 행에 {@code revoked_at}이 채워지므로,
- * 아래 두 조회 모두 이전 그룹장을 돌려주지 않는다.
+ * 아래 현재 그룹장 조회는 모두 이전 그룹장을 돌려주지 않는다.
  */
 public interface AdminGroupLeaderRepository extends JpaRepository<AdminGroupLeader, Long> {
 
@@ -35,6 +35,33 @@ public interface AdminGroupLeaderRepository extends JpaRepository<AdminGroupLead
             WHERE l.groupId = :groupId AND l.revokedAt IS NULL
             """)
     Optional<CurrentGroupLeader> findCurrentLeader(@Param("groupId") Long groupId);
+
+    /**
+     * 그룹들의 현재 그룹장과 회원 이름(ATT-24·25 {@code leader}). {@link #findCurrentLeader}와 달리 등록 취소 여부로
+     * 거르지 않는다. 그룹장으로 지정할 때 취소된 등록을 받지 않고(ATT-26·31), 그룹장 이력이 있는 등록은 취소할 수
+     * 없어(ATT-22) 현재 그룹장의 등록은 늘 살아 있다.
+     */
+    @Query("""
+            SELECT l.groupId AS groupId, e.id AS enrollmentId, m.id AS memberId, m.name AS name,
+                   m.nameSuffix AS nameSuffix
+            FROM AdminGroupLeader l
+            JOIN MemberEnrollment e ON e.id = l.enrollmentId
+            JOIN Member m ON m.id = e.memberId
+            WHERE l.groupId IN :groupIds AND l.revokedAt IS NULL
+            """)
+    List<LeaderName> findCurrentLeaderNames(@Param("groupIds") Collection<Long> groupIds);
+
+    interface LeaderName {
+        Long getGroupId();
+
+        Long getEnrollmentId();
+
+        Long getMemberId();
+
+        String getName();
+
+        String getNameSuffix();
+    }
 
     interface CurrentGroupLeader {
         Long getGroupId();
