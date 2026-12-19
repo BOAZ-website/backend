@@ -214,6 +214,25 @@ class GroupControllerTest {
             expectBadRequest(VALID.replace("\"STUDY\"", "\"TEAM\""));
             verifyNoInteractions(groupCommandService);
         }
+
+        @Test
+        @DisplayName("TC-024 [예외] group_type 누락·null, enum이 아니거나 숫자 순번인 group_type·study_kind·track, 문자열 숫자 "
+                + "leader_enrollment_id·season_period_id·member_enrollment_ids 항목 → 400 INVALID_INPUT_VALUE")
+        void typeAndEnumValues() throws Exception {
+            String type = "\"group_type\": \"STUDY\"";
+            String menmen = VALID.replace("\"GENERAL\"", "\"MENMEN\"");
+            expectBadRequest(VALID.replace(type + ", ", ""));
+            expectBadRequest(VALID.replace(type, "\"group_type\": null"));
+            expectBadRequest(VALID.replace(type, "\"group_type\": 1"));
+            expectBadRequest(VALID.replace("\"GENERAL\"", "\"BOOK\""));
+            expectBadRequest(VALID.replace("\"GENERAL\"", "1"));
+            expectBadRequest(menmen.replace(type, type + ", \"track\": \"DESIGN\""));
+            expectBadRequest(menmen.replace(type, type + ", \"track\": 0"));
+            expectBadRequest(VALID.replace("\"leader_enrollment_id\": 204", "\"leader_enrollment_id\": \"204\""));
+            expectBadRequest(VALID.replace("\"season_period_id\": 11", "\"season_period_id\": \"11\""));
+            expectBadRequest(VALID.replace("[203, 204]", "[\"203\", 204]"));
+            verifyNoInteractions(groupCommandService);
+        }
     }
 
     @Nested
