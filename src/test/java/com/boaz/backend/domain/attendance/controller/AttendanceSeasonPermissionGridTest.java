@@ -52,7 +52,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 반기·명단 API의 {@code @PreAuthorize}(2층)만 본다. HOST 그룹장 검사(3층)는 {@code SeasonQueryServiceTest}가 본다.
- * 기대값은 명세서(ATT-01·02·06·07·08·18·19·21·22)의 "필요한 permission"·"기본으로 가진 계정"에서 옮겼다.
+ * 기대값은 명세서(ATT-01·02·06·07·08·18·19·21·22·83)의 "필요한 permission"·"기본으로 가진 계정"에서 옮겼다.
  */
 @ActiveProfiles("test")
 @WebMvcTest(
@@ -126,20 +126,21 @@ class AttendanceSeasonPermissionGridTest {
                     .contentType(MediaType.APPLICATION_JSON).content("{\"name\": \"26-2\"}")),
             new Endpoint("ATT-05 PATCH /seasons/{id}/activate", () -> patch(BASE + "/seasons/1/activate")),
             new Endpoint("ATT-09 PATCH /weeks/{id}/void", () -> patch(BASE + "/weeks/112/void")
-                    .contentType(MediaType.APPLICATION_JSON).content("{\"is_void\": true}"))
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"is_void\": true}")),
+            new Endpoint("ATT-83 DELETE /seasons/{id}", () -> delete(BASE + "/seasons/1"))
     );
 
     /** O = 2층 통과, X = 403. */
     private static final String[] GRID = {
-            //                       01    02    06    07    08    18    19    21    22    82    03    04    05    09
-            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O     O     O     O     O     O",
-            "(SUPER,대표진)            O     O     O     O     O     O     X     X     X     X     X     X     X     X",
-            "(SUPER,차기대표진)         O     O     O     O     O     O     X     X     X     X     X     X     X     X",
-            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X     X     X     X     X     X",
-            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O     O     O     O     O     O",
-            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X     X     X     X     X     X",
-            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X     X     X     X     X     X",
-            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            //                       01    02    06    07    08    18    19    21    22    82    03    04    05    09    83
+            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O     O     O     O     O     O     O",
+            "(SUPER,대표진)            O     O     O     O     O     O     X     X     X     X     X     X     X     X     X",
+            "(SUPER,차기대표진)         O     O     O     O     O     O     X     X     X     X     X     X     X     X     X",
+            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O     O     O     O     O     O     O",
+            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X     X     X     X     X     X     X",
     };
 
     static Stream<Arguments> grid() {

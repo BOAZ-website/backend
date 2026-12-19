@@ -19,7 +19,8 @@ import java.util.List;
  * 잠금이 바로 풀려 의미가 없어서 {@link Propagation#MANDATORY}로 막는다.
  *
  * <p>반기 설정을 바꾸는 API는 공유 잠금 대신 배타 잠금 메서드를 쓴다: 수정(ATT-04)은 {@link #lockDraftForUpdate},
- * 휴강 변경(ATT-09)은 {@link #lockNotArchivedForUpdate}, 활성화(ATT-05)는 {@link #lockAllForUpdate}.
+ * 휴강 변경(ATT-09)은 {@link #lockNotArchivedForUpdate}, 활성화(ATT-05)는 {@link #lockAllForUpdate}, 삭제(ATT-83)는
+ * {@link #lockDraftForDelete}.
  *
  * <p><b>잠금 순서.</b> 교착 상태를 막기 위해 한 트랜잭션에서 여러 행을 잠글 때는 아래 순서를 지킨다.
  * 반기를 이 클래스로 먼저 잠그고, 그다음 필요한 것만 순서대로 잠근다.
@@ -35,6 +36,8 @@ import java.util.List;
  * </ol>
  * 함께 지키는 규칙:
  * <ul>
+ *     <li>예외: 반기 삭제(ATT-83)는 반기 행을 배타 잠금한 뒤 딸린 행을 FK 자식부터(이 순서의 역순으로) 지운다. 반기에 쓰는
+ *     모든 경로가 반기 행을 먼저 잠그므로 그 뒤에 기다리고, 순환 대기가 생기지 않는다.</li>
  *     <li>같은 행의 공유 잠금을 배타 잠금으로 올리지 않는다. 처음부터 필요한 가장 강한 잠금을 건다.</li>
  *     <li>같은 테이블의 여러 행은 기본 키 오름차순으로 잠근다. UNIQUE 충돌이 날 수 있는 INSERT도 키 오름차순으로 넣는다.</li>
  *     <li>없는 키에는 잠금 읽기를 하지 않는다. 갭 잠금 뒤 INSERT가 교착된다. UNIQUE 위반을 잡아 처리한다.</li>
@@ -59,6 +62,26 @@ public class SeasonWriteGuard {
             throw new CustomException(ErrorCode.SEASON_NOT_DRAFT);
         }
         return season;
+    }
+
+    /**
+     * 반기 삭제(ATT-83). 부르는 트랜잭션은 READ COMMITTED여야 한다({@code SeasonCommandService#delete}).
+     *
+     * <p>없는 키에 잠금 읽기를 하지 않으려고 존재를 일반 읽기로 먼저 확인한다(없으면 404 {@code SEASON_NOT_FOUND}). 그다음
+     * 반기 행을 배타 잠금하고 잠금 읽기 값으로 다시 판정한다: 그사이 지워졌으면 404, DRAFT가 아니면 409
+     * {@code SEASON_NOT_DELETABLE}. 존재 확인은 엔티티를 영속성 컨텍스트에 올리지 않는다. 올리면 잠금 읽기가 그 옛
+     * 엔티티를 돌려줘, 그사이 활성화된 반기도 DRAFT로 보인다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockDraftForDelete(Long seasonId) {
+        if (!activitySeasonRepository.existsById(seasonId)) {
+            throw new CustomException(ErrorCode.SEASON_NOT_FOUND);
+        }
+        ActivitySeason season = activitySeasonRepository.findByIdForUpdate(seasonId)
+                .orElseThrow(() -> new CustomException(ErrorCode.SEASON_NOT_FOUND));
+        if (season.getStatus() != ActivitySeason.Status.DRAFT) {
+            throw new CustomException(ErrorCode.SEASON_NOT_DELETABLE);
+        }
     }
 
     /**

@@ -26,6 +26,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -155,5 +156,16 @@ public class SeasonController {
             @RequestBody(required = false) SeasonActivateRequest request
     ) {
         return ResponseEntity.ok(ApiResponse.ok(seasonCommandService.activate(seasonId)));
+    }
+
+    @Operation(summary = "반기 삭제 (ATT-83)",
+            description = "DRAFT 반기와 딸린 기간·주차·BASE 요일·명단·그룹·그룹장 이력을 물리 삭제한다. 없거나 이미 지운 "
+                    + "반기는 404 SEASON_NOT_FOUND, DRAFT가 아니거나(ACTIVE·ARCHIVED) 출석부·출결 기록이 남았으면 409 "
+                    + "SEASON_NOT_DELETABLE이다. 지운 뒤 같은 연도·반기·기수로 다시 확정할 수 있다.")
+    @PreAuthorize(SEASON_CONFIG_WRITE)
+    @DeleteMapping("/{seasonId}")
+    public ResponseEntity<ApiResponse<Void>> deleteSeason(@PathVariable Long seasonId) {
+        seasonCommandService.delete(seasonId);
+        return ResponseEntity.ok(ApiResponse.ok(null));
     }
 }

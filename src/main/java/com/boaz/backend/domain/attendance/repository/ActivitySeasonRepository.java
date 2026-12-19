@@ -4,6 +4,7 @@ import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -43,4 +44,12 @@ public interface ActivitySeasonRepository extends JpaRepository<ActivitySeason, 
 
     /** ACTIVE는 최대 1개지만 DB 제약이 없어 목록으로 받는다. id 오름차순. */
     List<ActivitySeason> findByStatusOrderByIdAsc(ActivitySeason.Status status);
+
+    /**
+     * 반기 삭제(ATT-83)의 마지막 단계. 영속성 컨텍스트에 남은 반기 엔티티가 다시 쓰이지 않게 비운다.
+     * {@code SeasonCommandService#delete}가 반기를 배타 잠금하고 딸린 행을 지운 뒤에만 부른다.
+     */
+    @Modifying(clearAutomatically = true)
+    @Query(value = "DELETE FROM activity_season WHERE id = :id", nativeQuery = true)
+    int deleteRowById(@Param("id") Long id);
 }

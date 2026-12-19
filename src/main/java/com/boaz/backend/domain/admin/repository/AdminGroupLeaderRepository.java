@@ -4,9 +4,11 @@ import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -73,4 +75,12 @@ public interface AdminGroupLeaderRepository extends JpaRepository<AdminGroupLead
     @Query(value = "SELECT id FROM admin_group_leader WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
             nativeQuery = true)
     List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
+
+    /**
+     * 반기 삭제(ATT-83). 그룹의 현재·해임 그룹장 행을 모두 지운다. 이 표에는 반기로 시작하는 인덱스가 없어
+     * {@code activity_season_id} 조건으로 지우면 표 전체를 훑으며 다른 반기 행까지 잠그므로, 그룹 id로 지운다.
+     */
+    @Modifying
+    @Query(value = "DELETE FROM admin_group_leader WHERE group_id IN (:groupIds)", nativeQuery = true)
+    int deleteByGroupIdIn(@Param("groupIds") Collection<Long> groupIds);
 }

@@ -4,6 +4,7 @@ import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -27,4 +28,9 @@ public interface SeasonWeekRepository extends JpaRepository<SeasonWeek, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT w FROM SeasonWeek w WHERE w.activitySeasonId = :seasonId ORDER BY w.weekNo")
     List<SeasonWeek> findBySeasonForUpdate(@Param("seasonId") Long seasonId);
+
+    /** 반기 삭제(ATT-83). {@code SeasonCommandService#delete}가 반기를 배타 잠금한 뒤에만 부른다. */
+    @Modifying
+    @Query(value = "DELETE FROM season_week WHERE activity_season_id = :seasonId", nativeQuery = true)
+    int deleteBySeasonId(@Param("seasonId") Long seasonId);
 }

@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.SeasonRequests;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
@@ -11,6 +12,7 @@ import com.boaz.backend.domain.attendance.dto.response.SeasonActivateResponse;
 import com.boaz.backend.domain.attendance.dto.response.SeasonCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.SeasonDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.SeasonPreviewResponse;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
@@ -693,6 +695,153 @@ class SeasonCommandServiceTest extends TestcontainersBase {
             em.clear();
             assertThat(reload(archived.getId()).getStatus()).isEqualTo(ActivitySeason.Status.ARCHIVED);
             assertThat(reload(active.getId()).getStatus()).isEqualTo(ActivitySeason.Status.ACTIVE);
+        }
+    }
+
+    // ── ATT-83 ──────────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("ATT-83 반기 삭제")
+    class Delete {
+
+        private static final List<String> CHILD_TABLES = List.of("season_period", "season_week",
+                "season_base_weekday", "member_enrollment", "activity_group", "admin_group_leader");
+
+        /** 반기 행과 딸린 표의 행 수. 키는 표 이름. */
+        private Map<String, Long> rowCounts(Long seasonId) {
+            em.flush();
+            Map<String, Long> counts = new LinkedHashMap<>();
+            counts.put("activity_season", count("SELECT COUNT(*) FROM activity_season WHERE id = ?1", seasonId));
+            for (String table : CHILD_TABLES) {
+                counts.put(table, count("SELECT COUNT(*) FROM " + table + " WHERE activity_season_id = ?1", seasonId));
+            }
+            return counts;
+        }
+
+        private long count(String sql, Long seasonId) {
+            return ((Number) em.getEntityManager().createNativeQuery(sql).setParameter(1, seasonId)
+                    .getSingleResult()).longValue();
+        }
+
+        /**
+         * 확정(ATT-03)으로 만든 DRAFT 반기(기간·주차·BASE 요일·명단 5명)에 취소 등록, 기간을 가리키는 스터디와 ADV 팀,
+         * 해임된 그룹장과 현재 그룹장을 더한다. FK 순서나 삭제 조건이 틀리면 이 행들이 남거나 FK 위반이 난다.
+         */
+        private Long draftWithChildren() {
+            rosterMembers();
+            Long seasonId = service.create(create()).id();
+            List<MemberEnrollment> enrollments = rowsOf(MemberEnrollment.class, "activitySeasonId", seasonId);
+            SeasonPeriod vacation = rowsOf(SeasonPeriod.class, "activitySeasonId", seasonId).stream()
+                    .filter(p -> p.getPeriodType() == SeasonPeriod.Type.VACATION).findFirst().orElseThrow();
+            ActivitySeason season = em.find(ActivitySeason.class, seasonId);
+            ActivityGroup team = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup study = fx.generalStudy(vacation, "방학 스터디");
+            AdminGroupLeader first = fx.assignLeader(team, enrollments.get(2));
+            fx.changeLeader(first, enrollments.get(3));
+            fx.assignLeader(study, enrollments.get(0));
+            fx.cancel(enrollments.get(4));
+            return seasonId;
+        }
+
+        /** 다른 연도의 DRAFT 반기와 딸린 표마다 행 하나 이상(기간·주차·BASE 요일·등록·스터디·그룹장). */
+        private Long otherDraftWithChildren() {
+            ActivitySeason other = otherSeason("30-1", 2030, ActivitySeason.Half.H1, 80,
+                    ActivitySeason.Status.DRAFT);
+            SeasonPeriod period = fx.period(other, SeasonPeriod.Type.VACATION);
+            fx.week(period, 1);
+            em.persist(SeasonBaseWeekday.builder().activitySeasonId(other.getId()).track(Track.ANALYSIS)
+                    .dayOfWeek(DayOfWeek.MONDAY).build());
+            MemberEnrollment enrollment = fx.enroll(fx.member("다른 반기"), other);
+            fx.assignLeader(fx.generalStudy(period, "다른 반기 스터디"), enrollment);
+            return other.getId();
+        }
+
+        @Test
+        @DisplayName("TC-001 DRAFT 반기를 지우면 반기·기간·주차·BASE 요일·명단(취소 포함)·그룹·그룹장 이력(해임 포함) "
+                + "행이 0개다. 다른 반기 행은 그대로다")
+        void deletesDraftAndChildren() {
+            Long seasonId = draftWithChildren();
+            Long otherId = otherDraftWithChildren();
+            Map<String, Long> before = rowCounts(seasonId);
+            Map<String, Long> otherBefore = rowCounts(otherId);
+            assertThat(otherBefore).allSatisfy((table, rows) -> assertThat(rows).as(table).isPositive());
+            assertThat(before).allSatisfy((table, rows) -> assertThat(rows).as(table).isPositive());
+            assertThat(before).containsEntry("member_enrollment", 5L).containsEntry("activity_group", 2L)
+                    .containsEntry("admin_group_leader", 3L);
+
+            service.delete(seasonId);
+
+            assertThat(rowCounts(seasonId)).allSatisfy((table, rows) -> assertThat(rows).as(table).isZero());
+            assertThat(rowCounts(otherId)).isEqualTo(otherBefore);
+        }
+
+        @Test
+        @DisplayName("TC-002 [예외] ACTIVE·ARCHIVED 반기 → 409 SEASON_NOT_DELETABLE(예정 상태의 반기만 삭제할 수 "
+                + "있습니다.), 행 그대로")
+        void notDraft() {
+            for (ActivitySeason.Status status : List.of(ActivitySeason.Status.ACTIVE, ActivitySeason.Status.ARCHIVED)) {
+                ActivitySeason season = fx.season(status == ActivitySeason.Status.ACTIVE ? 2030 : 2031,
+                        ActivitySeason.Half.H1, status);
+                fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+                fx.enroll(fx.member("등록" + status), season);
+                Map<String, Long> before = rowCounts(season.getId());
+
+                assertThatThrownBy(() -> service.delete(season.getId()))
+                        .as(status.name())
+                        .isInstanceOfSatisfying(CustomException.class, e -> {
+                            assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SEASON_NOT_DELETABLE);
+                            assertThat(e.getMessage()).isEqualTo("예정 상태의 반기만 삭제할 수 있습니다.");
+                        });
+                assertThat(rowCounts(season.getId())).as(status.name()).isEqualTo(before);
+            }
+        }
+
+        @Test
+        @DisplayName("TC-003 [예외] 없는 반기, 이미 지운 반기 → 404 SEASON_NOT_FOUND")
+        void notFound() {
+            Long seasonId = otherDraftWithChildren();
+            assertError(() -> service.delete(seasonId + 1000), ErrorCode.SEASON_NOT_FOUND);
+
+            service.delete(seasonId);
+            assertError(() -> service.delete(seasonId), ErrorCode.SEASON_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-004 [예외] DRAFT라도 출석부만 있거나 출결 기록이 있으면 409 SEASON_NOT_DELETABLE, 행 그대로")
+        void inUse() {
+            ActivitySeason withSession = fx.season(2030, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+            SeasonWeek week = fx.week(fx.period(withSession, SeasonPeriod.Type.VACATION), 1);
+            em.persistFlushFind(AttendanceSession.base(withSession.getId(), week.getId(), Track.ANALYSIS,
+                    week.getStartDate()));
+            ActivitySeason withRecord = fx.season(2031, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+            fx.record(withRecord, fx.enroll(fx.member("기록"), withRecord));
+
+            for (ActivitySeason season : List.of(withSession, withRecord)) {
+                // 그룹은 출석부·기록이 막는 표보다 먼저 지우므로, 검사 없이 지우기 시작하면 이 행이 먼저 사라진다.
+                fx.advTeam(season, "ADV 1팀");
+                Map<String, Long> before = rowCounts(season.getId());
+                assertError(() -> service.delete(season.getId()), ErrorCode.SEASON_NOT_DELETABLE);
+                assertThat(rowCounts(season.getId())).as(season.getName()).isEqualTo(before);
+            }
+        }
+
+        @Test
+        @DisplayName("TC-005 지운 뒤 같은 연도·반기·BASE 기수·ADV 기수로 다시 확정(ATT-03)할 수 있다")
+        void recreateAfterDelete() {
+            rosterMembers();
+            SeasonCreateResponse first = service.create(create());
+            service.delete(first.id());
+
+            SeasonCreateResponse second = service.create(create());
+
+            assertThat(second.id()).isNotEqualTo(first.id());
+            assertThat(second.status()).isEqualTo(ActivitySeason.Status.DRAFT);
+            ActivitySeason season = reload(second.id());
+            assertThat(season.getYear()).isEqualTo(2026);
+            assertThat(season.getHalf()).isEqualTo(ActivitySeason.Half.H2);
+            assertThat(season.getBaseTerm()).isEqualTo(28);
+            assertThat(season.getAdvTerm()).isEqualTo(27);
+            assertThat(rowsOf(MemberEnrollment.class, "activitySeasonId", second.id())).hasSize(5);
         }
     }
 }

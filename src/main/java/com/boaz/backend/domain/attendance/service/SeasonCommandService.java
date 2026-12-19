@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonPeriodItem;
 import com.boaz.backend.domain.attendance.dto.request.SeasonPreviewRequest;
@@ -15,6 +16,7 @@ import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonBaseWeekday;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
+import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.domain.attendance.repository.ActivitySeasonRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
@@ -35,6 +37,7 @@ import lombok.RequiredArgsConstructor;
 import org.openapitools.jackson.nullable.JsonNullable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.DayOfWeek;
@@ -54,7 +57,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 반기 설정 미리보기(ATT-82)·확정(ATT-03)·수정(ATT-04)·활성화(ATT-05).
+ * 반기 설정 미리보기(ATT-82)·확정(ATT-03)·수정(ATT-04)·활성화(ATT-05)·삭제(ATT-83).
  *
  * <p>잠금은 {@link SeasonWriteGuard}의 전역 순서를 따른다. 확정은 새 반기 행을 넣은 뒤 대상 회원을 {@code FOR SHARE}로
  * 잠그고, 수정은 반기 행을 처음부터 {@code FOR UPDATE}로, 활성화는 모든 반기 행을 id 오름차순 {@code FOR UPDATE}로 잠근다.
@@ -90,6 +93,8 @@ public class SeasonCommandService {
     private final MemberRepository memberRepository;
     private final MemberEnrollmentRepository enrollmentRepository;
     private final AttendanceSessionRepository sessionRepository;
+    private final ActivityGroupRepository groupRepository;
+    private final AdminGroupLeaderRepository groupLeaderRepository;
     private final SeasonWriteGuard seasonWriteGuard;
     private final SeasonQueryService seasonQueryService;
     private final ScoreRuleSetValidator scoreRuleSetValidator;
@@ -435,6 +440,48 @@ public class SeasonCommandService {
         seasonRepository.flush();
         return new SeasonActivateResponse(target.getId(), target.getName(), target.getYear(), target.getHalf(),
                 target.getStatus(), false);
+    }
+
+    // ── ATT-83 ──────────────────────────────────────────────────────
+
+    /**
+     * DRAFT 반기와 딸린 기간·주차·BASE 요일·명단·그룹·그룹장 이력을 한 트랜잭션에서 물리 삭제한다. 수정(ATT-04)이 기수를
+     * 바꾸지 않으므로, 잘못 확정한 반기는 지우고 다시 확정한다.
+     *
+     * <p><b>READ COMMITTED로 실행한다.</b> 반기를 잠그기 전에 존재를 일반 읽기로 확인한다(없는 키에 잠금 읽기를 하지
+     * 않으려고). REPEATABLE READ에서는 이 읽기가 스냅숏을 고정해, 반기 잠금을 기다리는 사이 커밋된 명단·주차를 뒤의
+     * 읽기가 보지 못하고 지우지 못한 행 때문에 FK 위반으로 끝난다. READ COMMITTED에서는 잠근 뒤의 읽기가 최신 커밋을
+     * 보고, 갭 잠금도 걸지 않는다. 반기 행의 배타 잠금은 커밋까지 유지된다.
+     *
+     * <p>반기에 쓰는 경로(명단·그룹·그룹장·출석부·출결 기록 쓰기, 설정 수정·휴강 변경·활성화)는 모두 반기 행을 먼저
+     * 잠근다. 그래서 배타 잠금을 얻은 뒤에는 이 반기에 커밋되지 않은 딸린 행이 없고 새로 생기지도 않으며, FK 자식부터
+     * (전역 잠금 순서의 역순으로) 지워도 순환 대기가 없다. 알려진 대기: 행을 지울 때 FK 검사가 자식 표 인덱스(명단·기간·
+     * 주차·BASE 요일·그룹·출석부·출결 기록·그룹장)를 잠금 읽기해, 같은 인덱스 범위에 넣는 다른 반기의 쓰기(확정, 명단
+     * 추가, 출석부·기록 저장 등)가 이 삭제가 커밋할 때까지 기다릴 수 있다(교착 아님).
+     *
+     * <p>아직 없는 표(그룹 구성원, 행사, 출결 제출)는 지우지 않는다. 방어 검사가 놓친 참조가 남으면 FK 위반을 409
+     * {@code SEASON_NOT_DELETABLE}로 바꾸고 모두 롤백한다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void delete(Long seasonId) {
+        seasonWriteGuard.lockDraftForDelete(seasonId);
+        if (sessionRepository.existsByActivitySeasonId(seasonId)) {
+            throw new CustomException(ErrorCode.SEASON_NOT_DELETABLE);
+        }
+        try {
+            List<Long> groupIds = groupRepository.findIdsBySeasonId(seasonId);
+            if (!groupIds.isEmpty()) {
+                groupLeaderRepository.deleteByGroupIdIn(groupIds);
+            }
+            groupRepository.deleteBySeasonId(seasonId);
+            enrollmentRepository.deleteBySeasonId(seasonId);
+            weekRepository.deleteBySeasonId(seasonId);
+            weekdayRepository.deleteBySeasonId(seasonId);
+            periodRepository.deleteBySeasonId(seasonId);
+            seasonRepository.deleteRowById(seasonId);
+        } catch (DataIntegrityViolationException e) {
+            throw new CustomException(ErrorCode.SEASON_NOT_DELETABLE);
+        }
     }
 
     // ── 공통 ──────────────────────────────────────────────────────
