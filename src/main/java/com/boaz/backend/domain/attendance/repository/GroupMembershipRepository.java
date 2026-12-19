@@ -4,6 +4,7 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -28,8 +29,9 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
     }
 
     /**
-     * 등록들이 이미 속한 같은 유형(ADV 팀 또는 멘멘)의 살아 있는 그룹 소속. 등록 id 오름차순. 그룹 생성(ATT-26)이
-     * 등록을 배타 잠금한 뒤 READ COMMITTED 일반 읽기로 부른다.
+     * 등록들이 이미 속한 같은 유형(ADV 팀 또는 멘멘)의 살아 있는 그룹 소속. 등록 id 오름차순. 그룹 생성(ATT-26)·구성원
+     * 배정(ATT-29)이 등록을 배타 잠금한 뒤 READ COMMITTED 일반 읽기로 부른다. 잠금 읽기로 바꾸면 다른 그룹 행을 공유 잠금해
+     * 맞바꾸기 배정끼리 교착된다(그룹 X → 다른 그룹 S).
      */
     default List<MembershipOwner> findSameKind(Collection<Long> enrollmentIds, ActivityGroup.Kind kind) {
         return switch (kind) {
@@ -65,6 +67,17 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
             return getNameSuffix() == null ? getName() : getName() + getNameSuffix();
         }
     }
+
+    /**
+     * 이 그룹의 구성원인지(ATT-29). 그룹과 대상 등록을 배타 잠금한 뒤 READ COMMITTED 일반 읽기로 부른다. 이 그룹에 넣고
+     * 빼는 쪽(ATT-29·30)은 그룹 X로, 등록 기준으로 지우는 쪽(등록 취소)은 등록 X로 직렬화되므로 읽은 값이 최신이다.
+     */
+    boolean existsByGroupIdAndEnrollmentId(Long groupId, Long enrollmentId);
+
+    /** 구성원 해제(ATT-30). 지운 행 수를 돌려준다. 호출하는 쪽은 그룹 행을 먼저 배타 잠금한다. */
+    @Modifying
+    @Query("DELETE FROM GroupMembership gm WHERE gm.groupId = :groupId AND gm.enrollmentId = :enrollmentId")
+    int deleteMember(@Param("groupId") Long groupId, @Param("enrollmentId") Long enrollmentId);
 
     /** 그룹 구성원과 회원 이름·기수·구분(ATT-25). 정렬은 호출하는 쪽이 한다. */
     @Query("""

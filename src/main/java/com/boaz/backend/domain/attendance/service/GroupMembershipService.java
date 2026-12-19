@@ -1,0 +1,140 @@
+package com.boaz.backend.domain.attendance.service;
+
+import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
+import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.GroupMembership;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
+import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.MembershipOwner;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
+import com.boaz.backend.domain.member.entity.Member;
+import com.boaz.backend.domain.member.repository.MemberRepository;
+import com.boaz.backend.global.common.enums.Track;
+import com.boaz.backend.global.exception.CustomException;
+import com.boaz.backend.global.exception.ErrorCode;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * 구성원 배정·해제(ATT-29·30)와, 그룹 생성(ATT-26)도 쓰는 소속 검사(ADV 팀·멘멘은 반기에 같은 유형 그룹 하나, 멘멘 부문).
+ *
+ * <p>잠금 순서는 반기 S → 그룹 X({@link GroupWriteGuard}) → 멘멘이면 회원 S → 등록 X다. 해제는 등록을 잠그지 않는다.
+ * {@code assign}·{@code release}는 READ COMMITTED로 실행한다. 소속은 그룹·등록을 배타 잠금한 뒤의 일반 읽기로 판정하므로,
+ * 잠금을 기다리는 동안 커밋된 소속까지 봐야 한다. 격리 수준은 새 트랜잭션에서만 적용되므로 두 메서드는 다른 트랜잭션 안에서
+ * 부르지 않는다. 두 검사 메서드({@code checkTrack}·{@code checkNoOtherGroup})는 호출하는 쪽이 READ COMMITTED로 등록을
+ * 배타 잠금한 뒤 부른다.
+ */
+@Service
+@RequiredArgsConstructor
+public class GroupMembershipService {
+
+    static final String UK_MEMBERSHIP = "uk_group_membership_group_enrollment";
+    static final String OTHER_GROUP_MESSAGE = "%s 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.";
+    static final String THIS_GROUP_MESSAGE = "%s 회원은 이미 이 그룹의 구성원입니다.";
+
+    private final GroupWriteGuard groupWriteGuard;
+    private final MemberRepository memberRepository;
+    private final MemberEnrollmentRepository enrollmentRepository;
+    private final GroupMembershipRepository membershipRepository;
+    private final GroupAssembler groupAssembler;
+
+    /** ATT-29. 한 명을 배정하고 version을 1 올린다. 판정 순서는 이 그룹 구성원 409가 다른 그룹 소속 409보다 먼저다. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public GroupMembershipResponse assign(Long groupId, GroupMembershipRequest request) {
+        ActivityGroup group = groupWriteGuard.lock(groupId, request.getVersion());
+        ActivityGroup.Kind kind = group.kind();
+        Long enrollmentId = request.getEnrollmentId();
+        // 잠그기 전에는 값만 읽는다. 엔티티를 올리면 뒤의 잠금 읽기가 그 옛 엔티티를 돌려준다.
+        EnrollmentKey key = enrollmentRepository.findKeysByIdIn(List.of(enrollmentId)).stream().findFirst()
+                .orElseThrow(() -> new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND));
+        Member member = kind == ActivityGroup.Kind.MENMEN
+                ? memberRepository.findAllLiveByIdInForShare(List.of(key.getMemberId())).stream().findFirst()
+                .orElse(null)
+                : null;
+        MemberEnrollment enrollment = enrollmentRepository.lockForUpdateByIdIn(List.of(enrollmentId)).stream()
+                .findFirst()
+                .filter(e -> !e.isCancelled())
+                .orElseThrow(() -> new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND));
+        if (kind == ActivityGroup.Kind.MENMEN && member == null) {
+            throw new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND);
+        }
+        if (!enrollment.getActivitySeasonId().equals(group.getActivitySeasonId())) {
+            throw new CustomException(ErrorCode.ENROLLMENT_SEASON_MISMATCH);
+        }
+        if (kind == ActivityGroup.Kind.MENMEN) {
+            checkTrack(group.getTrack(), enrollment, member);
+        }
+        // 충돌 문구의 이름은 INSERT 전에 읽는다. 제약 위반으로 실패한 flush 뒤에는 세션을 다시 쓰지 않는다.
+        CustomException alreadyInThisGroup = alreadyInThisGroup(key.getMemberId());
+        if (membershipRepository.existsByGroupIdAndEnrollmentId(groupId, enrollmentId)) {
+            throw alreadyInThisGroup;
+        }
+        if (kind.isExclusive()) {
+            checkNoOtherGroup(kind, List.of(enrollmentId));
+        }
+        try {
+            membershipRepository.saveAndFlush(GroupMembership.builder()
+                    .groupId(groupId).enrollmentId(enrollmentId).activitySeasonId(group.getActivitySeasonId())
+                    .build());
+        } catch (DataIntegrityViolationException e) {
+            if (Objects.toString(e.getMostSpecificCause().getMessage()).contains(UK_MEMBERSHIP)) {
+                throw alreadyInThisGroup;
+            }
+            throw e;
+        }
+        groupWriteGuard.bumpVersion(group);
+        return groupAssembler.toMemberships(group);
+    }
+
+    /**
+     * ATT-30. 한 명을 해제하고 version을 1 올린다. 이 그룹 구성원이 아니면 400이다. 스터디 구성원이 2명 미만이 돼도
+     * 막지 않는다. 승인 대기 제출 검사는 제출 표가 생기는 출결-05에서 더한다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public GroupMembershipResponse release(Long groupId, GroupMembershipRequest request) {
+        ActivityGroup group = groupWriteGuard.lock(groupId, request.getVersion());
+        if (membershipRepository.deleteMember(groupId, request.getEnrollmentId()) == 0) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        groupWriteGuard.bumpVersion(group);
+        return groupAssembler.toMemberships(group);
+    }
+
+    /** 멘멘 구성원은 본래 부문이나 병행 부문 중 하나가 그룹 부문과 같아야 한다. 삭제된 회원의 등록은 찾을 수 없는 것으로 본다. */
+    static void checkTrack(Track track, MemberEnrollment enrollment, Member member) {
+        if (member == null) {
+            throw new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND);
+        }
+        if (member.getTrack() != track && enrollment.getParallelTrack() != track) {
+            throw new CustomException(ErrorCode.MEMBER_TRACK_MISMATCH);
+        }
+    }
+
+    /**
+     * ADV 팀·멘멘은 한 회원이 반기에 같은 유형 그룹 하나에만 속한다. 등록을 배타 잠금한 뒤의 일반 읽기(READ COMMITTED)라
+     * 같은 등록을 배정하는 다른 요청의 커밋까지 본다. 충돌한 회원이 여럿이면 등록 id가 가장 작은 회원 이름을 메시지에 넣는다.
+     */
+    void checkNoOtherGroup(ActivityGroup.Kind kind, Collection<Long> enrollmentIds) {
+        List<MembershipOwner> owners = membershipRepository.findSameKind(enrollmentIds, kind);
+        if (!owners.isEmpty()) {
+            throw CustomException.withMessage(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP,
+                    OTHER_GROUP_MESSAGE.formatted(owners.get(0).displayName()));
+        }
+    }
+
+    private CustomException alreadyInThisGroup(Long memberId) {
+        return memberRepository.findById(memberId)
+                .map(m -> CustomException.withMessage(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP,
+                        THIS_GROUP_MESSAGE.formatted(m.getDisplayName())))
+                .orElseGet(() -> new CustomException(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP));
+    }
+}

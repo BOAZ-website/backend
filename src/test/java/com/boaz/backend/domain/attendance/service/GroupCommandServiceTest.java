@@ -51,7 +51,8 @@ import static org.mockito.Mockito.doThrow;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, GroupCommandService.class, GroupLeaderService.class, GroupAssembler.class,
-        GroupWriteGuard.class, GroupQueryService.class, SeasonWriteGuard.class, MutableClock.Config.class})
+        GroupWriteGuard.class, GroupMembershipService.class, GroupQueryService.class, SeasonWriteGuard.class,
+        MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("그룹 생성·수정·삭제")
 class GroupCommandServiceTest extends TestcontainersBase {

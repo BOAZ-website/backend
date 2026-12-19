@@ -217,6 +217,14 @@ public class AttendanceFixtures {
                 .build());
     }
 
+    public ActivityGroup menmen(SeasonPeriod period, String name, Track track) {
+        return em.persistFlushFind(ActivityGroup.builder()
+                .activitySeasonId(period.getActivitySeasonId()).seasonPeriodId(period.getId())
+                .groupType(ActivityGroup.GroupType.STUDY).studyKind(ActivityGroup.StudyKind.MENMEN)
+                .name(name).track(track).plannedSessions(7)
+                .build());
+    }
+
     public ActivityGroup advTeam(ActivitySeason season, String name) {
         return em.persistFlushFind(ActivityGroup.builder()
                 .activitySeasonId(season.getId())

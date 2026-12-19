@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Objects;
 
 /**
- * 기존 그룹 쓰기(ATT-27·28)의 공통 첫 단계: 그룹의 반기 찾기(값만) → 반기 공유 잠금 → 그룹 배타 잠금 → 삭제면 404 → version 비교.
+ * 기존 그룹 쓰기(ATT-27~30, 그룹장 교체 ATT-31도 같음)의 공통 첫 단계: 그룹의 반기 찾기(값만) → 반기 공유 잠금 → 그룹 배타 잠금 → 삭제면 404 → version 비교.
  *
  * <p>판정 순서는 404 {@code GROUP_NOT_FOUND} → 409 {@code SEASON_ARCHIVED} → 409 {@code OPTIMISTIC_LOCK_CONFLICT}다.
  * 그룹으로 반기를 찾으므로 404가 먼저다. 기다린 뒤 삭제 여부와 version은 잠금 읽기 값으로 본다. 반기 잠금을 기다리는

@@ -2,14 +2,17 @@ package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
+import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup.GroupType;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup.StudyKind;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
+import com.boaz.backend.domain.attendance.service.GroupMembershipService;
 import com.boaz.backend.domain.attendance.service.GroupQueryService;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JacksonConfig;
@@ -69,6 +72,7 @@ class GroupControllerTest {
 
     @MockitoBean GroupQueryService groupQueryService;
     @MockitoBean GroupCommandService groupCommandService;
+    @MockitoBean GroupMembershipService groupMembershipService;
 
     private static UsernamePasswordAuthenticationToken auth() {
         return AuthFixtures.adminAuth(7L, Admin.Role.TEAM, Admin.TeamName.운영지원팀);
@@ -279,6 +283,86 @@ class GroupControllerTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data").value(nullValue()));
             verify(groupCommandService).delete(21L, 3L);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-29 POST /groups/{groupId}/memberships")
+    class Assign {
+
+        private static final String MEMBERSHIPS = "/api/v1/admin/attendance/groups/20/memberships";
+
+        private void expectBadRequest(String body) throws Exception {
+            mockMvc.perform(post(MEMBERSHIPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+        }
+
+        @Test
+        @DisplayName("TC-012 본문 없음·필드 누락·모르는 필드·문자열 숫자 version → 400. 올바른 본문은 서비스로 넘기고 201과 "
+                + "구성원·version을 돌려준다")
+        void body() throws Exception {
+            mockMvc.perform(post(MEMBERSHIPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            expectBadRequest("{\"version\": 1}");
+            expectBadRequest("{\"enrollment_id\": 203}");
+            expectBadRequest("{\"enrollment_id\": 203, \"version\": 1, \"enrollment_ids\": [204]}");
+            expectBadRequest("{\"enrollment_id\": 203, \"version\": \"1\"}");
+            verifyNoInteractions(groupMembershipService);
+
+            when(groupMembershipService.assign(eq(20L), any())).thenReturn(new GroupMembershipResponse(20L, 1,
+                    List.of(new GroupDetailResponse.Member(51L, 203L, 3L, "이서연", null, 27,
+                            SeasonRole.ADV)), 2L));
+            mockMvc.perform(post(MEMBERSHIPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"enrollment_id\": 203, \"version\": 1}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.group_id").value(20))
+                    .andExpect(jsonPath("$.data.member_count").value(1))
+                    .andExpect(jsonPath("$.data.members[0].membership_id").value(51))
+                    .andExpect(jsonPath("$.data.members[0].season_role").value("ADV"))
+                    .andExpect(jsonPath("$.data.version").value(2));
+            ArgumentCaptor<GroupMembershipRequest> request = ArgumentCaptor.forClass(GroupMembershipRequest.class);
+            verify(groupMembershipService).assign(eq(20L), request.capture());
+            assertThat(request.getValue().getEnrollmentId()).isEqualTo(203L);
+            assertThat(request.getValue().getVersion()).isEqualTo(1L);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-30 DELETE /groups/{groupId}/memberships")
+    class Release {
+
+        private static final String MEMBERSHIPS = "/api/v1/admin/attendance/groups/20/memberships";
+
+        @Test
+        @DisplayName("TC-007 [예외] 본문 없음·enrollment_id 누락·version 누락 → 400")
+        void bodyRequired() throws Exception {
+            for (String body : List.of("", "{\"version\": 2}", "{\"enrollment_id\": 203}")) {
+                mockMvc.perform(delete(MEMBERSHIPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            }
+            verifyNoInteractions(groupMembershipService);
+        }
+
+        @Test
+        @DisplayName("TC-008 DELETE 본문 JSON의 enrollment_id·version을 받아 200과 해제 뒤 구성원·version을 돌려준다")
+        void readsDeleteBody() throws Exception {
+            when(groupMembershipService.release(eq(20L), any())).thenReturn(new GroupMembershipResponse(20L, 0,
+                    List.of(), 3L));
+
+            mockMvc.perform(delete(MEMBERSHIPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"enrollment_id\": 203, \"version\": 2}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.member_count").value(0))
+                    .andExpect(jsonPath("$.data.version").value(3));
+            ArgumentCaptor<GroupMembershipRequest> request = ArgumentCaptor.forClass(GroupMembershipRequest.class);
+            verify(groupMembershipService).release(eq(20L), request.capture());
+            assertThat(request.getValue().getEnrollmentId()).isEqualTo(203L);
+            assertThat(request.getValue().getVersion()).isEqualTo(2L);
         }
     }
 

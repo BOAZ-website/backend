@@ -1,0 +1,340 @@
+package com.boaz.backend.domain.attendance.service;
+
+import com.boaz.backend.domain.attendance.AttendanceFixtures;
+import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
+import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
+import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.member.entity.Member;
+import com.boaz.backend.global.common.enums.Track;
+import com.boaz.backend.global.config.JpaConfig;
+import com.boaz.backend.global.exception.CustomException;
+import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.support.MutableClock;
+import com.boaz.backend.support.TestcontainersBase;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 그룹 구성원 배정·해제(ATT-29·30). 실제 MySQL에서 소속 UNIQUE·FK와 함께 확인한다. */
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Import({JpaConfig.class, GroupMembershipService.class, GroupWriteGuard.class, GroupAssembler.class,
+        SeasonWriteGuard.class, MutableClock.Config.class})
+@ActiveProfiles("test")
+@DisplayName("그룹 구성원 배정·해제")
+class GroupMembershipServiceTest extends TestcontainersBase {
+
+    @Autowired TestEntityManager em;
+    @Autowired GroupMembershipService service;
+
+    private AttendanceFixtures fx;
+    private ActivitySeason season;
+    private AttendanceFixtures.Schedule schedule;
+
+    @BeforeEach
+    void setUp() {
+        fx = new AttendanceFixtures(em);
+        season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
+        schedule = fx.schedule(season, LocalDate.of(2026, 7, 6), LocalDate.of(2026, 8, 30),
+                LocalDate.of(2026, 8, 31), LocalDate.of(2026, 12, 20));
+    }
+
+    private MemberEnrollment enroll(String name, int term, Track track) {
+        return enroll(season, name, term, track, null);
+    }
+
+    private MemberEnrollment enroll(ActivitySeason target, String name, int term, Track track, Track parallel) {
+        return fx.enroll(fx.member(name, null, term, track, Member.Status.ACTIVE), target, SeasonRole.ADV, parallel);
+    }
+
+    private static GroupMembershipRequest request(Long enrollmentId, Long version) {
+        GroupMembershipRequest request = new GroupMembershipRequest();
+        ReflectionTestUtils.setField(request, "enrollmentId", enrollmentId);
+        ReflectionTestUtils.setField(request, "version", version);
+        return request;
+    }
+
+    private static void assertError(ThrowingCallable call, ErrorCode code) {
+        assertThatThrownBy(call).isInstanceOf(CustomException.class)
+                .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(code);
+    }
+
+    private static void assertError(ThrowingCallable call, ErrorCode code, String message) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(CustomException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(code);
+            assertThat(e.getMessage()).isEqualTo(message);
+        });
+    }
+
+    private void markDeleted(ActivityGroup group) {
+        em.clear();
+        em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = :now WHERE id = :id")
+                .setParameter("now", LocalDateTime.now()).setParameter("id", group.getId()).executeUpdate();
+        em.clear();
+    }
+
+    private ActivityGroup vacationMenmen(String name, Track track) {
+        return fx.menmen(schedule.period(SeasonPeriod.Type.VACATION), name, track);
+    }
+
+    @Nested
+    @DisplayName("ATT-29 구성원 배정")
+    class Assign {
+
+        @Test
+        @DisplayName("TC-001 배정하면 응답은 배정 뒤 구성원 전체(term 내림차순 → 이름 순)와 1 오른 version이다")
+        void assign() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment senior = enroll("박지훈", 26, Track.ENGINEERING);
+            fx.addMember(adv, senior);
+            MemberEnrollment junior = enroll("이서연", 27, Track.ENGINEERING);
+
+            GroupMembershipResponse response = service.assign(adv.getId(), request(junior.getId(), 0L));
+
+            assertThat(response.groupId()).isEqualTo(adv.getId());
+            assertThat(response.memberCount()).isEqualTo(2);
+            assertThat(response.members()).extracting(GroupDetailResponse.Member::enrollmentId)
+                    .containsExactly(junior.getId(), senior.getId());
+            assertThat(response.members().get(0).membershipId()).isNotNull();
+            assertThat(response.version()).isEqualTo(1L);
+            em.clear();
+            assertThat(em.find(ActivityGroup.class, adv.getId()).getVersion()).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("TC-002 [예외] 없는 그룹·삭제한 그룹 → 404 GROUP_NOT_FOUND")
+        void groupNotFound() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment member = enroll("이서연", 27, Track.ENGINEERING);
+            markDeleted(adv);
+
+            assertError(() -> service.assign(999_999L, request(member.getId(), 0L)), ErrorCode.GROUP_NOT_FOUND);
+            assertError(() -> service.assign(adv.getId(), request(member.getId(), 0L)), ErrorCode.GROUP_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-003 [예외] 없는 등록·취소한 등록 → 404 ENROLLMENT_NOT_FOUND(version 409 뒤)")
+        void enrollmentNotFound() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment cancelled = enroll("이서연", 27, Track.ENGINEERING);
+            fx.cancel(cancelled);
+
+            assertError(() -> service.assign(adv.getId(), request(999_999L, 0L)), ErrorCode.ENROLLMENT_NOT_FOUND);
+            assertError(() -> service.assign(adv.getId(), request(cancelled.getId(), 0L)),
+                    ErrorCode.ENROLLMENT_NOT_FOUND);
+            assertError(() -> service.assign(adv.getId(), request(999_999L, 3L)), ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+
+        @Test
+        @DisplayName("TC-004 [예외] 다른 반기 등록 → 400 ENROLLMENT_SEASON_MISMATCH")
+        void seasonMismatch() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            ActivitySeason other = fx.season(2026, ActivitySeason.Half.H1, ActivitySeason.Status.ACTIVE);
+            MemberEnrollment elsewhere = enroll(other, "이서연", 27, Track.ENGINEERING, null);
+
+            assertError(() -> service.assign(adv.getId(), request(elsewhere.getId(), 0L)),
+                    ErrorCode.ENROLLMENT_SEASON_MISMATCH);
+        }
+
+        @Test
+        @DisplayName("TC-005 [예외] 멘멘 그룹에 본래·병행 부문이 모두 그룹 부문과 다른 회원 → 400 MEMBER_TRACK_MISMATCH(다른 멘멘 "
+                + "소속 409보다 먼저, 다른 반기 400보다 뒤). 병행 부문이 같으면 허용")
+        void trackMismatch() {
+            ActivityGroup menmen = vacationMenmen("멘멘 A", Track.ANALYSIS);
+            ActivityGroup otherMenmen = vacationMenmen("멘멘 B", Track.ENGINEERING);
+            MemberEnrollment other = enroll("이서연", 27, Track.ENGINEERING);
+            fx.addMember(otherMenmen, other);
+            ActivitySeason otherSeason = fx.season(2026, ActivitySeason.Half.H1, ActivitySeason.Status.ACTIVE);
+            MemberEnrollment elsewhere = enroll(otherSeason, "김민수", 27, Track.ENGINEERING, null);
+            MemberEnrollment parallel = enroll(season, "최유진", 27, Track.ENGINEERING, Track.ANALYSIS);
+
+            assertError(() -> service.assign(menmen.getId(), request(other.getId(), 0L)),
+                    ErrorCode.MEMBER_TRACK_MISMATCH);
+            assertError(() -> service.assign(menmen.getId(), request(elsewhere.getId(), 0L)),
+                    ErrorCode.ENROLLMENT_SEASON_MISMATCH);
+            assertThat(service.assign(menmen.getId(), request(parallel.getId(), 0L)).memberCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("TC-006 [예외] 같은 반기 같은 유형의 다른 그룹 소속(ADV 팀·멘멘) → 409 DUPLICATE_GROUP_MEMBERSHIP, message에 "
+                + "회원 이름. 일반 스터디는 여러 그룹 허용")
+        void otherGroup() {
+            ActivityGroup first = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup second = fx.advTeam(season, "ADV 2팀");
+            ActivityGroup menmenA = vacationMenmen("멘멘 A", Track.ENGINEERING);
+            ActivityGroup menmenB = vacationMenmen("멘멘 B", Track.ENGINEERING);
+            ActivityGroup studyA = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "스터디 A");
+            ActivityGroup studyB = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "스터디 B");
+            MemberEnrollment member = enroll("이서연", 27, Track.ENGINEERING);
+            fx.addMember(first, member);
+            fx.addMember(menmenA, member);
+            fx.addMember(studyA, member);
+            String message = "이서연 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.";
+
+            assertError(() -> service.assign(second.getId(), request(member.getId(), 0L)),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, message);
+            assertError(() -> service.assign(menmenB.getId(), request(member.getId(), 0L)),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, message);
+            assertThat(service.assign(studyB.getId(), request(member.getId(), 0L)).memberCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("TC-007 [예외] 이미 이 그룹 구성원 → 409 DUPLICATE_GROUP_MEMBERSHIP(이 그룹 문구, 다른 그룹 판정보다 먼저)")
+        void alreadyInThisGroup() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup study = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "스터디 A");
+            Member member = fx.member("이서연", "B", 27, Track.ENGINEERING, Member.Status.ACTIVE);
+            MemberEnrollment enrollment = fx.enroll(member, season, SeasonRole.ADV, null);
+            fx.addMember(adv, enrollment);
+            fx.addMember(study, enrollment);
+
+            assertError(() -> service.assign(adv.getId(), request(enrollment.getId(), 0L)),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, "이서연B 회원은 이미 이 그룹의 구성원입니다.");
+            assertError(() -> service.assign(study.getId(), request(enrollment.getId(), 0L)),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, "이서연B 회원은 이미 이 그룹의 구성원입니다.");
+        }
+
+        @Test
+        @DisplayName("TC-008 [예외] 요청 version이 현재 값과 다르면 409 OPTIMISTIC_LOCK_CONFLICT")
+        void staleVersion() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment member = enroll("이서연", 27, Track.ENGINEERING);
+
+            assertError(() -> service.assign(adv.getId(), request(member.getId(), 1L)),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+
+        @Test
+        @DisplayName("TC-009 삭제한 그룹의 소속은 같은 유형 중복 검사에서 뺀다")
+        void ignoresDeletedGroup() {
+            ActivityGroup deleted = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup live = fx.advTeam(season, "ADV 2팀");
+            MemberEnrollment member = enroll("이서연", 27, Track.ENGINEERING);
+            fx.addMember(deleted, member);
+            markDeleted(deleted);
+
+            assertThat(service.assign(live.getId(), request(member.getId(), 0L)).memberCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("TC-010 [예외] 종료(ARCHIVED) 반기의 그룹 → 409 SEASON_ARCHIVED(version 409보다 먼저)")
+        void archived() {
+            ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            ActivityGroup adv = fx.advTeam(archived, "ADV 1팀");
+            MemberEnrollment member = enroll(archived, "이서연", 27, Track.ENGINEERING, null);
+
+            assertError(() -> service.assign(adv.getId(), request(member.getId(), 0L)), ErrorCode.SEASON_ARCHIVED);
+            assertError(() -> service.assign(adv.getId(), request(member.getId(), 5L)), ErrorCode.SEASON_ARCHIVED);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-30 구성원 해제")
+    class Release {
+
+        @Test
+        @DisplayName("TC-001 해제하면 소속 행이 지워지고 응답은 해제 뒤 구성원과 1 오른 version이다")
+        void release() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment stay = enroll("박지훈", 27, Track.ENGINEERING);
+            MemberEnrollment leave = enroll("이서연", 27, Track.ENGINEERING);
+            fx.addMember(adv, stay);
+            fx.addMember(adv, leave);
+
+            GroupMembershipResponse response = service.release(adv.getId(), request(leave.getId(), 0L));
+
+            assertThat(response.memberCount()).isEqualTo(1);
+            assertThat(response.members()).extracting(GroupDetailResponse.Member::enrollmentId)
+                    .containsExactly(stay.getId());
+            assertThat(response.version()).isEqualTo(1L);
+            assertThat(((Number) em.getEntityManager()
+                    .createNativeQuery("SELECT COUNT(*) FROM group_membership WHERE enrollment_id = :id")
+                    .setParameter("id", leave.getId()).getSingleResult()).intValue()).isZero();
+        }
+
+        @Test
+        @DisplayName("TC-002 [예외] 없는 그룹·삭제한 그룹 → 404 GROUP_NOT_FOUND")
+        void groupNotFound() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment member = enroll("이서연", 27, Track.ENGINEERING);
+            fx.addMember(adv, member);
+            markDeleted(adv);
+
+            assertError(() -> service.release(999_999L, request(member.getId(), 0L)), ErrorCode.GROUP_NOT_FOUND);
+            assertError(() -> service.release(adv.getId(), request(member.getId(), 0L)), ErrorCode.GROUP_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-003 [예외] 이 그룹 구성원이 아닌 등록 → 400 INVALID_INPUT_VALUE(다른 그룹 구성원이어도)")
+        void notMember() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup other = fx.advTeam(season, "ADV 2팀");
+            MemberEnrollment member = enroll("이서연", 27, Track.ENGINEERING);
+            fx.addMember(other, member);
+
+            assertError(() -> service.release(adv.getId(), request(member.getId(), 0L)),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.release(adv.getId(), request(999_999L, 0L)), ErrorCode.INVALID_INPUT_VALUE);
+        }
+
+        @Test
+        @DisplayName("TC-004 스터디 구성원이 2명 미만이 돼도 해제를 막지 않는다")
+        void studyBelowTwo() {
+            ActivityGroup study = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "스터디 A");
+            MemberEnrollment first = enroll("박지훈", 27, Track.ENGINEERING);
+            MemberEnrollment second = enroll("이서연", 27, Track.ENGINEERING);
+            fx.addMember(study, first);
+            fx.addMember(study, second);
+
+            service.release(study.getId(), request(first.getId(), 0L));
+            GroupMembershipResponse response = service.release(study.getId(), request(second.getId(), 1L));
+
+            assertThat(response.memberCount()).isZero();
+            assertThat(response.version()).isEqualTo(2L);
+        }
+
+        @Test
+        @DisplayName("TC-005 [예외] 요청 version이 현재 값과 다르면 409 OPTIMISTIC_LOCK_CONFLICT(구성원 아님 400보다 먼저)")
+        void staleVersion() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment member = enroll("이서연", 27, Track.ENGINEERING);
+            fx.addMember(adv, member);
+
+            assertError(() -> service.release(adv.getId(), request(member.getId(), 1L)),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            assertError(() -> service.release(adv.getId(), request(999_999L, 1L)),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+
+        @Test
+        @DisplayName("TC-006 [예외] 종료(ARCHIVED) 반기의 그룹 → 409 SEASON_ARCHIVED")
+        void archived() {
+            ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            ActivityGroup adv = fx.advTeam(archived, "ADV 1팀");
+            MemberEnrollment member = enroll(archived, "이서연", 27, Track.ENGINEERING, null);
+            fx.addMember(adv, member);
+
+            assertError(() -> service.release(adv.getId(), request(member.getId(), 0L)), ErrorCode.SEASON_ARCHIVED);
+        }
+    }
+}

@@ -2,11 +2,14 @@ package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupDeleteRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
+import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
+import com.boaz.backend.domain.attendance.service.GroupMembershipService;
 import com.boaz.backend.domain.attendance.service.GroupQueryService;
 import com.boaz.backend.global.common.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -45,6 +48,7 @@ public class GroupController {
 
     private final GroupQueryService groupQueryService;
     private final GroupCommandService groupCommandService;
+    private final GroupMembershipService groupMembershipService;
 
     @Operation(summary = "그룹 목록 조회 (ATT-24)",
             description = "삭제한 그룹은 뺀다. 필터 group_type·study_kind·season_period_id는 여러 값을 받는다(반복 또는 "
@@ -100,6 +104,31 @@ public class GroupController {
     ) {
         groupCommandService.delete(groupId, request.getVersion());
         return ResponseEntity.ok(ApiResponse.ok(null));
+    }
+
+    @Operation(summary = "그룹 구성원 배정 (ATT-29)",
+            description = "한 명을 배정하고 version을 1 올린다. ADV 팀·멘멘은 반기에 같은 유형 그룹 하나만 속할 수 있다"
+                    + "(409 DUPLICATE_GROUP_MEMBERSHIP, message에 회원 이름). 응답은 배정 뒤 구성원 목록과 새 version이다.")
+    @PreAuthorize(GROUP_WRITE)
+    @PostMapping("/groups/{groupId}/memberships")
+    public ResponseEntity<ApiResponse<GroupMembershipResponse>> assignMember(
+            @PathVariable Long groupId,
+            @Valid @RequestBody GroupMembershipRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.created(groupMembershipService.assign(groupId, request)));
+    }
+
+    @Operation(summary = "그룹 구성원 해제 (ATT-30)",
+            description = "한 명을 해제하고 version을 1 올린다. 이 그룹 구성원이 아니면 400. enrollment_id·version은 본문으로 "
+                    + "받는다. 응답은 해제 뒤 구성원 목록과 새 version이다.")
+    @PreAuthorize(GROUP_WRITE)
+    @DeleteMapping("/groups/{groupId}/memberships")
+    public ResponseEntity<ApiResponse<GroupMembershipResponse>> releaseMember(
+            @PathVariable Long groupId,
+            @Valid @RequestBody GroupMembershipRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(groupMembershipService.release(groupId, request)));
     }
 
     @Operation(summary = "그룹 상세 조회 (ATT-25)",

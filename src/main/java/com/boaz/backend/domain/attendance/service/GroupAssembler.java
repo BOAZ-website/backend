@@ -3,6 +3,7 @@ package com.boaz.backend.domain.attendance.service;
 import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository.LeaderName;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
+import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
@@ -64,17 +65,26 @@ class GroupAssembler {
     GroupDetailResponse toDetail(ActivityGroup group) {
         ActivitySeason season = seasonRepository.findById(group.getActivitySeasonId()).orElseThrow();
         SeasonContext context = load(season);
-        List<GroupDetailResponse.Member> members = membershipRepository.findMembers(group.getId()).stream()
-                .sorted(MEMBER_ORDER)
-                .map(m -> new GroupDetailResponse.Member(m.getMembershipId(), m.getEnrollmentId(), m.getMemberId(),
-                        m.getName(), m.getNameSuffix(), m.getTerm(), m.getSeasonRole()))
-                .toList();
+        List<GroupDetailResponse.Member> members = membersOf(group);
         SeasonPeriod.Type periodType = context.periodTypeOf(group);
         Integer minAllowed = periodType == null ? null : ActivityGroup.minPlannedSessions(periodType);
         return new GroupDetailResponse(group.getId(), group.getActivitySeasonId(), group.getName(),
                 group.getGroupType(), group.getStudyKind(), group.getTrack(), group.getSeasonPeriodId(), periodType,
                 group.getPlannedSessions(), context.firstWeekOf(group), members.size(), minAllowed,
                 leadersOf(List.of(group.getId())).get(group.getId()), members, group.getVersion());
+    }
+
+    GroupMembershipResponse toMemberships(ActivityGroup group) {
+        List<GroupDetailResponse.Member> members = membersOf(group);
+        return new GroupMembershipResponse(group.getId(), members.size(), members, group.getVersion());
+    }
+
+    private List<GroupDetailResponse.Member> membersOf(ActivityGroup group) {
+        return membershipRepository.findMembers(group.getId()).stream()
+                .sorted(MEMBER_ORDER)
+                .map(m -> new GroupDetailResponse.Member(m.getMembershipId(), m.getEnrollmentId(), m.getMemberId(),
+                        m.getName(), m.getNameSuffix(), m.getTerm(), m.getSeasonRole()))
+                .toList();
     }
 
     private Map<Long, GroupResponse.Leader> leadersOf(List<Long> groupIds) {

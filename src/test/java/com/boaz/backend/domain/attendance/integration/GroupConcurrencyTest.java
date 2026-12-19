@@ -4,6 +4,7 @@ import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.attendance.SeasonRequests;
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
@@ -16,7 +17,9 @@ import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
+import com.boaz.backend.domain.attendance.service.AttendanceRecordService;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
+import com.boaz.backend.domain.attendance.service.GroupMembershipService;
 import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
 import com.boaz.backend.domain.attendance.service.SeasonCommandService;
 import com.boaz.backend.domain.member.entity.Member;
@@ -80,6 +83,8 @@ import static org.mockito.Mockito.mockingDetails;
 class GroupConcurrencyTest extends TestcontainersBase {
 
     @Autowired GroupCommandService groupService;
+    @Autowired GroupMembershipService membershipService;
+    @Autowired AttendanceRecordService recordService;
     @Autowired SeasonCommandService seasonService;
     @Autowired EntityManager em;
     @Autowired TransactionTemplate tx;
@@ -235,6 +240,39 @@ class GroupConcurrencyTest extends TestcontainersBase {
             })).get(10, TimeUnit.SECONDS);
             return result;
         }).when(groupRepository).findLiveSeasonIdById(anyLong());
+    }
+
+    /** 두 요청이 그룹과 등록을 모두 배타 잠금한 뒤, 소속을 확인하기 전에 만나게 한다. */
+    private void meetAfterEnrollmentLock() {
+        Answer<?> real = mockingDetails(enrollmentRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(inv -> {
+            Object result = real.answer(inv);
+            barrier.await(10, TimeUnit.SECONDS);
+            return result;
+        }).when(enrollmentRepository).lockForUpdateByIdIn(any());
+    }
+
+    private Callable<GroupDetailResponse> assign(Long groupId, Long enrollmentId) {
+        return () -> {
+            membershipService.assign(groupId, membership(enrollmentId, versionOf(groupId)));
+            return null;
+        };
+    }
+
+    private static GroupMembershipRequest membership(Long enrollmentId, Long version) {
+        GroupMembershipRequest request = new GroupMembershipRequest();
+        ReflectionTestUtils.setField(request, "enrollmentId", enrollmentId);
+        ReflectionTestUtils.setField(request, "version", version);
+        return request;
+    }
+
+    private Long versionOf(Long groupId) {
+        return jdbc.queryForObject("SELECT version FROM activity_group WHERE id = ?", Long.class, groupId);
+    }
+
+    private List<Long> membersOf(Long groupId) {
+        return jdbc.queryForList("SELECT enrollment_id FROM group_membership WHERE group_id = ? ORDER BY enrollment_id",
+                Long.class, groupId);
     }
 
     private static GroupUpdateRequest rename(String name) {
@@ -488,5 +526,158 @@ class GroupConcurrencyTest extends TestcontainersBase {
                 .isInstanceOfSatisfying(CustomException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.GROUP_IN_USE));
         assertThat(groupRow(groupId)).containsEntry("deleted_at", null);
+    }
+
+    // ── ATT-29 ──────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("ATT-29 TC-013 같은 그룹에 같은 version으로 두 명을 동시에 배정하면 하나만 성공하고 다른 쪽은 "
+            + "OPTIMISTIC_LOCK_CONFLICT")
+    void concurrentAssignsToSameGroup() throws Exception {
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long first = enroll("구성원1");
+        Long second = enroll("구성원2");
+        meetAfterGroupSeasonRead();
+
+        List<Outcome> outcomes = runConcurrently(
+                () -> {
+                    membershipService.assign(groupId, membership(first, 0L));
+                    return null;
+                },
+                () -> {
+                    membershipService.assign(groupId, membership(second, 0L));
+                    return null;
+                });
+
+        assertThat(outcomes).extracting(Outcome::code)
+                .containsExactlyInAnyOrder(null, ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(membersOf(groupId)).hasSize(1);
+        assertThat(versionOf(groupId)).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("ATT-29 TC-014 같은 회원을 다른 ADV 팀 두 곳에 동시에 넣으면(배정 × 배정, 생성 × 배정) 하나만 성공하고 다른 "
+            + "쪽은 DUPLICATE_GROUP_MEMBERSHIP")
+    void sameMemberToTwoTeams() throws Exception {
+        Long teamA = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long teamB = groupService.create(seasonId, advTeam("ADV 2팀", enroll("그룹장B"))).id();
+        Long leaderC = enroll("그룹장C");
+        Long first = enroll("구성원1");
+        Long second = enroll("구성원2");
+        meetAfterKeyRead();
+
+        List<Outcome> assignAssign = runConcurrently(assign(teamA, first), assign(teamB, first));
+        List<Outcome> createAssign = runConcurrently(
+                () -> groupService.create(seasonId, advTeam("ADV 3팀", leaderC, second)), assign(teamA, second));
+
+        assertThat(assignAssign).extracting(Outcome::code)
+                .containsExactlyInAnyOrder(null, ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
+        assertThat(createAssign).extracting(Outcome::code)
+                .containsExactlyInAnyOrder(null, ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
+        assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id = ?", first)).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id = ?", second)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ATT-29 TC-015 배정이 등록을 배타 잠금한 동안 같은 회원의 BASE 출결 저장은 기다렸다가 진행하고, 둘 다 성공한다")
+    void assignAndBaseSave() throws Exception {
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long member = enroll("구성원1");
+        AttendanceSession base = tx.execute(status -> {
+            Map<String, Object> week = jdbc.queryForMap("SELECT id, start_date FROM season_week"
+                    + " WHERE activity_season_id = ? ORDER BY week_no LIMIT 1", seasonId);
+            return sessionRepository.saveAndFlush(AttendanceSession.base(seasonId, ((Number) week.get("id")).longValue(),
+                    Track.ENGINEERING, ((java.sql.Date) week.get("start_date")).toLocalDate()));
+        });
+        CountDownLatch locked = new CountDownLatch(1);
+        Answer<?> real = mockingDetails(enrollmentRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(inv -> {
+            Object result = real.answer(inv);
+            locked.countDown();
+            awaitLockWait();
+            return result;
+        }).when(enrollmentRepository).lockForUpdateByIdIn(any());
+        List<AttendanceRecordService.CellResult> saved = new ArrayList<>();
+
+        List<Outcome> outcomes = runConcurrently(assign(groupId, member), after(locked, () -> {
+            saved.addAll(recordService.write(base, AttendanceRecordService.WriteContext.direct(null),
+                    List.of(AttendanceRecordService.Cell.ofEnrollment(member, AttendanceRecord.Status.PRESENT, null,
+                            null, null))));
+            return null;
+        }));
+
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(saved).singleElement().extracting(AttendanceRecordService.CellResult::result)
+                .isEqualTo(AttendanceRecordService.Result.CREATED);
+        assertThat(membersOf(groupId)).containsExactly(member);
+    }
+
+    @Test
+    @DisplayName("ATT-29 TC-016 맞바꾸기 배정 두 건(A{f}·B{e}에 e→A, f→B)이 동시에 와도 교착 없이 둘 다 "
+            + "DUPLICATE_GROUP_MEMBERSHIP으로 끝난다")
+    void swapAssignsWithoutDeadlock() throws Exception {
+        Long e = enroll("구성원E");
+        Long f = enroll("구성원F");
+        Long teamA = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"), f)).id();
+        Long teamB = groupService.create(seasonId, advTeam("ADV 2팀", enroll("그룹장B"), e)).id();
+        meetAfterEnrollmentLock();
+
+        List<Outcome> outcomes = runConcurrently(assign(teamA, e), assign(teamB, f));
+
+        assertThat(outcomes).extracting(Outcome::code)
+                .containsExactly(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
+        assertThat(outcomes.get(0).error().getMessage()).isEqualTo("구성원E 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.");
+        assertThat(membersOf(teamA)).containsExactly(f);
+        assertThat(membersOf(teamB)).containsExactly(e);
+    }
+
+    @Test
+    @DisplayName("ATT-29 TC-017 그룹 삭제(ATT-28)와 배정이 같은 그룹에 오면 그룹 잠금 순서대로 처리한다. 삭제가 먼저면 배정은 "
+            + "GROUP_NOT_FOUND, 배정이 먼저면 삭제는 OPTIMISTIC_LOCK_CONFLICT")
+    void deleteAndAssignInLockOrder() throws Exception {
+        Long first = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long second = groupService.create(seasonId, advTeam("ADV 2팀", enroll("그룹장B"))).id();
+        Long member = enroll("구성원1");
+        Long other = enroll("구성원2");
+
+        CountDownLatch deleteLocked = new CountDownLatch(1);
+        holdFirstGroupLock(deleteLocked);
+        List<Outcome> deleteFirst = runConcurrently(deleteGroup(first), after(deleteLocked, () -> {
+            membershipService.assign(first, membership(member, 0L));
+            return null;
+        }));
+
+        CountDownLatch assignLocked = new CountDownLatch(1);
+        holdFirstGroupLock(assignLocked);
+        List<Outcome> assignFirst = runConcurrently(() -> {
+            membershipService.assign(second, membership(other, 0L));
+            return null;
+        }, after(assignLocked, deleteGroup(second)));
+
+        assertThat(deleteFirst.get(0).error()).isNull();
+        assertThat(deleteFirst.get(1).code()).isEqualTo(ErrorCode.GROUP_NOT_FOUND);
+        assertThat(membersOf(first)).isEmpty();
+        assertThat(assignFirst.get(0).error()).isNull();
+        assertThat(assignFirst.get(1).code()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(membersOf(second)).containsExactly(other);
+        assertThat(groupRow(second)).containsEntry("deleted_at", null).containsEntry("version", 1L);
+    }
+
+    @Test
+    @DisplayName("ATT-29 TC-018 겹치지 않는 등록으로 ADV 팀 생성(ATT-26)과 다른 팀 배정이 동시에 오면 교착 없이 둘 다 성공한다"
+            + "(소속 표의 같은 인덱스 범위에 동시에 넣기)")
+    void createAndAssignDisjoint() throws Exception {
+        Long teamA = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long leaderB = enroll("그룹장B");
+        Long first = enroll("구성원1");
+        Long second = enroll("구성원2");
+        meetAfterKeyRead();
+
+        List<Outcome> outcomes = runConcurrently(
+                () -> groupService.create(seasonId, advTeam("ADV 2팀", leaderB, first)), assign(teamA, second));
+
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(membersOf(teamA)).containsExactly(second);
+        assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id = ?", first)).isEqualTo(1);
     }
 }

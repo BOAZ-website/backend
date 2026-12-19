@@ -10,7 +10,6 @@ import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
-import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.MembershipOwner;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
 import com.boaz.backend.domain.attendance.repository.SeasonPeriodRepository;
@@ -49,8 +48,6 @@ import java.util.stream.Collectors;
 public class GroupCommandService {
 
     static final String UK_LIVE_NAME = "uk_activity_group_live_name";
-    static final String UK_MEMBERSHIP = "uk_group_membership_group_enrollment";
-    static final String OTHER_GROUP_MESSAGE = "%s 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.";
     static final String IN_USE_ON_DELETE = "이미 출결이 있어 삭제할 수 없습니다.";
 
     private final SeasonWriteGuard seasonWriteGuard;
@@ -62,6 +59,7 @@ public class GroupCommandService {
     private final AttendanceRecordRepository recordRepository;
     private final GroupWriteGuard groupWriteGuard;
     private final GroupLeaderService groupLeaderService;
+    private final GroupMembershipService membershipService;
     private final GroupAssembler groupAssembler;
     private final Clock clock;
 
@@ -107,10 +105,13 @@ public class GroupCommandService {
         }
         groupLeaderService.checkEligible(leader);
         if (kind == ActivityGroup.Kind.MENMEN) {
-            checkTracks(request.getTrack(), memberIds, enrollments, members);
+            for (Long id : memberIds) {
+                MemberEnrollment enrollment = enrollments.get(id);
+                GroupMembershipService.checkTrack(request.getTrack(), enrollment, members.get(enrollment.getMemberId()));
+            }
         }
         if (kind.isExclusive() && !memberIds.isEmpty()) {
-            checkNoOtherGroup(kind, memberIds);
+            membershipService.checkNoOtherGroup(kind, memberIds);
         }
         return groupAssembler.toDetail(insert(seasonId, request, enrollmentIds, memberIds));
     }
@@ -218,33 +219,6 @@ public class GroupCommandService {
         }
     }
 
-    /** 멘멘 구성원은 본래 부문이나 병행 부문 중 하나가 그룹 부문과 같아야 한다. */
-    private static void checkTracks(Track track, List<Long> memberIds,
-                                    Map<Long, MemberEnrollment> enrollments, Map<Long, Member> members) {
-        for (Long id : memberIds) {
-            MemberEnrollment enrollment = enrollments.get(id);
-            Member member = members.get(enrollment.getMemberId());
-            if (member == null) {
-                throw new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND);
-            }
-            if (member.getTrack() != track && enrollment.getParallelTrack() != track) {
-                throw new CustomException(ErrorCode.MEMBER_TRACK_MISMATCH);
-            }
-        }
-    }
-
-    /**
-     * ADV 팀·멘멘은 한 회원이 반기에 같은 유형 그룹 하나에만 속한다. 등록을 배타 잠금한 뒤의 일반 읽기(READ COMMITTED)라
-     * 같은 등록을 배정하는 다른 요청의 커밋까지 본다. 충돌한 회원이 여럿이면 등록 id가 가장 작은 회원 이름을 메시지에 넣는다.
-     */
-    private void checkNoOtherGroup(ActivityGroup.Kind kind, List<Long> memberIds) {
-        List<MembershipOwner> owners = membershipRepository.findSameKind(memberIds, kind);
-        if (!owners.isEmpty()) {
-            throw CustomException.withMessage(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP,
-                    OTHER_GROUP_MESSAGE.formatted(owners.get(0).displayName()));
-        }
-    }
-
     /**
      * 그룹 → 소속(등록 id 오름차순) → 그룹장 순서로 넣고 바로 내보낸다. 커밋 때 나는 제약 위반은 전역 처리기에 없어 500이
      * 되므로, 여기서 내보내고 제약 이름으로 409를 고른다.
@@ -269,7 +243,7 @@ public class GroupCommandService {
             if (message.contains(UK_LIVE_NAME)) {
                 throw new CustomException(ErrorCode.DUPLICATE_GROUP_NAME);
             }
-            if (message.contains(UK_MEMBERSHIP)) {
+            if (message.contains(GroupMembershipService.UK_MEMBERSHIP)) {
                 throw new CustomException(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
             }
             throw e;
