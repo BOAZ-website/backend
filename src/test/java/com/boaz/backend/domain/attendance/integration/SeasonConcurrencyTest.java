@@ -38,14 +38,19 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 /**
  * 반기 설정 동시 쓰기(ATT-03·04·05·09). 실제로 커밋하는 두 요청을 {@link CyclicBarrier}로 같은 지점에서 만나게 한 뒤
- * 결과와 DB 행을 본다. 이 테스트의 반기는 2033년 이후 연도와 93기 이후 기수만 써서 다른 테스트 데이터와 겹치지 않는다.
+ * 결과와 DB 행을 본다. 이 테스트의 반기는 2033년 이후 연도와 92기 이후 기수만 써서 다른 테스트 데이터와 겹치지 않는다
+ * (BASE·ADV 기수는 모두 UNIQUE라, 다른 통합 테스트가 쓰는 91기 이하와 겹치면 안 된다).
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -201,6 +206,34 @@ class SeasonConcurrencyTest extends TestcontainersBase {
 
         assertThat(outcomes).extracting(Outcome::code).containsExactlyInAnyOrder(null, ErrorCode.DUPLICATE_BASE_TERM);
         assertThat(count("SELECT COUNT(*) FROM activity_season WHERE base_term = 93")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ATT-03 TC-030 같은 ADV 기수를 동시에 확정하면 하나만 성공하고 다른 쪽은 DUPLICATE_ADV_TERM"
+            + "(중복 검사를 둘 다 통과한 뒤 uk_activity_season_adv_term 위반을 409로 바꾼다)")
+    void sameAdvTerm() throws Exception {
+        doAnswer(meetAfter(seasonRepository)).when(seasonRepository).existsByAdvTerm(any());
+
+        List<Outcome> outcomes = runConcurrently(
+                () -> seasonService.create(createRequest("36-1", 93, 96)),
+                () -> seasonService.create(createRequest("36-2", 95, 96)));
+
+        assertThat(outcomes).extracting(Outcome::code).containsExactlyInAnyOrder(null, ErrorCode.DUPLICATE_ADV_TERM);
+        assertThat(count("SELECT COUNT(*) FROM activity_season WHERE adv_term = 96")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ATT-03 TC-031 같은 ADV 기수의 반기가 이미 커밋돼 있으면 중복 검사에서 DUPLICATE_ADV_TERM이고 반기 행을 넣지 않는다")
+    void advTermCheckedBeforeInsert() {
+        seasonService.create(createRequest("37-1", 93, 97));
+        clearInvocations(seasonRepository);
+
+        CustomException error = catchThrowableOfType(CustomException.class,
+                () -> seasonService.create(createRequest("37-2", 95, 97)));
+
+        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_ADV_TERM);
+        verify(seasonRepository, never()).saveAndFlush(any());
+        assertThat(count("SELECT COUNT(*) FROM activity_season WHERE adv_term = 97")).isEqualTo(1);
     }
 
     // ── ATT-05 ──────────────────────────────────────────────────────
