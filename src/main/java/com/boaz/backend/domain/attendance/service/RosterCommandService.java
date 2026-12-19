@@ -41,7 +41,9 @@ import java.util.stream.Collectors;
  * 반기 명단 쓰기(ATT-19 추가, ATT-21 수정, ATT-22 취소).
  *
  * <p><b>잠금 순서.</b> {@link SeasonWriteGuard}의 전역 순서를 따른다: 반기({@code FOR SHARE}) → 회원({@code FOR SHARE},
- * id 오름차순) → 반기 등록({@code FOR UPDATE}, 회원 id 오름차순) → 출결 기록·그룹장 이력 확인({@code FOR SHARE}).
+ * id 오름차순) → 반기 등록({@code FOR UPDATE}, 등록 id 오름차순) → 출결 기록·그룹장 이력 확인({@code FOR SHARE}).
+ * 재참여도 등록 id 오름차순으로 잠근다. 출결 기록 쓰기가 등록을 id 오름차순 {@code FOR SHARE}로 잠그므로, 회원 id
+ * 순서로 잠그면 두 요청이 서로의 잠금을 기다리는 교착 상태가 된다.
  *
  * <p><b>동시 요청.</b>
  * <ul>
@@ -106,14 +108,16 @@ public class RosterCommandService {
         List<EnrollmentCreateRequest.Item> byMemberId = items.stream()
                 .sorted(Comparator.comparing(EnrollmentCreateRequest.Item::getMemberId))
                 .toList();
-        // 취소 행을 먼저 회원 id 오름차순으로 잠그고, 그다음 새 행을 회원 id 오름차순으로 넣는다. 같은 회원은 어느 요청이든
-        // 같은 쪽(재참여·새 등록)으로 분류되므로, 요청끼리 잠금을 잡는 순서가 엇갈리지 않는다.
-        for (EnrollmentCreateRequest.Item item : byMemberId) {
-            EnrollmentState state = existing.get(item.getMemberId());
-            if (state != null) {
-                saved.put(item.getMemberId(), rejoin(state.getId(), item));
-                rejoined.add(item.getMemberId());
-            }
+        // 취소 행을 먼저 등록 id 오름차순으로 잠그고(전역 규칙: 같은 테이블은 PK 오름차순), 그다음 새 행을 회원 id
+        // 오름차순으로 넣는다. 같은 회원은 어느 요청이든 같은 쪽(재참여·새 등록)으로 분류되므로, 요청끼리 잠금을 잡는
+        // 순서가 엇갈리지 않는다. 새 행은 넣기 전에 잠그는 행이 없다.
+        List<EnrollmentCreateRequest.Item> rejoinByEnrollmentId = items.stream()
+                .filter(item -> existing.containsKey(item.getMemberId()))
+                .sorted(Comparator.comparing(item -> existing.get(item.getMemberId()).getId()))
+                .toList();
+        for (EnrollmentCreateRequest.Item item : rejoinByEnrollmentId) {
+            saved.put(item.getMemberId(), rejoin(existing.get(item.getMemberId()).getId(), item));
+            rejoined.add(item.getMemberId());
         }
         for (EnrollmentCreateRequest.Item item : byMemberId) {
             if (!existing.containsKey(item.getMemberId())) {

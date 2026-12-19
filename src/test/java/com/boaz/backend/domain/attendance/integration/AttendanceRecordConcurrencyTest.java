@@ -1,6 +1,8 @@
 package com.boaz.backend.domain.attendance.integration;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.attendance.dto.request.EnrollmentCreateRequest;
+import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status;
@@ -10,6 +12,7 @@ import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Cell;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.CellResult;
@@ -35,6 +38,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Connection;
@@ -77,6 +81,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     @Autowired JdbcTemplate jdbc;
     @MockitoSpyBean AttendanceRecordRepository recordRepository;
     @MockitoSpyBean AttendanceSessionRepository sessionRepository;
+    @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
 
     private final ConcurrentTestThreads threads = new ConcurrentTestThreads();
     private Long seasonId;
@@ -631,5 +636,74 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         // 없는 id를 잠그면 최대 id 뒤의 갭(supremum)이 잠겨 그동안 명단 추가(ATT-19)의 INSERT가 막힌다.
         // FOR UPDATE였다면 X 모드라 같은 등록의 다른 출석부 저장끼리도 막힌다.
         assertThat(locks).containsExactly("PRIMARY S,REC_NOT_GAP " + enrollmentId);
+    }
+
+    /** 이 반기에 취소된 등록을 새로 만든다. 만든 순서대로 PK가 커진다. */
+    private Long cancelledEnrollment(Long member) {
+        Long id = tx.execute(status -> {
+            MemberEnrollment enrollment = MemberEnrollment.builder()
+                    .memberId(member).activitySeasonId(seasonId)
+                    .seasonRole(MemberEnrollment.SeasonRole.BASE).menmenJoined(true).build();
+            em.persist(enrollment);
+            return enrollment.getId();
+        });
+        jdbc.update("UPDATE member_enrollment SET deleted_at = NOW() WHERE id = ?", id);
+        return id;
+    }
+
+    private static EnrollmentCreateRequest rejoinRequest(Long... members) {
+        List<EnrollmentCreateRequest.Item> items = java.util.Arrays.stream(members).map(id -> {
+            EnrollmentCreateRequest.Item item = new EnrollmentCreateRequest.Item();
+            ReflectionTestUtils.setField(item, "memberId", id);
+            ReflectionTestUtils.setField(item, "seasonRole", MemberEnrollment.SeasonRole.BASE);
+            return item;
+        }).toList();
+        EnrollmentCreateRequest request = new EnrollmentCreateRequest();
+        ReflectionTestUtils.setField(request, "enrollments", items);
+        return request;
+    }
+
+    @Test
+    @DisplayName("TC-047 회원 id 순서와 등록 PK 순서가 반대인 취소된 등록 둘을 재참여(ATT-19)가 하나 잠근 사이 두 칸을 저장 → "
+            + "재참여도 등록을 PK 오름차순으로 잠가 교착 없이 둘 다 성공하고, 저장은 되살린 등록에 기록을 남긴다")
+    void rejoinLocksEnrollmentsInPrimaryKeyOrder() throws Exception {
+        // 회원 id가 작은 회원의 등록이 PK가 더 크게 다시 만든다(둘 다 취소 상태).
+        jdbc.update("DELETE FROM member_enrollment WHERE id IN (?, ?)", enrollmentId, otherEnrollmentId);
+        otherEnrollmentId = cancelledEnrollment(otherMemberId);
+        enrollmentId = cancelledEnrollment(memberId);
+        assertThat(memberId).isLessThan(otherMemberId);
+        assertThat(enrollmentId).isGreaterThan(otherEnrollmentId);
+        AttendanceSession session = baseSession(1);
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = threads.gate();
+        // 재참여가 첫 등록을 FOR UPDATE로 잠근 직후(그 잠금을 쥔 채) 멈춘다.
+        doAnswer(pauseFirstCall(enrollmentRepository, reached, proceed))
+                .when(enrollmentRepository).findByIdForUpdate(anyLong());
+
+        ExecutorService pool = threads.pool(2);
+        try {
+            Future<EnrollmentCreateResponse> rejoin = pool.submit(() ->
+                    rosterService.addEnrollments(seasonId, rejoinRequest(memberId, otherMemberId)));
+            assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
+            // 저장은 등록을 PK 오름차순 FOR SHARE로 잠근다. 재참여가 회원 id 순서로 잠그면 저장은 작은 PK를 쥔 채
+            // 큰 PK를 기다리고, 재참여는 그 작은 PK를 기다려 교착 상태가 된다.
+            Future<List<CellResult>> save = pool.submit(() -> recordService.write(session,
+                    WriteContext.direct(adminId), List.of(
+                            Cell.ofEnrollment(enrollmentId, Status.PRESENT, null, null, null),
+                            Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null, null))));
+            awaitLockWait();
+            proceed.countDown();
+
+            assertThat(rejoin.get(20, TimeUnit.SECONDS).enrollments()).hasSize(2);
+            assertThat(save.get(20, TimeUnit.SECONDS)).extracting(CellResult::result)
+                    .containsExactly(Result.CREATED, Result.CREATED);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(deletedAtOf(enrollmentId)).as("재참여 반영").isNull();
+        assertThat(deletedAtOf(otherEnrollmentId)).as("재참여 반영").isNull();
+        assertThat(recordCountOf(session, enrollmentId)).isEqualTo(1);
+        assertThat(recordCountOf(session, otherEnrollmentId)).isEqualTo(1);
     }
 }
