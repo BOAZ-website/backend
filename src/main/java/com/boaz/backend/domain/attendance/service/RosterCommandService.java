@@ -1,0 +1,265 @@
+package com.boaz.backend.domain.attendance.service;
+
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
+import com.boaz.backend.domain.attendance.dto.request.EnrollmentCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
+import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
+import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
+import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentState;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.RosterRow;
+import com.boaz.backend.domain.member.entity.Member;
+import com.boaz.backend.domain.member.repository.MemberRepository;
+import com.boaz.backend.global.common.enums.Track;
+import com.boaz.backend.global.exception.CustomException;
+import com.boaz.backend.global.exception.ErrorCode;
+import lombok.RequiredArgsConstructor;
+import org.openapitools.jackson.nullable.JsonNullable;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+
+/**
+ * 반기 명단 쓰기(ATT-19 추가, ATT-21 수정, ATT-22 취소).
+ *
+ * <p><b>잠금 순서.</b> {@link SeasonWriteGuard}의 전역 순서를 따른다: 반기({@code FOR SHARE}) → 회원({@code FOR SHARE},
+ * id 오름차순) → 반기 등록({@code FOR UPDATE}, 등록 id 오름차순) → 출결 기록·그룹장 이력 확인({@code FOR SHARE}).
+ * 재참여도 등록 id 오름차순으로 잠근다. 출결 기록 쓰기가 등록을 id 오름차순 {@code FOR SHARE}로 잠그므로, 회원 id
+ * 순서로 잠그면 두 요청이 서로의 잠금을 기다리는 교착 상태가 된다.
+ *
+ * <p><b>동시 요청.</b>
+ * <ul>
+ *     <li>같은 회원을 동시에 새로 등록: 없는 행을 잠그지 않고 INSERT해 {@code uk_member_enrollment_season_member}로
+ *         막는다. 나중 요청은 409 {@code DUPLICATE_ENROLLMENT}이고 요청 전체를 롤백한다. 없는 행을 잠그면 InnoDB가 갭
+ *         잠금을 걸어, 같은 범위에 INSERT하는 요청끼리 교착 상태가 된다</li>
+ *     <li>같은 취소 행을 동시에 재참여: 그 행을 {@code FOR UPDATE}로 잠근 뒤 다시 보므로 나중 요청은 살아 있는 등록을
+ *         보고 409 {@code DUPLICATE_ENROLLMENT}다</li>
+ *     <li>같은 등록을 동시에 수정·취소: 행을 {@code FOR UPDATE}로 잠근 뒤 요청 {@code version}과 비교한다. 나중 요청은
+ *         409 {@code OPTIMISTIC_LOCK_CONFLICT}다</li>
+ * </ul>
+ *
+ * <p><b>아직 하지 않는 검사.</b> 그룹 소속(group_membership)·제출 항목(submission_item)·행사 참여(event_participation)
+ * 테이블이 없어, 소속·제출에 따른 제한과 취소 때 함께 정리하는 일은 테이블이 생기면 더한다.
+ */
+@Service
+@RequiredArgsConstructor
+@Transactional
+public class RosterCommandService {
+
+    static final String IN_USE_ON_CANCEL = "출결 기록이나 그룹장 이력이 있어 취소할 수 없습니다.";
+
+    private static final String MEMBER_IDS = "member_ids";
+    private static final String ENROLLMENT_UNIQUE = "uk_member_enrollment_season_member";
+
+    private final SeasonWriteGuard seasonWriteGuard;
+    private final MemberRepository memberRepository;
+    private final MemberEnrollmentRepository enrollmentRepository;
+    private final AttendanceRecordRepository attendanceRecordRepository;
+    private final AdminGroupLeaderRepository adminGroupLeaderRepository;
+    private final RosterAssembler rosterAssembler;
+    private final Clock clock;
+
+    /** ATT-19. 한 명이라도 실패하면 아무도 등록하지 않는다. 결과는 요청 순서다. */
+    public EnrollmentCreateResponse addEnrollments(Long seasonId, EnrollmentCreateRequest request) {
+        List<EnrollmentCreateRequest.Item> items = request.getEnrollments();
+        validateItems(items);
+
+        seasonWriteGuard.lockForWrite(seasonId);
+        Set<Long> requested = items.stream().map(EnrollmentCreateRequest.Item::getMemberId)
+                .collect(Collectors.toSet());
+        Map<Long, Member> members = memberRepository.findAllLiveByIdInForShare(requested).stream()
+                .collect(Collectors.toMap(Member::getId, Function.identity()));
+
+        rejectMembers(ErrorCode.MEMBER_NOT_FOUND, requested, id -> !members.containsKey(id));
+        rejectMembers(ErrorCode.MEMBER_WITHDRAWN, requested,
+                id -> members.get(id).getStatus() == Member.Status.WITHDRAWN);
+        rejectMembers(ErrorCode.MEMBER_EXPELLED, requested,
+                id -> members.get(id).getStatus() == Member.Status.EXPELLED);
+
+        Map<Long, EnrollmentState> existing = enrollmentRepository.findStates(seasonId, requested).stream()
+                .collect(Collectors.toMap(EnrollmentState::getMemberId, Function.identity()));
+        rejectMembers(ErrorCode.DUPLICATE_ENROLLMENT, requested,
+                id -> existing.containsKey(id) && existing.get(id).getDeletedAt() == null);
+
+        for (EnrollmentCreateRequest.Item item : items) {
+            checkParallelTrack(item.getSeasonRole(), item.getParallelTrack(), members.get(item.getMemberId()));
+        }
+
+        Map<Long, MemberEnrollment> saved = new HashMap<>();
+        Set<Long> rejoined = new HashSet<>();
+        List<EnrollmentCreateRequest.Item> byMemberId = items.stream()
+                .sorted(Comparator.comparing(EnrollmentCreateRequest.Item::getMemberId))
+                .toList();
+        // 취소 행을 먼저 등록 id 오름차순으로 잠그고(전역 규칙: 같은 테이블은 PK 오름차순), 그다음 새 행을 회원 id
+        // 오름차순으로 넣는다. 같은 회원은 어느 요청이든 같은 쪽(재참여·새 등록)으로 분류되므로, 요청끼리 잠금을 잡는
+        // 순서가 엇갈리지 않는다. 새 행은 넣기 전에 잠그는 행이 없다.
+        List<EnrollmentCreateRequest.Item> rejoinByEnrollmentId = items.stream()
+                .filter(item -> existing.containsKey(item.getMemberId()))
+                .sorted(Comparator.comparing(item -> existing.get(item.getMemberId()).getId()))
+                .toList();
+        for (EnrollmentCreateRequest.Item item : rejoinByEnrollmentId) {
+            saved.put(item.getMemberId(), rejoin(existing.get(item.getMemberId()).getId(), item));
+            rejoined.add(item.getMemberId());
+        }
+        for (EnrollmentCreateRequest.Item item : byMemberId) {
+            if (!existing.containsKey(item.getMemberId())) {
+                saved.put(item.getMemberId(), insert(seasonId, item));
+            }
+        }
+        enrollmentRepository.flush();
+
+        List<RosterRow> rows = items.stream()
+                .map(item -> new RosterRow(saved.get(item.getMemberId()), members.get(item.getMemberId())))
+                .toList();
+        List<RosterResponse.Enrollment> enrollments = rosterAssembler.toResponses(rows);
+        List<EnrollmentCreateResponse.Item> result = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            result.add(new EnrollmentCreateResponse.Item(enrollments.get(i),
+                    rejoined.contains(items.get(i).getMemberId())));
+        }
+        return new EnrollmentCreateResponse(result);
+    }
+
+    /** ATT-21. 생략한 필드는 유지한다. */
+    public RosterResponse.Enrollment updateEnrollment(Long enrollmentId, EnrollmentUpdateRequest request) {
+        if (isExplicitNull(request.getSeasonRole()) || isExplicitNull(request.getMenmenJoined())) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        EnrollmentKey key = enrollmentRepository.findLiveKey(enrollmentId)
+                .orElseThrow(() -> new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND));
+        seasonWriteGuard.lockForWrite(key.getActivitySeasonId());
+        Member member = memberRepository.findLiveByIdForShare(key.getMemberId())
+                .orElseThrow(() -> new CustomException(ErrorCode.MEMBER_NOT_FOUND));
+        MemberEnrollment enrollment = lockLive(enrollmentId, request.getVersion());
+
+        SeasonRole role = valueOr(request.getSeasonRole(), enrollment.getSeasonRole());
+        Boolean menmenJoined = valueOr(request.getMenmenJoined(), enrollment.getMenmenJoined());
+        Track parallelTrack = valueOr(request.getParallelTrack(), enrollment.getParallelTrack());
+        String note = valueOr(request.getNote(), enrollment.getNote());
+        checkParallelTrack(role, parallelTrack, member);
+
+        if (role != enrollment.getSeasonRole()
+                && !attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
+            throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
+        }
+        enrollment.change(role, menmenJoined, parallelTrack, note);
+        enrollmentRepository.flush();
+        return rosterAssembler.toResponse(new RosterRow(enrollment, member));
+    }
+
+    /** ATT-22. 행은 지우지 않고 취소 표시만 한다. */
+    public void cancelEnrollment(Long enrollmentId, Long version) {
+        EnrollmentKey key = enrollmentRepository.findLiveKey(enrollmentId)
+                .orElseThrow(() -> new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND));
+        seasonWriteGuard.lockForWrite(key.getActivitySeasonId());
+        MemberEnrollment enrollment = lockLive(enrollmentId, version);
+
+        if (!attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()
+                || !adminGroupLeaderRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
+            throw CustomException.withMessage(ErrorCode.ENROLLMENT_IN_USE, IN_USE_ON_CANCEL);
+        }
+        enrollment.cancel(LocalDateTime.now(clock));
+        enrollmentRepository.flush();
+    }
+
+    private static void validateItems(List<EnrollmentCreateRequest.Item> items) {
+        Set<Long> seen = new HashSet<>();
+        for (EnrollmentCreateRequest.Item item : items) {
+            if (!seen.add(item.getMemberId())) {
+                throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+            }
+        }
+    }
+
+    /** 조건에 걸린 회원이 있으면 그 id를 오름차순으로 모두 담아 던진다. */
+    private static void rejectMembers(ErrorCode errorCode, Set<Long> memberIds, Predicate<Long> rejected) {
+        List<Long> hit = memberIds.stream().filter(rejected).sorted().toList();
+        if (!hit.isEmpty()) {
+            throw CustomException.withData(errorCode, Map.of(MEMBER_IDS, hit));
+        }
+    }
+
+    /** 병행 부문은 BASE·ADV에만, 본래 부문이 아닌 부문 하나만 받는다. */
+    private static void checkParallelTrack(SeasonRole role, Track parallelTrack, Member member) {
+        if (parallelTrack == null) {
+            return;
+        }
+        if (role == SeasonRole.COMPLETED || parallelTrack == Track.ALL || parallelTrack == member.getTrack()) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+    }
+
+    private MemberEnrollment rejoin(Long enrollmentId, EnrollmentCreateRequest.Item item) {
+        MemberEnrollment enrollment = enrollmentRepository.findByIdForUpdate(enrollmentId)
+                .orElseThrow(() -> new IllegalStateException("반기 등록은 지우지 않는다: " + enrollmentId));
+        if (!enrollment.isCancelled()) {
+            // 잠금을 기다리는 사이 다른 요청이 먼저 되살렸다.
+            throw CustomException.withData(ErrorCode.DUPLICATE_ENROLLMENT,
+                    Map.of(MEMBER_IDS, List.of(item.getMemberId())));
+        }
+        enrollment.rejoin(item.getSeasonRole(), menmenJoinedOf(item), item.getParallelTrack(), item.getNote());
+        return enrollment;
+    }
+
+    private MemberEnrollment insert(Long seasonId, EnrollmentCreateRequest.Item item) {
+        MemberEnrollment enrollment = MemberEnrollment.builder()
+                .memberId(item.getMemberId())
+                .activitySeasonId(seasonId)
+                .seasonRole(item.getSeasonRole())
+                .menmenJoined(menmenJoinedOf(item))
+                .parallelTrack(item.getParallelTrack())
+                .note(item.getNote())
+                .build();
+        try {
+            return enrollmentRepository.saveAndFlush(enrollment);
+        } catch (DataIntegrityViolationException e) {
+            // 위 검사를 동시에 통과한 요청이 먼저 넣은 경우다. 회원 id 순서로 하나씩 넣으므로 걸린 회원을 안다.
+            if (String.valueOf(e.getMostSpecificCause().getMessage()).contains(ENROLLMENT_UNIQUE)) {
+                throw CustomException.withData(ErrorCode.DUPLICATE_ENROLLMENT,
+                        Map.of(MEMBER_IDS, List.of(item.getMemberId())));
+            }
+            throw e;
+        }
+    }
+
+    private static Boolean menmenJoinedOf(EnrollmentCreateRequest.Item item) {
+        return item.getMenmenJoined() == null || item.getMenmenJoined();
+    }
+
+    /** 등록 행을 잠그고 최신 커밋 값으로 취소 여부와 version을 본다. */
+    private MemberEnrollment lockLive(Long enrollmentId, Long version) {
+        MemberEnrollment enrollment = enrollmentRepository.findByIdForUpdate(enrollmentId)
+                .filter(e -> !e.isCancelled())
+                .orElseThrow(() -> new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND));
+        if (!Objects.equals(enrollment.getVersion(), version)) {
+            throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        return enrollment;
+    }
+
+    private static boolean isExplicitNull(JsonNullable<?> value) {
+        return value.isPresent() && value.get() == null;
+    }
+
+    private static <T> T valueOr(JsonNullable<T> value, T current) {
+        return value.isPresent() ? value.get() : current;
+    }
+}

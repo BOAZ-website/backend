@@ -251,11 +251,12 @@ class AttendanceSchemaTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-014 [예외] 반기 half에 H1·H2 밖의 값(SQL) → ck_activity_season_half 위반")
     void unknownHalfRejected() {
+        Long ruleSetId = fx.ruleSetId();
         assertThatThrownBy(() -> insertBySql("""
                 INSERT INTO activity_season (name, base_term, adv_term, base_start_on, adv_start_on,
-                    vacation_study_start_on, semester_study_start_on, year, half, status)
-                VALUES ('30-3', 40, 39, '2030-01-06', '2030-01-06', '2030-01-06', '2030-03-06', 2030, 'H3', 'DRAFT')
-                """))
+                    vacation_study_start_on, semester_study_start_on, year, half, status, score_rule_set_id)
+                VALUES ('30-3', 40, 39, '2030-01-06', '2030-01-06', '2030-01-06', '2030-03-06', 2030, 'H3', 'DRAFT', %d)
+                """.formatted(ruleSetId)))
                 .isInstanceOf(PersistenceException.class)
                 .rootCause().hasMessageContaining("ck_activity_season_half");
     }

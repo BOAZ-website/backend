@@ -1,0 +1,151 @@
+package com.boaz.backend.domain.attendance.repository;
+
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.member.entity.Member;
+import com.boaz.backend.global.common.enums.Track;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollment, Long> {
+
+    /** 반기의 살아 있는 등록을 회원 기수·구분별로 센다. 정렬은 서비스가 한다. */
+    @Query("""
+            SELECT m.term AS term, e.seasonRole AS seasonRole, COUNT(e) AS count
+            FROM MemberEnrollment e
+            JOIN Member m ON m.id = e.memberId
+            WHERE e.activitySeasonId = :seasonId AND e.deletedAt IS NULL
+            GROUP BY m.term, e.seasonRole
+            """)
+    List<TermRoleCount> countLiveByTermAndRole(@Param("seasonId") Long seasonId);
+
+    interface TermRoleCount {
+        Integer getTerm();
+
+        MemberEnrollment.SeasonRole getSeasonRole();
+
+        Long getCount();
+    }
+
+    /** 반기 명단 행(등록 + 회원). 등록 취소 행도 넣는다. 필터·정렬은 서비스가 한다. */
+    @Query("""
+            SELECT new com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository$RosterRow(e, m)
+            FROM MemberEnrollment e
+            JOIN Member m ON m.id = e.memberId
+            WHERE e.activitySeasonId = :seasonId
+            """)
+    List<RosterRow> findRoster(@Param("seasonId") Long seasonId);
+
+    record RosterRow(MemberEnrollment enrollment, Member member) {
+    }
+
+    /** 병행 수료 계산용. 회원들의 살아 있는 BASE·ADV 등록과 그 반기 상태. */
+    @Query("""
+            SELECT e.memberId AS memberId, e.seasonRole AS seasonRole, e.parallelTrack AS parallelTrack,
+                   s.status AS seasonStatus
+            FROM MemberEnrollment e
+            JOIN ActivitySeason s ON s.id = e.activitySeasonId
+            WHERE e.memberId IN :memberIds AND e.deletedAt IS NULL
+              AND e.seasonRole IN (com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole.BASE,
+                                   com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole.ADV)
+            """)
+    List<TermEnrollment> findLiveTermEnrollments(@Param("memberIds") Collection<Long> memberIds);
+
+    interface TermEnrollment {
+        Long getMemberId();
+
+        MemberEnrollment.SeasonRole getSeasonRole();
+
+        Track getParallelTrack();
+
+        ActivitySeason.Status getSeasonStatus();
+    }
+
+    /**
+     * 명단 추가(ATT-19)가 회원별 기존 등록(살아 있음·취소됨)을 고르는 잠금 없는 읽기. 없는 행을 잠그면 갭 잠금이 걸려
+     * 동시 INSERT끼리 교착 상태가 되므로 여기서는 잠그지 않는다. 엔티티가 아니라 값만 읽어, 뒤의 잠금 읽기가 영속성
+     * 컨텍스트에 남은 옛 값을 돌려주지 않게 한다.
+     */
+    @Query("""
+            SELECT e.id AS id, e.memberId AS memberId, e.deletedAt AS deletedAt
+            FROM MemberEnrollment e
+            WHERE e.activitySeasonId = :seasonId AND e.memberId IN :memberIds
+            """)
+    List<EnrollmentState> findStates(@Param("seasonId") Long seasonId, @Param("memberIds") Collection<Long> memberIds);
+
+    interface EnrollmentState {
+        Long getId();
+
+        Long getMemberId();
+
+        LocalDateTime getDeletedAt();
+    }
+
+    /** 등록 수정·취소(ATT-21·22)가 잠그기 전에 반기·회원을 찾는 읽기. 엔티티를 읽지 않는 이유는 {@link #findStates}와 같다. */
+    @Query("""
+            SELECT e.id AS id, e.activitySeasonId AS activitySeasonId, e.memberId AS memberId
+            FROM MemberEnrollment e
+            WHERE e.id = :id AND e.deletedAt IS NULL
+            """)
+    Optional<EnrollmentKey> findLiveKey(@Param("id") Long id);
+
+    interface EnrollmentKey {
+        Long getId();
+
+        Long getActivitySeasonId();
+
+        Long getMemberId();
+    }
+
+    /** 등록 행을 잠그고 최신 커밋 값을 읽는다. 취소된 행도 돌려준다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM MemberEnrollment e WHERE e.id = :id")
+    Optional<MemberEnrollment> findByIdForUpdate(@Param("id") Long id);
+
+    /**
+     * 출결 기록 쓰기가 잠그기 전에 있는 등록 id만 고르는 잠금 없는 읽기. 없는 키를 잠금 읽기하면 갭 잠금이 걸려
+     * 명단 추가(ATT-19)의 INSERT와 교착될 수 있어서, 있는 행만 {@link #lockForShareByIdIn}으로 잠근다.
+     * 등록 행은 지우지 않고 취소 표시만 하므로(ATT-22) 여기서 본 행은 잠글 때도 있다.
+     */
+    @Query("SELECT e.id FROM MemberEnrollment e WHERE e.id IN :ids")
+    List<Long> findExistingIds(@Param("ids") Collection<Long> ids);
+
+    /**
+     * 출결 기록 쓰기가 셀의 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 취소 여부와 반기를 읽는다.
+     * 같은 등록의 기록 쓰기끼리는 서로 막지 않고, 등록 수정·취소(ATT-21·22)의 {@code FOR UPDATE}와만 순서가 정해진다.
+     * 있는 id만 넘긴다({@link #findExistingIds}). 기본 키 오름차순으로 잠근다.
+     */
+    @Query(value = "SELECT id, activity_season_id AS activitySeasonId, deleted_at IS NOT NULL AS cancelledFlag"
+            + " FROM member_enrollment WHERE id IN (:ids) ORDER BY id FOR SHARE", nativeQuery = true)
+    List<LockedEnrollment> lockForShareByIdIn(@Param("ids") Collection<Long> ids);
+
+    interface LockedEnrollment {
+        Long getId();
+
+        Long getActivitySeasonId();
+
+        /**
+         * MySQL 불리언 식은 정수(1·0)로 온다. 이름을 {@code cancelled}로 두면 아래 {@link #isCancelled()}와 같은 속성이 되어,
+         * 리플렉션 메서드 순서에 따라 projection이 이 메서드를 접근자로 못 찾는다("no accessor method").
+         */
+        Number getCancelledFlag();
+
+        default boolean isCancelled() {
+            return getCancelledFlag().intValue() != 0;
+        }
+    }
+
+    /** 반기 삭제(ATT-83). {@code SeasonCommandService#delete}가 반기를 배타 잠금한 뒤에만 부른다. */
+    @Modifying
+    @Query(value = "DELETE FROM member_enrollment WHERE activity_season_id = :seasonId", nativeQuery = true)
+    int deleteBySeasonId(@Param("seasonId") Long seasonId);
+}

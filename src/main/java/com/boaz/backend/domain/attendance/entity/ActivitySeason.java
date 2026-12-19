@@ -18,7 +18,12 @@ import java.time.LocalDate;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "activity_season")
+@Table(name = "activity_season", uniqueConstraints = {
+        // local 프로필(ddl-auto: create)에도 마이그레이션과 같은 이름·컬럼 순서로 만든다.
+        @UniqueConstraint(name = "uk_activity_season_year_half", columnNames = {"year", "half"}),
+        @UniqueConstraint(name = "uk_activity_season_base_term", columnNames = {"base_term"}),
+        @UniqueConstraint(name = "uk_activity_season_adv_term", columnNames = {"adv_term"})
+})
 public class ActivitySeason extends BaseEntity {
 
     public enum Half {
@@ -71,10 +76,15 @@ public class ActivitySeason extends BaseEntity {
     /** ADV 리더가 출결을 입력할 수 있는 첫 활동 주차. NULL이면 HOST 제출을 열지 않는다. */
     private Integer advLeaderEntryFromWeekNo;
 
+    /** {@code score_rule_set.id}. 반기 확정 때 고르고 DRAFT 동안만 바꾼다. */
+    @Column(nullable = false)
+    private Long scoreRuleSetId;
+
     @Builder
     public ActivitySeason(String name, Integer baseTerm, Integer advTerm, LocalDate baseStartOn,
                           LocalDate advStartOn, LocalDate vacationStudyStartOn, LocalDate semesterStudyStartOn,
-                          Integer year, Half half, Status status, Integer advLeaderEntryFromWeekNo) {
+                          Integer year, Half half, Status status, Integer advLeaderEntryFromWeekNo,
+                          Long scoreRuleSetId) {
         this.name = name;
         this.baseTerm = baseTerm;
         this.advTerm = advTerm;
@@ -86,5 +96,26 @@ public class ActivitySeason extends BaseEntity {
         this.half = half;
         this.status = status;
         this.advLeaderEntryFromWeekNo = advLeaderEntryFromWeekNo;
+        this.scoreRuleSetId = scoreRuleSetId;
+    }
+
+    /** 반기 수정(ATT-04). DRAFT 반기만 부른다. {@code year}는 {@code name}에서 파싱한 값이다. */
+    public void changeSettings(String name, Integer year, Half half, LocalDate baseStartOn, LocalDate advStartOn,
+                               LocalDate vacationStudyStartOn, LocalDate semesterStudyStartOn,
+                               Integer advLeaderEntryFromWeekNo, Long scoreRuleSetId) {
+        this.name = name;
+        this.year = year;
+        this.half = half;
+        this.baseStartOn = baseStartOn;
+        this.advStartOn = advStartOn;
+        this.vacationStudyStartOn = vacationStudyStartOn;
+        this.semesterStudyStartOn = semesterStudyStartOn;
+        this.advLeaderEntryFromWeekNo = advLeaderEntryFromWeekNo;
+        this.scoreRuleSetId = scoreRuleSetId;
+    }
+
+    /** 반기 활성화(ATT-05). DRAFT 반기만 부른다. */
+    public void activate() {
+        this.status = Status.ACTIVE;
     }
 }

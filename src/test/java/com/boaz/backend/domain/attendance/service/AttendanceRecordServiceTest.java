@@ -8,8 +8,10 @@ import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecordHistory;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordHistoryRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.LockedEnrollment;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Cell;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.CellResult;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Result;
@@ -32,8 +34,13 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.beans.Introspector;
+import java.lang.reflect.Method;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -64,6 +71,8 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     private MemberEnrollment minsu;
     private MemberEnrollment haneul;
     private Admin operator;
+    private Long week11;
+    private Long week12;
 
     @BeforeEach
     void setUp() {
@@ -73,8 +82,11 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         minsu = fx.enroll(minsuMember, season);
         haneul = fx.enroll(fx.member("정하늘"), season);
         operator = fx.admin(minsuMember);
+        SeasonPeriod vacation = fx.period(season, SeasonPeriod.Type.VACATION);
+        week11 = fx.week(vacation, 11).getId();
+        week12 = fx.week(vacation, 12).getId();
         baseSession = sessionService.getOrCreate(
-                AttendanceSession.base(season.getId(), 11L, Track.ANALYSIS, LocalDate.of(2026, 7, 11)));
+                AttendanceSession.base(season.getId(), week11, Track.ANALYSIS, LocalDate.of(2026, 7, 11)));
     }
 
     private List<CellResult> write(Cell... cells) {
@@ -271,7 +283,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     @DisplayName("TC-011 [예외] 활동별 허용 상태: ADV는 REMOTE 허용·LATE 거부, 스터디는 ABSENT_STUDY만 결석")
     void allowedStatusByActivity() {
         AttendanceSession adv = sessionService.getOrCreate(
-                AttendanceSession.adv(season.getId(), 11L, fx.advTeam(season, "ADV A").getId()));
+                AttendanceSession.adv(season.getId(), week11, fx.advTeam(season, "ADV A").getId()));
         AttendanceSession study = sessionService.getOrCreate(
                 AttendanceSession.study(season.getId(), 31L, AttendanceSession.StudyRow.GENERAL));
         WriteContext direct = WriteContext.direct(operator.getId());
@@ -357,7 +369,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
                 .isInstanceOf(CustomException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.SEASON_ARCHIVED);
         assertThatThrownBy(() -> sessionService.getOrCreate(
-                AttendanceSession.base(season.getId(), 12L, Track.ANALYSIS, LocalDate.of(2026, 7, 18))))
+                AttendanceSession.base(season.getId(), week12, Track.ANALYSIS, LocalDate.of(2026, 7, 18))))
                 .isInstanceOf(CustomException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.SEASON_ARCHIVED);
         assertThat(recordRepository.findBySessionId(baseSession.getId())).isEmpty();
@@ -376,15 +388,15 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     @DisplayName("TC-018 같은 키로 출석부를 다시 요청 → 새로 만들지 않고 기존 출석부(진행일 포함)를 돌려준다")
     void getOrCreateReturnsExisting() {
         AttendanceSession again = sessionService.getOrCreate(
-                AttendanceSession.base(season.getId(), 11L, Track.ANALYSIS, LocalDate.of(2026, 7, 12)));
+                AttendanceSession.base(season.getId(), week11, Track.ANALYSIS, LocalDate.of(2026, 7, 12)));
 
         assertThat(again.getId()).isEqualTo(baseSession.getId());
         assertThat(again.getHeldOn()).isEqualTo(LocalDate.of(2026, 7, 11));
-        assertThat(again.getSessionKey()).isEqualTo("BASE:11:ANALYSIS");
+        assertThat(again.getSessionKey()).isEqualTo("BASE:" + week11 + ":ANALYSIS");
     }
 
     @Test
-    @DisplayName("TC-037 정정 제출 승인: 결석 → 출석은 사유 필수(없으면 INVALID, 기록 그대로), 사유가 있으면 UPDATED와 이력 사유. 상태가 같은 칸은 사유 없이 UPDATED·이력 사유 NULL")
+    @DisplayName("TC-044 정정 제출 승인: 결석 → 출석은 사유 필수(없으면 INVALID, 기록 그대로), 사유가 있으면 UPDATED와 이력 사유. 상태가 같은 칸은 사유 없이 UPDATED·이력 사유 NULL")
     void submissionCorrectionRequiresReasonOnStatusChange() {
         AttendanceRecord minsuBefore = recordMinsu(Status.UNEXCUSED_ABSENCE);
         AttendanceRecord haneulBefore = writeOne(Cell.ofEnrollment(haneul.getId(), Status.PRESENT, null, null, null))
@@ -486,5 +498,90 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
                 .get().extracting(AttendanceRecord::getStatus, AttendanceRecord::getVersion)
                 .containsExactly(Status.LATE, 0L);
         assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), haneul.getId())).isEmpty();
+    }
+
+    /** 그 등록의 기록 이력 수. 기록이 남지 않은 셀은 이력도 없어야 한다. */
+    private long historyCountOf(MemberEnrollment enrollment) {
+        em.flush();
+        return em.getEntityManager().createQuery(
+                        "SELECT COUNT(h) FROM AttendanceRecordHistory h WHERE h.enrollmentId = :id", Long.class)
+                .setParameter("id", enrollment.getId())
+                .getSingleResult();
+    }
+
+    @Test
+    @DisplayName("TC-040 [예외] 취소된 등록의 셀 → 그 셀만 INVALID(INVALID_INPUT_VALUE), 기록·이력 없음. 다른 셀은 저장")
+    void cancelledEnrollment() {
+        fx.cancel(haneul);
+
+        List<CellResult> results = write(
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null),
+                Cell.ofEnrollment(haneul.getId(), Status.LATE, null, null, null));
+
+        assertThat(results).extracting(CellResult::result).containsExactly(Result.CREATED, Result.INVALID);
+        assertThat(results.get(1).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(results.get(1).record()).isNull();
+        assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), haneul.getId())).isEmpty();
+        assertThat(historyCountOf(haneul)).isZero();
+        assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), minsu.getId())).isPresent();
+    }
+
+    @Test
+    @DisplayName("TC-041 [예외] 다른 반기의 등록 셀 → 그 셀만 INVALID(INVALID_INPUT_VALUE), 기록 없음")
+    void enrollmentOfOtherSeason() {
+        ActivitySeason other = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+        MemberEnrollment elsewhere = fx.enroll(fx.member("다른반기"), other);
+
+        List<CellResult> results = write(
+                Cell.ofEnrollment(elsewhere.getId(), Status.PRESENT, null, null, null),
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null));
+
+        assertThat(results).extracting(CellResult::result).containsExactly(Result.INVALID, Result.CREATED);
+        assertThat(results.get(0).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), elsewhere.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("TC-042 [예외] 없는 등록 id의 셀 → 예외 없이 그 셀만 INVALID(INVALID_INPUT_VALUE). 다른 셀은 저장")
+    void missingEnrollment() {
+        List<CellResult> results = write(
+                Cell.ofEnrollment(999_999L, Status.PRESENT, null, null, null),
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null));
+
+        assertThat(results).extracting(CellResult::result).containsExactly(Result.INVALID, Result.CREATED);
+        assertThat(results.get(0).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    @DisplayName("TC-043 [예외] 취소된 등록에 기록이 없던 칸의 미기록 요청 → UNCHANGED가 아니라 INVALID(명단 판정이 ①단계)")
+    void cancelledEnrollmentEmptyToEmpty() {
+        fx.cancel(haneul);
+
+        CellResult result = writeOne(Cell.ofEnrollment(haneul.getId(), null, null, null, null));
+
+        assertThat(result.result()).isEqualTo(Result.INVALID);
+        assertThat(result.errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    @DisplayName("TC-046 등록 잠금 읽기 projection(LockedEnrollment)은 쿼리 값 접근자와 default 메서드의 속성 이름이 겹치지 "
+            + "않는다. 겹치면 리플렉션 메서드 순서에 따라 Spring Data가 접근자를 못 찾아, 있는 등록의 셀이 든 기록 쓰기가 실패한다")
+    void lockedEnrollmentAccessorsDoNotCollide() {
+        Set<String> queried = propertiesOf(LockedEnrollment.class, false);
+        Set<String> computed = propertiesOf(LockedEnrollment.class, true);
+
+        assertThat(queried).contains("id", "activitySeasonId");
+        assertThat(computed).contains("cancelled");
+        assertThat(queried).doesNotContainAnyElementsOf(computed);
+    }
+
+    /** get·is로 시작하는 메서드의 속성 이름. {@code defaults}가 참이면 default 메서드만, 거짓이면 추상 메서드만. */
+    private static Set<String> propertiesOf(Class<?> type, boolean defaults) {
+        return Arrays.stream(type.getMethods())
+                .filter(m -> m.isDefault() == defaults && m.getParameterCount() == 0)
+                .map(Method::getName)
+                .filter(name -> name.matches("(get|is)[A-Z].*"))
+                .map(name -> Introspector.decapitalize(name.substring(name.startsWith("is") ? 2 : 3)))
+                .collect(Collectors.toSet());
     }
 }

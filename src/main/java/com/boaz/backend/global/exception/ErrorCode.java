@@ -108,7 +108,34 @@ public enum ErrorCode {
 
     // Attendance
     SEASON_NOT_FOUND(HttpStatus.NOT_FOUND, "SEASON_NOT_FOUND", "반기를 찾을 수 없습니다."),
-    SEASON_ARCHIVED(HttpStatus.CONFLICT, "SEASON_ARCHIVED", "종료된 반기는 수정할 수 없습니다.");
+    SEASON_ARCHIVED(HttpStatus.CONFLICT, "SEASON_ARCHIVED", "종료된 반기는 수정할 수 없습니다."),
+    SEASON_PERIOD_OVERLAP(HttpStatus.BAD_REQUEST, "SEASON_PERIOD_OVERLAP", "방학과 학기 기간이 겹칩니다."),
+    SEASON_VOID_WEEK_LIMIT_EXCEEDED(HttpStatus.BAD_REQUEST, "SEASON_VOID_WEEK_LIMIT_EXCEEDED",
+            "휴강은 최대 2주까지 지정할 수 있습니다."),
+    DUPLICATE_ACTIVITY_SEASON(HttpStatus.CONFLICT, "DUPLICATE_ACTIVITY_SEASON", "같은 연도·반기의 반기가 이미 있습니다."),
+    DUPLICATE_BASE_TERM(HttpStatus.CONFLICT, "DUPLICATE_BASE_TERM", "이미 다른 반기의 BASE 기수입니다."),
+    DUPLICATE_ADV_TERM(HttpStatus.CONFLICT, "DUPLICATE_ADV_TERM", "이미 다른 반기의 ADV 기수입니다."),
+    /** 기본 메시지는 수정(ATT-04)용. 활성화(ATT-05)는 메시지를 바꿔 던진다. */
+    SEASON_NOT_DRAFT(HttpStatus.CONFLICT, "SEASON_NOT_DRAFT", "예정 상태의 반기만 수정할 수 있습니다."),
+    /** 반기 삭제(ATT-83). DRAFT가 아니거나 출석부·출결 기록이 남은 반기. */
+    SEASON_NOT_DELETABLE(HttpStatus.CONFLICT, "SEASON_NOT_DELETABLE", "예정 상태의 반기만 삭제할 수 있습니다."),
+    /** 응답 {@code data}에 현재 ACTIVE 반기의 id·이름을 담는다. */
+    ACTIVE_SEASON_EXISTS(HttpStatus.CONFLICT, "ACTIVE_SEASON_EXISTS", "진행 중인 반기가 있습니다. 먼저 종료해 주세요."),
+    /** 기본 메시지는 반기 수정(ATT-04)용. 휴강 변경(ATT-09)은 메시지를 바꿔 던진다. */
+    SEASON_WEEK_IN_USE(HttpStatus.CONFLICT, "SEASON_WEEK_IN_USE", "사용 중인 주차가 있어 기간을 바꿀 수 없습니다."),
+    SEASON_SCHEDULE_OUT_OF_RANGE(HttpStatus.CONFLICT, "SEASON_SCHEDULE_OUT_OF_RANGE", "기존 일정이 새 기간을 벗어납니다."),
+    WEEK_NOT_FOUND(HttpStatus.NOT_FOUND, "WEEK_NOT_FOUND", "주차를 찾을 수 없습니다."),
+    GROUP_NOT_FOUND(HttpStatus.NOT_FOUND, "GROUP_NOT_FOUND", "그룹을 찾을 수 없습니다."),
+    ENROLLMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "ENROLLMENT_NOT_FOUND", "반기 등록을 찾을 수 없습니다."),
+    /** 기본 메시지는 등록 수정(ATT-21)용. 등록 취소(ATT-22)는 메시지를 바꿔 던진다. */
+    ENROLLMENT_IN_USE(HttpStatus.CONFLICT, "ENROLLMENT_IN_USE", "출결 기록이나 그룹 소속이 있어 바꿀 수 없습니다."),
+    /** 응답 {@code data.member_ids}에 걸린 회원 id를 담는다. MEMBER_WITHDRAWN·MEMBER_EXPELLED·MEMBER_NOT_FOUND도 ATT-19에서는 같다. */
+    DUPLICATE_ENROLLMENT(HttpStatus.CONFLICT, "DUPLICATE_ENROLLMENT", "이미 이번 반기에 등록된 회원입니다."),
+    MEMBER_WITHDRAWN(HttpStatus.CONFLICT, "MEMBER_WITHDRAWN", "탈퇴한 회원입니다."),
+    MEMBER_EXPELLED(HttpStatus.CONFLICT, "MEMBER_EXPELLED", "제명된 회원입니다."),
+    SCORE_RULE_SET_NOT_FOUND(HttpStatus.NOT_FOUND, "SCORE_RULE_SET_NOT_FOUND", "점수 규칙 버전을 찾을 수 없습니다."),
+    /** 응답 {@code data.missing_rule_keys}에 빠진 필수 키({@code scope}, {@code rule_key})를 담는다. 명세에 없어 #281에서 정했다. */
+    SCORE_RULE_SET_INCOMPLETE(HttpStatus.CONFLICT, "SCORE_RULE_SET_INCOMPLETE", "필수 점수 규칙이 빠진 버전입니다.");
 
 
     private final HttpStatus httpStatus;

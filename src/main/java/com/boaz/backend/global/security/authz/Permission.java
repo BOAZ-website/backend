@@ -39,6 +39,8 @@ public enum Permission {
     ATTENDANCE_EVENT_READ("행사 출결 조회 (R)"),
     ATTENDANCE_SCORE_WRITE("출석 점수 집계 관리 (CUD)"),
     ATTENDANCE_SCORE_READ("출석 점수 집계 조회 (R)"),
+    SEASON_CONFIG_WRITE("반기 설정 관리 (CUD)"),
+    ATTENDANCE_ROSTER_WRITE("반기 명단 관리 (CUD)"),
 
     // ── 출결 입력 ─────────────────────────────────────────────────
     ATTENDANCE_ADV_ENTRY_READ("ADV 출결 입력탭 조회 (R)"),

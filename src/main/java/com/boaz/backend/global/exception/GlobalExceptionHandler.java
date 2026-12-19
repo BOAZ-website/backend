@@ -27,15 +27,16 @@ import org.springframework.web.ErrorResponse;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(CustomException.class)
-    public ResponseEntity<ApiResponse<Void>> handleCustomException(CustomException e) {
+    public ResponseEntity<ApiResponse<Object>> handleCustomException(CustomException e) {
         ErrorCode errorCode = e.getErrorCode();
-        log.warn("CustomException: {}", errorCode.getMessage());
+        log.warn("CustomException: {}", e.getMessage());
         return ResponseEntity
                 .status(errorCode.getHttpStatus())
                 .body(ApiResponse.error(
                         errorCode.getHttpStatus().value(),
                         errorCode.getCode(),
-                        errorCode.getMessage()
+                        e.getMessage(),
+                        e.getData()
                 ));
     }
 

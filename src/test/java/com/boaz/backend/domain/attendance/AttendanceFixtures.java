@@ -4,14 +4,29 @@ import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.ScoreRule;
+import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.attendance.entity.SeasonWeek;
+import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
+import com.boaz.backend.domain.attendance.service.SeasonSchedule;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 
+import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.TemporalAdjusters;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 출결 테스트 데이터. 그룹 생성 API 없이 반기·기간·반기 등록·그룹·그룹장 지정을 바로 저장한다.
@@ -20,9 +35,49 @@ import java.time.LocalDateTime;
 public class AttendanceFixtures {
 
     private final TestEntityManager em;
+    private Long ruleCreatorId;
+    private Long defaultRuleSetId;
 
     public AttendanceFixtures(TestEntityManager em) {
         this.em = em;
+    }
+
+    /** 점수 규칙 버전을 만든 운영진 계정. 픽스처마다 하나다. */
+    public Long ruleCreatorId() {
+        if (ruleCreatorId == null) {
+            ruleCreatorId = em.persistFlushFind(Admin.builder()
+                    .username("rule_creator_" + System.nanoTime()).password("{noop}pw")
+                    .role(Admin.Role.MASTER).name("규칙 작성자").track(Track.ENGINEERING).term(20)
+                    .teamName(Admin.TeamName.서비스운영팀)
+                    .build()).getId();
+        }
+        return ruleCreatorId;
+    }
+
+    /** 반기가 가리킬 기본 점수 규칙 버전. 규칙 행이 없어 필수 키 검사를 통과하지 못한다. */
+    public Long ruleSetId() {
+        if (defaultRuleSetId == null) {
+            defaultRuleSetId = scoreRuleSet("기본 규칙").getId();
+        }
+        return defaultRuleSetId;
+    }
+
+    /** 점수 규칙 버전과 주어진 키의 규칙 행(모두 1.00점). */
+    public ScoreRuleSet scoreRuleSet(String name, RequiredScoreRuleKeys.RuleKey... rules) {
+        return scoreRuleSet(name, Arrays.asList(rules));
+    }
+
+    public ScoreRuleSet scoreRuleSet(String name, Collection<RequiredScoreRuleKeys.RuleKey> rules) {
+        ScoreRuleSet ruleSet = em.persistFlushFind(ScoreRuleSet.builder()
+                .name(name).calcVersion(1).unexcusedLateBundleSize(3).studyCompleteMaxAbsences(2)
+                .createdAt(LocalDateTime.now()).createdBy(ruleCreatorId())
+                .build());
+        for (RequiredScoreRuleKeys.RuleKey rule : rules) {
+            em.persist(ScoreRule.builder().ruleSetId(ruleSet.getId()).scope(rule.scope()).ruleKey(rule.ruleKey())
+                    .points(BigDecimal.ONE).build());
+        }
+        em.flush();
+        return ruleSet;
     }
 
     /** {@code year}년 {@code half} 반기. 기수는 반기마다 겹치지 않게 연도·반기로 정한다. */
@@ -34,7 +89,7 @@ public class AttendanceFixtures {
                 .baseTerm(baseTerm).advTerm(baseTerm - 1)
                 .baseStartOn(start).advStartOn(start)
                 .vacationStudyStartOn(start).semesterStudyStartOn(start.plusMonths(2))
-                .year(year).half(half).status(status)
+                .year(year).half(half).status(status).scoreRuleSetId(ruleSetId())
                 .build());
     }
 
@@ -44,6 +99,90 @@ public class AttendanceFixtures {
         return em.persistFlushFind(SeasonPeriod.builder()
                 .activitySeasonId(season.getId()).periodType(type)
                 .startDate(start).endDate(start.plusWeeks(7))
+                .build());
+    }
+
+    /**
+     * 기간에 붙은 공통 주차. 시작일은 기간 시작일이 속한 주 월요일에서 {@code weekNo - 1}주 뒤다.
+     * 출석부의 {@code week_id}는 FK라 실제 주차가 있어야 한다.
+     */
+    public SeasonWeek week(SeasonPeriod period, int weekNo) {
+        LocalDate monday = period.getStartDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        return em.persistFlushFind(SeasonWeek.builder()
+                .activitySeasonId(period.getActivitySeasonId()).periodId(period.getId())
+                .weekNo(weekNo).startDate(monday.plusWeeks(weekNo - 1L))
+                .build());
+    }
+
+    /** 시작일·리더 입력 시작 주차를 직접 정한 반기. */
+    public ActivitySeason season(ActivitySeason season) {
+        return em.persistFlushFind(season);
+    }
+
+    /** 저장한 기간과 공통 주차. */
+    public record Schedule(Map<SeasonPeriod.Type, SeasonPeriod> periods, List<SeasonWeek> weeks) {
+
+        public SeasonPeriod period(SeasonPeriod.Type type) {
+            return periods.get(type);
+        }
+
+        /** 공통 주차 번호의 주차. */
+        public SeasonWeek week(int weekNo) {
+            return weeks.get(weekNo - 1);
+        }
+    }
+
+    /** 방학·학기 기간을 저장하고 {@link SeasonSchedule}로 계산한 공통 주차를 그대로 저장한다. */
+    public Schedule schedule(ActivitySeason season, LocalDate vacationStart, LocalDate vacationEnd,
+                             LocalDate semesterStart, LocalDate semesterEnd, Integer... voidWeekNos) {
+        Map<SeasonPeriod.Type, SeasonPeriod> periods = new EnumMap<>(SeasonPeriod.Type.class);
+        periods.put(SeasonPeriod.Type.VACATION, em.persistFlushFind(SeasonPeriod.builder()
+                .activitySeasonId(season.getId()).periodType(SeasonPeriod.Type.VACATION)
+                .startDate(vacationStart).endDate(vacationEnd).build()));
+        periods.put(SeasonPeriod.Type.SEMESTER, em.persistFlushFind(SeasonPeriod.builder()
+                .activitySeasonId(season.getId()).periodType(SeasonPeriod.Type.SEMESTER)
+                .startDate(semesterStart).endDate(semesterEnd).build()));
+        List<SeasonSchedule.Week> weeks = SeasonSchedule.markVoid(SeasonSchedule.generateWeeks(List.of(
+                new SeasonSchedule.Period(SeasonPeriod.Type.VACATION, vacationStart, vacationEnd),
+                new SeasonSchedule.Period(SeasonPeriod.Type.SEMESTER, semesterStart, semesterEnd))),
+                Arrays.asList(voidWeekNos));
+        List<SeasonWeek> saved = weeks.stream().map(w -> em.persistFlushFind(SeasonWeek.builder()
+                .activitySeasonId(season.getId()).periodId(periods.get(w.periodType()).getId())
+                .weekNo(w.weekNo()).startDate(w.startDate()).voided(w.isVoid())
+                .build())).toList();
+        return new Schedule(periods, saved);
+    }
+
+    public Member member(String name, String nameSuffix, int term, Track track, Member.Status status) {
+        return em.persistFlushFind(Member.builder()
+                .term(term).track(track).name(name).nameSuffix(nameSuffix).status(status)
+                .build());
+    }
+
+    public MemberEnrollment enroll(Member member, ActivitySeason season, MemberEnrollment.SeasonRole role,
+                                   Track parallelTrack) {
+        return em.persistFlushFind(MemberEnrollment.builder()
+                .memberId(member.getId()).activitySeasonId(season.getId())
+                .seasonRole(role).menmenJoined(role != MemberEnrollment.SeasonRole.COMPLETED)
+                .parallelTrack(parallelTrack)
+                .build());
+    }
+
+    /** 등록 취소(deleted_at 채움). version도 1 오른다. */
+    public void cancel(MemberEnrollment enrollment) {
+        em.find(MemberEnrollment.class, enrollment.getId()).cancel(LocalDateTime.now());
+        em.flush();
+        em.clear();
+    }
+
+    /** 등록에 BASE 출결 기록 하나를 남긴다. 반기의 방학 기간·1주차·출석부를 함께 만든다. */
+    public AttendanceRecord record(ActivitySeason season, MemberEnrollment enrollment) {
+        SeasonWeek week = week(period(season, SeasonPeriod.Type.VACATION), 1);
+        AttendanceSession session = em.persistFlushFind(
+                AttendanceSession.base(season.getId(), week.getId(), Track.ANALYSIS, week.getStartDate()));
+        return em.persistFlushFind(AttendanceRecord.builder()
+                .sessionId(session.getId()).enrollmentId(enrollment.getId())
+                .status(AttendanceRecord.Status.PRESENT).source(AttendanceRecord.Source.DIRECT)
                 .build());
     }
 
