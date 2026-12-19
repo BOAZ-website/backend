@@ -275,12 +275,14 @@ class GroupControllerTest {
     class Delete {
 
         @Test
-        @DisplayName("TC-009 [예외] 본문 version 누락 → 400. 보내면 200과 data null")
-        void versionRequired() throws Exception {
-            mockMvc.perform(delete("/api/v1/admin/attendance/groups/21").with(authentication(auth()))
-                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                    .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+        @DisplayName("TC-009 [예외] 본문 없음·version 누락·문자열 숫자 version·모르는 필드 → 400. 올바른 본문이면 200과 data null")
+        void bodyRequired() throws Exception {
+            for (String body : List.of("", "{}", "{\"version\": \"3\"}", "{\"version\": 3, \"name\": \"A\"}")) {
+                mockMvc.perform(delete("/api/v1/admin/attendance/groups/21").with(authentication(auth()))
+                                .contentType(MediaType.APPLICATION_JSON).content(body))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            }
             verifyNoInteractions(groupCommandService);
 
             mockMvc.perform(delete("/api/v1/admin/attendance/groups/21").with(authentication(auth()))
@@ -342,9 +344,11 @@ class GroupControllerTest {
         private static final String MEMBERSHIPS = "/api/v1/admin/attendance/groups/20/memberships";
 
         @Test
-        @DisplayName("TC-007 [예외] 본문 없음·enrollment_id 누락·version 누락 → 400")
+        @DisplayName("TC-007 [예외] 본문 없음·enrollment_id 누락·version 누락·문자열 숫자 enrollment_id·version·모르는 필드 → 400")
         void bodyRequired() throws Exception {
-            for (String body : List.of("", "{\"version\": 2}", "{\"enrollment_id\": 203}")) {
+            for (String body : List.of("", "{\"version\": 2}", "{\"enrollment_id\": 203}",
+                    "{\"enrollment_id\": \"203\", \"version\": 2}", "{\"enrollment_id\": 203, \"version\": \"2\"}",
+                    "{\"enrollment_id\": 203, \"version\": 2, \"enrollment_ids\": [204]}")) {
                 mockMvc.perform(delete(MEMBERSHIPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
                                 .content(body))
                         .andExpect(status().isBadRequest())
