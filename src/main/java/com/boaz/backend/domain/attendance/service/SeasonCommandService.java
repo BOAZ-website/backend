@@ -404,13 +404,20 @@ public class SeasonCommandService {
     // ── ATT-05 ──────────────────────────────────────────────────────
 
     /**
-     * DRAFT 반기를 ACTIVE로 바꾼다. 모든 반기 행을 잠근 뒤 최신 상태로 다른 ACTIVE 반기를 찾는다. 동시에 두 반기를
-     * 활성화하면 뒤 요청은 409 {@code ACTIVE_SEASON_EXISTS}, 같은 반기를 두 번 보내면 409 {@code SEASON_NOT_DRAFT}다.
+     * DRAFT 반기를 ACTIVE로 바꾼다. 모든 반기 행을 잠근 뒤 최신 상태로 판정한다.
+     *
+     * <p>대상이 DRAFT인지를 다른 ACTIVE 반기보다 먼저 본다. 대상이 ARCHIVED면 다른 반기를 종료해도 활성화할 수 없어서,
+     * {@code ACTIVE_SEASON_EXISTS}("먼저 종료해 주세요")를 주면 운영진이 할 수 없는 일을 안내하게 된다. 동시에 두 반기를
+     * 활성화하면 뒤 요청은 대상이 아직 DRAFT라 409 {@code ACTIVE_SEASON_EXISTS}, 같은 반기를 두 번 보내면 대상이 이미
+     * ACTIVE라 409 {@code SEASON_NOT_DRAFT}다.
      */
     public SeasonActivateResponse activate(Long seasonId) {
         List<ActivitySeason> seasons = seasonWriteGuard.lockAllForUpdate();
         ActivitySeason target = seasons.stream().filter(s -> s.getId().equals(seasonId)).findFirst()
                 .orElseThrow(() -> new CustomException(ErrorCode.SEASON_NOT_FOUND));
+        if (target.getStatus() != ActivitySeason.Status.DRAFT) {
+            throw CustomException.withMessage(ErrorCode.SEASON_NOT_DRAFT, ACTIVATE_NOT_DRAFT);
+        }
         seasons.stream()
                 .filter(s -> s.getStatus() == ActivitySeason.Status.ACTIVE && !s.getId().equals(seasonId))
                 .findFirst()
@@ -420,9 +427,6 @@ public class SeasonCommandService {
                     data.put("active_season_name", active.getName());
                     throw CustomException.withData(ErrorCode.ACTIVE_SEASON_EXISTS, data);
                 });
-        if (target.getStatus() != ActivitySeason.Status.DRAFT) {
-            throw CustomException.withMessage(ErrorCode.SEASON_NOT_DRAFT, ACTIVATE_NOT_DRAFT);
-        }
         target.activate();
         seasonRepository.flush();
         return new SeasonActivateResponse(target.getId(), target.getName(), target.getYear(), target.getHalf(),

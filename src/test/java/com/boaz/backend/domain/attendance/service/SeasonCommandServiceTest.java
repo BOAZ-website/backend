@@ -654,5 +654,24 @@ class SeasonCommandServiceTest extends TestcontainersBase {
             assertError(() -> service.activate(archived.getId()), ErrorCode.SEASON_NOT_DRAFT);
             assertError(() -> service.activate(archived.getId() + 1000), ErrorCode.SEASON_NOT_FOUND);
         }
+
+        @Test
+        @DisplayName("TC-008 [예외] 대상이 ARCHIVED이고 다른 반기가 ACTIVE → ACTIVE_SEASON_EXISTS가 아니라 SEASON_NOT_DRAFT. "
+                + "다른 반기를 종료해도 대상은 활성화할 수 없으므로 대상 상태를 먼저 본다. 두 반기 상태는 그대로")
+        void archivedTargetWhileAnotherActive() {
+            ActivitySeason archived = otherSeason("26-1", 2026, ActivitySeason.Half.H1, 79,
+                    ActivitySeason.Status.ARCHIVED);
+            ActivitySeason active = otherSeason("26-2", 2026, ActivitySeason.Half.H2, 80, ActivitySeason.Status.ACTIVE);
+
+            assertThatThrownBy(() -> service.activate(archived.getId()))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SEASON_NOT_DRAFT);
+                        assertThat(e.getMessage()).isEqualTo("예정 상태의 반기만 활성화할 수 있습니다.");
+                        assertThat(e.getData()).isNull();
+                    });
+            em.clear();
+            assertThat(reload(archived.getId()).getStatus()).isEqualTo(ActivitySeason.Status.ARCHIVED);
+            assertThat(reload(active.getId()).getStatus()).isEqualTo(ActivitySeason.Status.ACTIVE);
+        }
     }
 }

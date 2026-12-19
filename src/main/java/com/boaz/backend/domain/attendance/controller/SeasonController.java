@@ -145,7 +145,8 @@ public class SeasonController {
     }
 
     @Operation(summary = "반기 활성화 (ATT-05)",
-            description = "DRAFT 반기를 ACTIVE로 바꾼다. 다른 반기가 ACTIVE면 409 ACTIVE_SEASON_EXISTS"
+            description = "DRAFT 반기를 ACTIVE로 바꾼다. 대상이 DRAFT가 아니면(ACTIVE·ARCHIVED) 409 SEASON_NOT_DRAFT를 "
+                    + "먼저 주고, 대상이 DRAFT인데 다른 반기가 ACTIVE면 409 ACTIVE_SEASON_EXISTS"
                     + "(data.active_season_id·active_season_name)다. 본문은 받지 않고, 필드를 보내면 400이다.")
     @PreAuthorize(SEASON_CONFIG_WRITE)
     @PatchMapping("/{seasonId}/activate")
