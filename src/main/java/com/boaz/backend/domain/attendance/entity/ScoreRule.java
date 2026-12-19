@@ -18,7 +18,10 @@ import java.math.BigDecimal;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "score_rule")
+@Table(name = "score_rule", uniqueConstraints = {
+        // local 프로필(ddl-auto: create)에도 마이그레이션과 같은 이름·컬럼 순서로 만든다.
+        @UniqueConstraint(name = "uk_score_rule_set_scope_key", columnNames = {"rule_set_id", "scope", "rule_key"})
+})
 public class ScoreRule {
 
     /** 적용 범위. 선언 순서가 응답·검사의 범위 순서다. */

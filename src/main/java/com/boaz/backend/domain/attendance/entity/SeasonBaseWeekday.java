@@ -16,7 +16,10 @@ import java.time.DayOfWeek;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "season_base_weekday")
+@Table(name = "season_base_weekday", uniqueConstraints = {
+        // local 프로필(ddl-auto: create)에도 마이그레이션과 같은 이름·컬럼 순서로 만든다.
+        @UniqueConstraint(name = "uk_season_base_weekday_season_track", columnNames = {"activity_season_id", "track"})
+})
 public class SeasonBaseWeekday {
 
     @Id
