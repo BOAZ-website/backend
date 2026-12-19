@@ -48,6 +48,20 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
     record RosterRow(MemberEnrollment enrollment, Member member) {
     }
 
+    /**
+     * BASE 출석부 명단(ATT-37). 취소하지 않은 BASE 등록 가운데 회원 부문이 {@code track}이거나 병행 부문이
+     * {@code track}인 행. 정렬은 서비스가 한다.
+     */
+    @Query("""
+            SELECT new com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository$RosterRow(e, m)
+            FROM MemberEnrollment e
+            JOIN Member m ON m.id = e.memberId
+            WHERE e.activitySeasonId = :seasonId AND e.deletedAt IS NULL
+              AND e.seasonRole = com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole.BASE
+              AND (m.track = :track OR e.parallelTrack = :track)
+            """)
+    List<RosterRow> findBaseRoster(@Param("seasonId") Long seasonId, @Param("track") Track track);
+
     /** 병행 수료 계산용. 회원들의 살아 있는 BASE·ADV 등록과 그 반기 상태. */
     @Query("""
             SELECT e.memberId AS memberId, e.seasonRole AS seasonRole, e.parallelTrack AS parallelTrack,

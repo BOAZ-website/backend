@@ -1,6 +1,7 @@
 package com.boaz.backend.domain.attendance.repository;
 
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.global.common.enums.Track;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -10,11 +11,16 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface AttendanceSessionRepository extends JpaRepository<AttendanceSession, Long> {
 
     Optional<AttendanceSession> findBySessionKey(String sessionKey);
+
+    /** BASE 출석부 조회(ATT-37)가 한 부문의 여러 주차 출석부를 한 번에 찾는다. */
+    List<AttendanceSession> findByActivityTypeAndTrackAndWeekIdIn(AttendanceSession.ActivityType activityType,
+                                                                   Track track, Collection<Long> weekIds);
 
     /**
      * 반기 수정(ATT-04)이 지울 주차를 출석부가 가리키는지 본다. 출석부를 만드는 쪽은 반기를 먼저 공유 잠금하므로

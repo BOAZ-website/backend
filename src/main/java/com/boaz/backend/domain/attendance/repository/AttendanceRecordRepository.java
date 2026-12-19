@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -22,6 +23,8 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     Optional<AttendanceRecord> findBySessionIdAndGuestId(Long sessionId, Long guestId);
 
     List<AttendanceRecord> findBySessionId(Long sessionId);
+
+    List<AttendanceRecord> findBySessionIdIn(Collection<Long> sessionIds);
 
     /**
      * 잠금 읽기로 찾은 칸 기록의 id와 version. 잠금 읽기는 REPEATABLE READ 스냅숏이 아니라 최신 커밋을 본다.

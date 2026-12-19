@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.LocalDate;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -49,6 +50,11 @@ public class AttendanceSession {
         /** ERD "활동별 허용 상태". 행사는 일반 행사 기준이다. 신입 특칙형 행사의 규칙은 행사 이슈에서 정한다. */
         public boolean allows(AttendanceRecord.Status status) {
             return allowedStatuses.contains(status);
+        }
+
+        /** 허용 상태를 상태 enum 선언 순서로 준다(화면의 {@code allowed_statuses}). */
+        public List<AttendanceRecord.Status> allowedStatuses() {
+            return List.copyOf(allowedStatuses);
         }
     }
 

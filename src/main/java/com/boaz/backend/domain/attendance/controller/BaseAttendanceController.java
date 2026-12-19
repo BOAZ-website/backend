@@ -1,0 +1,46 @@
+package com.boaz.backend.domain.attendance.controller;
+
+import com.boaz.backend.domain.attendance.dto.response.BaseSheetResponse;
+import com.boaz.backend.domain.attendance.service.BaseSheetQueryService;
+import com.boaz.backend.global.common.ApiResponse;
+import com.boaz.backend.global.common.enums.Track;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** BASE 출결(출결-04). */
+@Tag(name = "Attendance BASE", description = "BASE 출석부 API")
+@SecurityRequirement(name = "bearerAuth")
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/api/v1/admin/attendance/base")
+public class BaseAttendanceController {
+
+    static final String BASE_READ = "hasAuthority('ATTENDANCE_BASE_READ')";
+
+    private final BaseSheetQueryService baseSheetQueryService;
+
+    @Operation(summary = "BASE 출석부 조회 (ATT-37)",
+            description = "week_id를 보내면 그 주차 하나, 생략하면 season_id 반기의 전체 주차를 준다. 둘 다 없거나 week_id의 "
+                    + "반기가 season_id와 다르면 400 INVALID_PARAMETER. track=ALL은 400 INVALID_TRACK_SELECTION. "
+                    + "조회만으로 출석부나 기록을 만들지 않는다(미기록은 record: null).")
+    @PreAuthorize(BASE_READ)
+    @GetMapping("/sheet")
+    public ResponseEntity<ApiResponse<BaseSheetResponse>> getSheet(
+            @Parameter(description = "반기 id. week_id를 생략하면 필수") @RequestParam(name = "season_id", required = false)
+            Long seasonId,
+            @Parameter(description = "공통 주차 id. 생략하면 반기 전체 주차") @RequestParam(name = "week_id", required = false)
+            Long weekId,
+            @Parameter(description = "부문. ALL 불가") @RequestParam Track track
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(baseSheetQueryService.getSheet(seasonId, weekId, track)));
+    }
+}
