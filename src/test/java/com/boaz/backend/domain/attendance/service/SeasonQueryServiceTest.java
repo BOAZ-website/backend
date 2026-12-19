@@ -336,7 +336,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-001 공통 주차 전체를 번호 순으로. 기간 안 번호, 이번 주·마감, 활동별 번호, 리더 입력 시작·열림을 계산한다")
+        @DisplayName("TC-011 공통 주차 전체를 번호 순으로. 기간 안 번호, 이번 주·마감, 활동별 번호, 리더 입력 시작·열림을 계산한다")
         void weeks() {
             List<SeasonWeekResponse> weeks = service.getWeeks(season.getId(), null, 1L, OPERATOR);
 
@@ -359,7 +359,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-002 마감은 종료일 다음 날 00:00(Asia/Seoul)부터다")
+        @DisplayName("TC-012 마감은 종료일 다음 날 00:00(Asia/Seoul)부터다")
         void closedAtMidnight() {
             clock.setNow(LocalDate.of(2026, 8, 2).atTime(23, 59, 59));
             assertThat(service.getWeeks(season.getId(), null, 1L, OPERATOR).get(3).isClosed()).isFalse();
@@ -369,7 +369,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-003 group_id → ADV 팀은 ADV, 방학 스터디는 방학 스터디, 학기 스터디는 학기 스터디 번호를 activity_week_no로")
+        @DisplayName("TC-013 group_id → ADV 팀은 ADV, 방학 스터디는 방학 스터디, 학기 스터디는 학기 스터디 번호를 activity_week_no로")
         void groupWeekNo() {
             ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
             ActivityGroup vacation = fx.generalStudy(s.period(SeasonPeriod.Type.VACATION), "SQL 스터디");
@@ -387,7 +387,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-004 [예외] 없는·삭제된 그룹 → GROUP_NOT_FOUND, 다른 반기 그룹 → INVALID_INPUT_VALUE, 없는 반기 → SEASON_NOT_FOUND")
+        @DisplayName("TC-014 [예외] 없는·삭제된 그룹 → GROUP_NOT_FOUND, 다른 반기 그룹 → INVALID_INPUT_VALUE, 없는 반기 → SEASON_NOT_FOUND")
         void groupErrors() {
             ActivityGroup deleted = fx.advTeam(season, "삭제된 팀");
             em.getEntityManager().createNativeQuery(
@@ -407,7 +407,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-005 HOST 담당 그룹 권한만 있으면 현재 그룹장인 그룹으로만 조회. group_id 없음·남의 그룹·해임된 그룹장 → ACCESS_DENIED")
+        @DisplayName("TC-015 HOST 담당 그룹 권한만 있으면 현재 그룹장인 그룹으로만 조회. group_id 없음·남의 그룹·해임된 그룹장 → ACCESS_DENIED")
         void hostScope() {
             ActivityGroup team = fx.advTeam(season, "ADV 1팀");
             ActivityGroup otherTeam = fx.advTeam(season, "ADV 2팀");
@@ -432,7 +432,7 @@ class SeasonQueryServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-006 ADV 3주차와 4주차 사이 휴강 → 휴강 주차는 열림 false(3 < 4)·시작 false, 다음 주차가 시작이고 열림")
+        @DisplayName("TC-016 ADV 3주차와 4주차 사이 휴강 → 휴강 주차는 열림 false(3 < 4)·시작 false, 다음 주차가 시작이고 열림")
         void voidBeforeEntryStart() {
             ActivitySeason other = fx.season(ActivitySeason.builder()
                     .name("27-1").baseTerm(30).advTerm(29)

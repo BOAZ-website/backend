@@ -390,7 +390,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-037 정정 제출 승인: 결석 → 출석은 사유 필수(없으면 INVALID, 기록 그대로), 사유가 있으면 UPDATED와 이력 사유. 상태가 같은 칸은 사유 없이 UPDATED·이력 사유 NULL")
+    @DisplayName("TC-044 정정 제출 승인: 결석 → 출석은 사유 필수(없으면 INVALID, 기록 그대로), 사유가 있으면 UPDATED와 이력 사유. 상태가 같은 칸은 사유 없이 UPDATED·이력 사유 NULL")
     void submissionCorrectionRequiresReasonOnStatusChange() {
         AttendanceRecord minsuBefore = recordMinsu(Status.UNEXCUSED_ABSENCE);
         AttendanceRecord haneulBefore = writeOne(Cell.ofEnrollment(haneul.getId(), Status.PRESENT, null, null, null))
