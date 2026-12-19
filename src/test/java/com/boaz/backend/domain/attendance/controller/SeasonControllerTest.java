@@ -247,7 +247,7 @@ class SeasonControllerTest {
                 LocalDate.of(2026, 7, 27), LocalDate.of(2026, 8, 2), false, true, false, NOS, 2, true, true);
 
         @Test
-        @DisplayName("TC-007 group_id·로그인 계정 id·권한을 서비스에 넘기고, 응답 필드는 snake_case")
+        @DisplayName("TC-013 group_id·로그인 계정 id·권한을 서비스에 넘기고, 응답 필드는 snake_case")
         void response() throws Exception {
             when(seasonQueryService.getWeeks(eq(1L), eq(22L), eq(7L),
                     eq(DefaultPermissions.of(Admin.Role.TEAM, Admin.TeamName.운영지원팀))))
@@ -266,7 +266,7 @@ class SeasonControllerTest {
         }
 
         @Test
-        @DisplayName("TC-008 group_id를 안 보내면 null로 넘긴다. [예외] 숫자가 아닌 group_id → 400 INVALID_PARAMETER_TYPE")
+        @DisplayName("TC-014 group_id를 안 보내면 null로 넘긴다. [예외] 숫자가 아닌 group_id → 400 INVALID_PARAMETER_TYPE")
         void groupIdBinding() throws Exception {
             when(seasonQueryService.getWeeks(eq(1L), isNull(), eq(7L), any())).thenReturn(List.of());
 
@@ -279,7 +279,7 @@ class SeasonControllerTest {
         }
 
         @Test
-        @DisplayName("TC-009 [예외] 서비스의 그룹장 검사가 거부 → 403 ACCESS_DENIED")
+        @DisplayName("TC-015 [예외] 서비스의 그룹장 검사가 거부 → 403 ACCESS_DENIED")
         void hostDenied() throws Exception {
             when(seasonQueryService.getWeeks(eq(1L), eq(22L), eq(7L), any()))
                     .thenThrow(new CustomException(ErrorCode.ACCESS_DENIED));
@@ -290,7 +290,7 @@ class SeasonControllerTest {
         }
 
         @Test
-        @DisplayName("TC-010 [예외] 숫자가 아닌 반기 id → 400 INVALID_PARAMETER_TYPE, 서비스를 부르지 않는다")
+        @DisplayName("TC-016 [예외] 숫자가 아닌 반기 id → 400 INVALID_PARAMETER_TYPE, 서비스를 부르지 않는다")
         void badSeasonId() throws Exception {
             mockMvc.perform(get(BASE + "/abc/weeks").with(authentication(auth())))
                     .andExpect(status().isBadRequest())
