@@ -583,4 +583,53 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         assertThat(deletedAtOf(enrollmentId)).as("등록은 살아 있음").isNull();
         assertThat(recordCountOf(session, enrollmentId)).isEqualTo(1);
     }
+
+    /** 저장이 기록을 넣기 직전에 멈춘 동안 {@code member_enrollment}에 걸린 행 잠금(인덱스, 모드, 잠근 값). */
+    private static List<String> enrollmentRowLocks() throws SQLException {
+        try (Connection root = DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
+             Statement statement = root.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT INDEX_NAME, LOCK_MODE, LOCK_DATA"
+                     + " FROM performance_schema.data_locks WHERE OBJECT_SCHEMA = DATABASE()"
+                     + " AND OBJECT_NAME = 'member_enrollment' AND LOCK_TYPE = 'RECORD'")) {
+            List<String> locks = new java.util.ArrayList<>();
+            while (rs.next()) {
+                locks.add(rs.getString(1) + " " + rs.getString(2) + " " + rs.getString(3));
+            }
+            return locks;
+        }
+    }
+
+    @Test
+    @DisplayName("TC-045 저장이 등록을 잠근 범위: 있는 등록만 PK 공유 레코드 잠금(S,REC_NOT_GAP)이고, 없는 등록 id에는 "
+            + "갭 잠금을 걸지 않는다(그 셀은 INVALID)")
+    void locksOnlyExistingEnrollmentsForShare() throws Exception {
+        AttendanceSession session = baseSession(1);
+        Long missingId = jdbc.queryForObject("SELECT MAX(id) FROM member_enrollment", Long.class) + 1000;
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = threads.gate();
+        // 등록을 잠근 뒤, 기록을 넣기 직전에 멈춘다. 이때 이 저장이 쥔 등록 잠금만 남아 있다.
+        doAnswer(pauseBeforeFirstCall(recordRepository, reached, proceed))
+                .when(recordRepository).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
+
+        ExecutorService pool = threads.pool(1);
+        List<String> locks;
+        try {
+            Future<List<CellResult>> save = pool.submit(() -> recordService.write(session,
+                    WriteContext.direct(adminId), List.of(
+                            Cell.ofEnrollment(missingId, Status.PRESENT, null, null, null),
+                            Cell.ofEnrollment(enrollmentId, Status.PRESENT, null, null, null))));
+            assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
+            locks = enrollmentRowLocks();
+            proceed.countDown();
+
+            assertThat(save.get(20, TimeUnit.SECONDS)).extracting(CellResult::result)
+                    .containsExactly(Result.INVALID, Result.CREATED);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // 없는 id를 잠그면 최대 id 뒤의 갭(supremum)이 잠겨 그동안 명단 추가(ATT-19)의 INSERT가 막힌다.
+        // FOR UPDATE였다면 X 모드라 같은 등록의 다른 출석부 저장끼리도 막힌다.
+        assertThat(locks).containsExactly("PRIMARY S,REC_NOT_GAP " + enrollmentId);
+    }
 }
