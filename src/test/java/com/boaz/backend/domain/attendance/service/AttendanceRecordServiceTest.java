@@ -11,6 +11,7 @@ import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordHistoryRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.LockedEnrollment;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Cell;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.CellResult;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Result;
@@ -33,8 +34,13 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.beans.Introspector;
+import java.lang.reflect.Method;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -555,5 +561,27 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
 
         assertThat(result.result()).isEqualTo(Result.INVALID);
         assertThat(result.errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    @DisplayName("TC-046 등록 잠금 읽기 projection(LockedEnrollment)은 쿼리 값 접근자와 default 메서드의 속성 이름이 겹치지 "
+            + "않는다. 겹치면 리플렉션 메서드 순서에 따라 Spring Data가 접근자를 못 찾아, 있는 등록의 셀이 든 기록 쓰기가 실패한다")
+    void lockedEnrollmentAccessorsDoNotCollide() {
+        Set<String> queried = propertiesOf(LockedEnrollment.class, false);
+        Set<String> computed = propertiesOf(LockedEnrollment.class, true);
+
+        assertThat(queried).contains("id", "activitySeasonId");
+        assertThat(computed).contains("cancelled");
+        assertThat(queried).doesNotContainAnyElementsOf(computed);
+    }
+
+    /** get·is로 시작하는 메서드의 속성 이름. {@code defaults}가 참이면 default 메서드만, 거짓이면 추상 메서드만. */
+    private static Set<String> propertiesOf(Class<?> type, boolean defaults) {
+        return Arrays.stream(type.getMethods())
+                .filter(m -> m.isDefault() == defaults && m.getParameterCount() == 0)
+                .map(Method::getName)
+                .filter(name -> name.matches("(get|is)[A-Z].*"))
+                .map(name -> Introspector.decapitalize(name.substring(name.startsWith("is") ? 2 : 3)))
+                .collect(Collectors.toSet());
     }
 }

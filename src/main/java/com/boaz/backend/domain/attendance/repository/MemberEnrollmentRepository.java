@@ -123,7 +123,7 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
      * 같은 등록의 기록 쓰기끼리는 서로 막지 않고, 등록 수정·취소(ATT-21·22)의 {@code FOR UPDATE}와만 순서가 정해진다.
      * 있는 id만 넘긴다({@link #findExistingIds}). 기본 키 오름차순으로 잠근다.
      */
-    @Query(value = "SELECT id, activity_season_id AS activitySeasonId, deleted_at IS NOT NULL AS cancelled"
+    @Query(value = "SELECT id, activity_season_id AS activitySeasonId, deleted_at IS NOT NULL AS cancelledFlag"
             + " FROM member_enrollment WHERE id IN (:ids) ORDER BY id FOR SHARE", nativeQuery = true)
     List<LockedEnrollment> lockForShareByIdIn(@Param("ids") Collection<Long> ids);
 
@@ -132,11 +132,14 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
 
         Long getActivitySeasonId();
 
-        /** MySQL 불리언 식은 정수(1·0)로 온다. */
-        Number getCancelled();
+        /**
+         * MySQL 불리언 식은 정수(1·0)로 온다. 이름을 {@code cancelled}로 두면 아래 {@link #isCancelled()}와 같은 속성이 되어,
+         * 리플렉션 메서드 순서에 따라 projection이 이 메서드를 접근자로 못 찾는다("no accessor method").
+         */
+        Number getCancelledFlag();
 
         default boolean isCancelled() {
-            return getCancelled().intValue() != 0;
+            return getCancelledFlag().intValue() != 0;
         }
     }
 }
