@@ -57,4 +57,10 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
                        @Param("track") String track,
                        @Param("studyRow") String studyRow,
                        @Param("heldOn") LocalDate heldOn);
+
+    /**
+     * 반기 삭제(ATT-83)의 방어 검사. 출결 기록은 출석부를 가리켜야 하므로(NOT NULL FK) 출석부가 없으면 기록도 없다.
+     * 출석부를 만드는 쪽은 반기를 먼저 공유 잠금하므로, 반기를 배타 잠금한 뒤의 일반 읽기(READ COMMITTED)로 충분하다.
+     */
+    boolean existsByActivitySeasonId(Long activitySeasonId);
 }

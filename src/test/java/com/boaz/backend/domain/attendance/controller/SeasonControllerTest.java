@@ -57,10 +57,12 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -549,6 +551,31 @@ class SeasonControllerTest {
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.error_code").value("SEASON_NOT_DRAFT"))
                     .andExpect(jsonPath("$.message").value("예정 상태의 반기만 활성화할 수 있습니다."));
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-83 DELETE /seasons/{seasonId}")
+    class Delete {
+
+        @Test
+        @DisplayName("TC-006 200과 data null. 없는 반기 → 404 SEASON_NOT_FOUND, DRAFT가 아님 → 409 SEASON_NOT_DELETABLE")
+        void deleteSeason() throws Exception {
+            doThrow(new CustomException(ErrorCode.SEASON_NOT_FOUND)).when(seasonCommandService).delete(2L);
+            doThrow(new CustomException(ErrorCode.SEASON_NOT_DELETABLE)).when(seasonCommandService).delete(3L);
+
+            mockMvc.perform(delete(BASE + "/1").with(authentication(auth())))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").value(nullValue()));
+            verify(seasonCommandService).delete(1L);
+            mockMvc.perform(delete(BASE + "/2").with(authentication(auth())))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.error_code").value("SEASON_NOT_FOUND"))
+                    .andExpect(jsonPath("$.message").value("반기를 찾을 수 없습니다."));
+            mockMvc.perform(delete(BASE + "/3").with(authentication(auth())))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error_code").value("SEASON_NOT_DELETABLE"))
+                    .andExpect(jsonPath("$.message").value("예정 상태의 반기만 삭제할 수 있습니다."));
         }
     }
 }

@@ -117,6 +117,8 @@ public enum ErrorCode {
     DUPLICATE_ADV_TERM(HttpStatus.CONFLICT, "DUPLICATE_ADV_TERM", "이미 다른 반기의 ADV 기수입니다."),
     /** 기본 메시지는 수정(ATT-04)용. 활성화(ATT-05)는 메시지를 바꿔 던진다. */
     SEASON_NOT_DRAFT(HttpStatus.CONFLICT, "SEASON_NOT_DRAFT", "예정 상태의 반기만 수정할 수 있습니다."),
+    /** 반기 삭제(ATT-83). DRAFT가 아니거나 출석부·출결 기록이 남은 반기. */
+    SEASON_NOT_DELETABLE(HttpStatus.CONFLICT, "SEASON_NOT_DELETABLE", "예정 상태의 반기만 삭제할 수 있습니다."),
     /** 응답 {@code data}에 현재 ACTIVE 반기의 id·이름을 담는다. */
     ACTIVE_SEASON_EXISTS(HttpStatus.CONFLICT, "ACTIVE_SEASON_EXISTS", "진행 중인 반기가 있습니다. 먼저 종료해 주세요."),
     /** 기본 메시지는 반기 수정(ATT-04)용. 휴강 변경(ATT-09)은 메시지를 바꿔 던진다. */

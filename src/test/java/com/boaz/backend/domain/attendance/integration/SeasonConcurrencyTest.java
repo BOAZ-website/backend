@@ -1,13 +1,17 @@
 package com.boaz.backend.domain.attendance.integration;
 
+import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.SeasonRequests;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonUpdateRequest;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.repository.ActivitySeasonRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
 import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
 import com.boaz.backend.domain.attendance.service.SeasonCommandService;
 import com.boaz.backend.domain.attendance.service.SeasonWeekCommandService;
+import com.boaz.backend.domain.attendance.service.SeasonWriteGuard;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
@@ -28,10 +32,17 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -48,7 +59,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * 반기 설정 동시 쓰기(ATT-03·04·05·09). 실제로 커밋하는 두 요청을 {@link CyclicBarrier}로 같은 지점에서 만나게 한 뒤
+ * 반기 설정 동시 쓰기(ATT-03·04·05·09·83). 실제로 커밋하는 두 요청을 {@link CyclicBarrier}로 같은 지점에서 만나게 한 뒤
  * 결과와 DB 행을 본다. 이 테스트의 반기는 2033년 이후 연도와 92기 이후 기수만 써서 다른 테스트 데이터와 겹치지 않는다
  * (BASE·ADV 기수는 모두 UNIQUE라, 다른 통합 테스트가 쓰는 91기 이하와 겹치면 안 된다).
  */
@@ -61,6 +72,7 @@ class SeasonConcurrencyTest extends TestcontainersBase {
 
     @Autowired SeasonCommandService seasonService;
     @Autowired SeasonWeekCommandService weekService;
+    @Autowired SeasonWriteGuard seasonWriteGuard;
     @Autowired EntityManager em;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
@@ -93,7 +105,8 @@ class SeasonConcurrencyTest extends TestcontainersBase {
         threads.close();
         // 이 테스트는 커밋을 실제로 내므로 만든 행을 직접 지운다(FK 역순).
         String seasons = "SELECT id FROM activity_season WHERE year >= " + FIRST_YEAR;
-        for (String table : List.of("member_enrollment", "season_week", "season_base_weekday", "season_period")) {
+        for (String table : List.of("admin_group_leader", "activity_group", "member_enrollment", "season_week",
+                "season_base_weekday", "season_period")) {
             jdbc.update("DELETE FROM " + table + " WHERE activity_season_id IN (SELECT id FROM (" + seasons + ") s)");
         }
         jdbc.update("DELETE FROM activity_season WHERE year >= ?", FIRST_YEAR);
@@ -166,6 +179,36 @@ class SeasonConcurrencyTest extends TestcontainersBase {
     /** 스파이를 걸기 전에 커밋해 둔 DRAFT 반기. */
     private Long draftSeason(String name, int baseTerm) {
         return seasonService.create(createRequest(name, baseTerm, baseTerm + 20)).id();
+    }
+
+    /**
+     * 다른 트랜잭션의 행 잠금을 기다리는 트랜잭션이 생길 때까지 기다린다. 잠금 대기는 다른 사용자의 것이라 테스트 계정으로는
+     * 보이지 않아, 컨테이너의 root 계정(비밀번호는 테스트 계정과 같다)으로 따로 연결해 본다. {@code INNODB_TRX}는 캐시라
+     * 쓰지 않고, 읽을 때마다 지금의 대기를 보여 주는 {@code performance_schema.data_lock_waits}를 본다.
+     */
+    private static void awaitLockWait() throws SQLException, InterruptedException {
+        try (Connection root = DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
+             Statement statement = root.createStatement()) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (System.nanoTime() < deadline) {
+                try (ResultSet rs = statement.executeQuery(
+                        "SELECT COUNT(*) FROM performance_schema.data_lock_waits")) {
+                    rs.next();
+                    if (rs.getInt(1) > 0) {
+                        return;
+                    }
+                }
+                Thread.sleep(20);
+            }
+        }
+        throw new AssertionError("나중 요청이 잠금을 기다리지 않았다");
+    }
+
+    private Callable<Object> deleteSeason(Long seasonId) {
+        return () -> {
+            seasonService.delete(seasonId);
+            return null;
+        };
     }
 
     private int count(String sql, Object... args) {
@@ -312,5 +355,96 @@ class SeasonConcurrencyTest extends TestcontainersBase {
                 .containsExactlyInAnyOrder(null, ErrorCode.SEASON_VOID_WEEK_LIMIT_EXCEEDED);
         assertThat(count("SELECT COUNT(*) FROM season_week WHERE activity_season_id = ? AND is_void", seasonId))
                 .isEqualTo(2);
+    }
+
+    // ── ATT-83 ──────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("ATT-83 TC-007 [예외] 활성화가 반기를 ACTIVE로 바꾸고 커밋하기 전에 삭제가 오면, 삭제는 잠금을 기다렸다가 "
+            + "SEASON_NOT_DELETABLE이다. 반기는 ACTIVE로 남고 명단도 그대로다")
+    void deleteWaitsForActivation() throws Exception {
+        Long seasonId = draftSeason("38-1", 93);
+        int enrollments = count("SELECT COUNT(*) FROM member_enrollment WHERE activity_season_id = ?", seasonId);
+        CountDownLatch activated = new CountDownLatch(1);
+        CountDownLatch release = threads.gate();
+        Answer<?> real = mockingDetails(seasonRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(inv -> {
+            Object result = real.answer(inv);
+            activated.countDown();
+            release.await(10, TimeUnit.SECONDS);
+            return result;
+        }).when(seasonRepository).flush();
+
+        ExecutorService pool = threads.pool(2);
+        Future<Outcome> activation = pool.submit(outcomeOf(() -> seasonService.activate(seasonId)));
+        assertThat(activated.await(10, TimeUnit.SECONDS)).isTrue();
+        Future<Outcome> deletion = pool.submit(outcomeOf(deleteSeason(seasonId)));
+        awaitLockWait();
+        release.countDown();
+
+        assertThat(activation.get(30, TimeUnit.SECONDS).code()).isNull();
+        assertThat(deletion.get(30, TimeUnit.SECONDS).code()).isEqualTo(ErrorCode.SEASON_NOT_DELETABLE);
+        assertThat(jdbc.queryForObject("SELECT status FROM activity_season WHERE id = ?", String.class, seasonId))
+                .isEqualTo("ACTIVE");
+        assertThat(count("SELECT COUNT(*) FROM member_enrollment WHERE activity_season_id = ?", seasonId))
+                .isEqualTo(enrollments);
+    }
+
+    @Test
+    @DisplayName("ATT-83 TC-008 그룹·그룹장을 쓰는 요청이 반기를 공유 잠금하고 행을 넣은 채 커밋하기 전에 삭제가 오면, 삭제는 "
+            + "기다렸다가 그 커밋 뒤의 행까지 모두 지운다(잠근 뒤의 읽기가 최신 커밋을 본다)")
+    void deleteSeesRowsCommittedWhileWaiting() throws Exception {
+        Long seasonId = draftSeason("38-1", 93);
+        CountDownLatch written = new CountDownLatch(1);
+        CountDownLatch release = threads.gate();
+
+        ExecutorService pool = threads.pool(2);
+        Future<Outcome> writer = pool.submit(outcomeOf(() -> tx.execute(status -> {
+            seasonWriteGuard.lockForWrite(seasonId);
+            MemberEnrollment enrollment = MemberEnrollment.builder().memberId(memberIds.get(2))
+                    .activitySeasonId(seasonId).seasonRole(MemberEnrollment.SeasonRole.ADV).menmenJoined(true)
+                    .build();
+            em.persist(enrollment);
+            ActivityGroup team = ActivityGroup.builder().activitySeasonId(seasonId)
+                    .groupType(ActivityGroup.GroupType.ADV_TEAM).name("ADV 1팀").track(Track.ENGINEERING).build();
+            em.persist(team);
+            em.flush();
+            em.persist(AdminGroupLeader.builder().groupId(team.getId()).enrollmentId(enrollment.getId())
+                    .activitySeasonId(seasonId).assignedAt(LocalDateTime.now()).build());
+            em.flush();
+            written.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        })));
+        assertThat(written.await(10, TimeUnit.SECONDS)).isTrue();
+        Future<Outcome> deletion = pool.submit(outcomeOf(deleteSeason(seasonId)));
+        awaitLockWait();
+        release.countDown();
+
+        assertThat(writer.get(30, TimeUnit.SECONDS).code()).isNull();
+        assertThat(deletion.get(30, TimeUnit.SECONDS).code()).isNull();
+        assertThat(count("SELECT COUNT(*) FROM activity_season WHERE id = ?", seasonId)).isZero();
+        for (String table : List.of("admin_group_leader", "activity_group", "member_enrollment", "season_week",
+                "season_base_weekday", "season_period")) {
+            assertThat(count("SELECT COUNT(*) FROM " + table + " WHERE activity_season_id = ?", seasonId))
+                    .as(table).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("ATT-83 TC-009 같은 반기를 동시에 두 번 지우면 하나는 성공하고, 다른 쪽은 존재 확인을 통과했어도 잠금 뒤 "
+            + "SEASON_NOT_FOUND다")
+    void sameSeasonDeletedTwice() throws Exception {
+        Long seasonId = draftSeason("38-1", 93);
+        doAnswer(meetAfter(seasonRepository)).when(seasonRepository).existsById(anyLong());
+
+        List<Outcome> outcomes = runConcurrently(deleteSeason(seasonId), deleteSeason(seasonId));
+
+        assertThat(outcomes).extracting(Outcome::code).containsExactlyInAnyOrder(null, ErrorCode.SEASON_NOT_FOUND);
+        assertThat(count("SELECT COUNT(*) FROM activity_season WHERE id = ?", seasonId)).isZero();
     }
 }

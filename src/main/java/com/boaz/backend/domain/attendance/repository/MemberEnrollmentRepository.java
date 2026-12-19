@@ -7,6 +7,7 @@ import com.boaz.backend.global.common.enums.Track;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -142,4 +143,9 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
             return getCancelledFlag().intValue() != 0;
         }
     }
+
+    /** 반기 삭제(ATT-83). {@code SeasonCommandService#delete}가 반기를 배타 잠금한 뒤에만 부른다. */
+    @Modifying
+    @Query(value = "DELETE FROM member_enrollment WHERE activity_season_id = :seasonId", nativeQuery = true)
+    int deleteBySeasonId(@Param("seasonId") Long seasonId);
 }
