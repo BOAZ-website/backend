@@ -390,6 +390,36 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     }
 
     @Test
+    @DisplayName("TC-037 정정 제출 승인: 결석 → 출석은 사유 필수(없으면 INVALID, 기록 그대로), 사유가 있으면 UPDATED와 이력 사유. 상태가 같은 칸은 사유 없이 UPDATED·이력 사유 NULL")
+    void submissionCorrectionRequiresReasonOnStatusChange() {
+        AttendanceRecord minsuBefore = recordMinsu(Status.UNEXCUSED_ABSENCE);
+        AttendanceRecord haneulBefore = writeOne(Cell.ofEnrollment(haneul.getId(), Status.PRESENT, null, null, null))
+                .record();
+        Admin leader = fx.admin(fx.member("이리더"));
+        WriteContext correction = WriteContext.submissionCorrection(operator.getId(), leader.getId());
+
+        CellResult noReason = recordService.write(baseSession, correction,
+                List.of(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 0L, null))).get(0);
+
+        assertThat(noReason.result()).isEqualTo(Result.INVALID);
+        assertThat(noReason.errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(recordRepository.findById(minsuBefore.getId()).orElseThrow().getStatus())
+                .isEqualTo(Status.UNEXCUSED_ABSENCE);
+
+        List<CellResult> results = recordService.write(baseSession, correction, List.of(
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, idOf(minsu), 0L, "  스터디 진행 사진으로 출석 확인  "),
+                Cell.ofEnrollment(haneul.getId(), Status.PRESENT, idOf(haneul), 0L, null)));
+
+        assertThat(results).extracting(CellResult::result).containsExactly(Result.UPDATED, Result.UPDATED);
+        assertThat(results.get(0).record().getSource()).isEqualTo(AttendanceRecord.Source.SUBMISSION);
+        assertThat(results.get(0).record().getRecordedBy()).isEqualTo(leader.getId());
+        AttendanceRecordHistory minsuUpdated = histories(minsuBefore.getId()).get(1);
+        assertThat(minsuUpdated.getReason()).isEqualTo("스터디 진행 사진으로 출석 확인");
+        assertThat(minsuUpdated.getActorAdminId()).isEqualTo(operator.getId());
+        assertThat(histories(haneulBefore.getId()).get(1).getReason()).as("상태가 같으면 사유 없음").isNull();
+    }
+
+    @Test
     @DisplayName("TC-031 직접 입력과 같은 상태로 제출 승인 반영 → UNCHANGED가 아니라 UPDATED(source=SUBMISSION, recorded_by=제출자, 이력). 같은 승인 재반영은 UNCHANGED")
     void submissionOverDirectWithSameStatus() throws Exception {
         AttendanceRecord direct = recordMinsu(Status.PRESENT);
