@@ -72,6 +72,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.verify;
 
 /**
  * 커밋을 실제로 내야 확인되는 그룹 쓰기: 동시 쓰기 두 건과, 도중 실패 때 전부 롤백되는지(ATT-28 TC-010), 첫 읽기 뒤 커밋된 출결을 보는지(ATT-27 TC-013, ATT-28 TC-012).
@@ -1000,6 +1001,7 @@ class GroupConcurrencyTest extends TestcontainersBase {
 
         assertThatThrownBy(() -> cancel(enrollment).call()).isInstanceOfSatisfying(CustomException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE));
+        verify(membershipRepository).deleteByEnrollmentId(enrollment);
 
         assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id = ?", enrollment)).isEqualTo(1);
         assertThat(isCancelled(enrollment)).isFalse();

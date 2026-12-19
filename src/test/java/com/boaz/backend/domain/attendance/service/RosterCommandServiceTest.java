@@ -420,11 +420,15 @@ class RosterCommandServiceTest extends TestcontainersBase {
 
         @Test
         @DisplayName("TC-012 [예외] ADV 팀 소속이 있으면 구분을 ADV 아닌 값으로 바꿀 수 없다 → 409 ENROLLMENT_IN_USE(기본 메시지). "
-                + "삭제한 팀 소속은 막지 않고, 구분을 바꾸지 않는 수정은 된다")
+                + "삭제한 팀 소속은 막지 않고, 구분을 바꾸지 않는 수정은 이미 ADV가 아닌 구성원이어도 된다")
         void advTeamMembership() {
             MemberEnrollment adv = fx.enroll(member("김민수", Track.ENGINEERING, Member.Status.ACTIVE), season,
                     SeasonRole.ADV, null);
-            fx.addMember(fx.advTeam(season, "ADV 1팀"), adv);
+            MemberEnrollment base = fx.enroll(member("최도윤", Track.ENGINEERING, Member.Status.ACTIVE), season,
+                    SeasonRole.BASE, null);
+            ActivityGroup team = fx.advTeam(season, "ADV 1팀");
+            fx.addMember(team, adv);
+            fx.addMember(team, base);
             ActivityGroup deleted = fx.advTeam(season, "ADV 2팀");
             fx.addMember(deleted, enrollment);
             em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = NOW() WHERE id = :id")
@@ -442,6 +446,9 @@ class RosterCommandServiceTest extends TestcontainersBase {
             EnrollmentUpdateRequest note = role(SeasonRole.ADV);
             ReflectionTestUtils.setField(note, "note", JsonNullable.of("비고"));
             assertThat(service.updateEnrollment(adv.getId(), note).note()).isEqualTo("비고");
+            EnrollmentUpdateRequest baseNote = update(0);
+            ReflectionTestUtils.setField(baseNote, "note", JsonNullable.of("비고"));
+            assertThat(service.updateEnrollment(base.getId(), baseNote).seasonRole()).isEqualTo(SeasonRole.BASE);
             EnrollmentUpdateRequest inDeletedTeam = role(SeasonRole.COMPLETED);
             ReflectionTestUtils.setField(inDeletedTeam, "parallelTrack", JsonNullable.of(null));
             assertThat(service.updateEnrollment(enrollment.getId(), inDeletedTeam).seasonRole())
@@ -450,12 +457,15 @@ class RosterCommandServiceTest extends TestcontainersBase {
 
         @Test
         @DisplayName("TC-013 [예외] 멘멘 소속이 있으면 menmen_joined를 false로 바꿀 수 없다 → 409 ENROLLMENT_IN_USE. 멘멘 소속이 "
-                + "없거나 일반 스터디 소속뿐이면 바꿀 수 있다")
+                + "없거나 일반 스터디 소속뿐이면 바꿀 수 있다. 이미 false인 멘멘 구성원의 다른 필드 수정은 된다")
         void menmenMembership() {
             ActivityGroup menmen = fx.menmen(fx.period(season, SeasonPeriod.Type.VACATION), "멘멘 A", Track.ANALYSIS);
             MemberEnrollment joined = fx.enroll(member("이서연", Track.ANALYSIS, Member.Status.ACTIVE), season,
                     SeasonRole.BASE, null);
+            MemberEnrollment notJoined = fx.enroll(member("한지우", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.COMPLETED, null);
             fx.addMember(menmen, joined);
+            fx.addMember(menmen, notJoined);
             fx.addMember(fx.generalStudy(fx.period(season, SeasonPeriod.Type.SEMESTER), "일반 스터디"), enrollment);
             EnrollmentUpdateRequest leave = update(0);
             ReflectionTestUtils.setField(leave, "menmenJoined", JsonNullable.of(false));
@@ -463,6 +473,9 @@ class RosterCommandServiceTest extends TestcontainersBase {
             assertThatThrownBy(() -> service.updateEnrollment(joined.getId(), leave))
                     .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
             assertThat(errorOf(leave)).isNull();
+            EnrollmentUpdateRequest note = update(0);
+            ReflectionTestUtils.setField(note, "note", JsonNullable.of("비고"));
+            assertThat(service.updateEnrollment(notJoined.getId(), note).menmenJoined()).isFalse();
         }
 
         @Test
