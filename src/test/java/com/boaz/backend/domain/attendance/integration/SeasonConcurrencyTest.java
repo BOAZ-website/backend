@@ -278,6 +278,20 @@ class SeasonConcurrencyTest extends TestcontainersBase {
         assertThat(count("SELECT COUNT(*) FROM activity_season WHERE adv_term = 97")).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("ATT-03 TC-034 같은 BASE 기수의 반기가 이미 커밋돼 있으면 중복 검사에서 DUPLICATE_BASE_TERM이고 반기 행을 넣지 않는다")
+    void baseTermCheckedBeforeInsert() {
+        seasonService.create(createRequest("37-1", 93, 97));
+        clearInvocations(seasonRepository);
+
+        CustomException error = catchThrowableOfType(CustomException.class,
+                () -> seasonService.create(createRequest("37-2", 93, 98)));
+
+        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_BASE_TERM);
+        verify(seasonRepository, never()).saveAndFlush(any());
+        assertThat(count("SELECT COUNT(*) FROM activity_season WHERE base_term = 93")).isEqualTo(1);
+    }
+
     // ── ATT-05 ──────────────────────────────────────────────────────
 
     @Test
