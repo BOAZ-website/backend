@@ -106,6 +106,25 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
         Long getMemberId();
     }
 
+    /**
+     * 그룹 생성(ATT-26)이 잠그기 전에 등록의 반기·회원을 찾는 읽기. 취소된 등록도 돌려준다(잠근 뒤 판정).
+     * 엔티티를 읽지 않는 이유는 {@link #findStates}와 같다.
+     */
+    @Query("""
+            SELECT e.id AS id, e.activitySeasonId AS activitySeasonId, e.memberId AS memberId
+            FROM MemberEnrollment e
+            WHERE e.id IN :ids
+            """)
+    List<EnrollmentKey> findKeysByIdIn(@Param("ids") Collection<Long> ids);
+
+    /**
+     * 그룹 생성(ATT-26)이 구성원·그룹장 등록을 기본 키 오름차순으로 배타 잠금하고 최신 커밋 값을 읽는다. 취소된 행도
+     * 돌려준다. 있는 id만 넘긴다({@link #findKeysByIdIn}).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM MemberEnrollment e WHERE e.id IN :ids ORDER BY e.id")
+    List<MemberEnrollment> lockForUpdateByIdIn(@Param("ids") Collection<Long> ids);
+
     /** 등록 행을 잠그고 최신 커밋 값을 읽는다. 취소된 행도 돌려준다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT e FROM MemberEnrollment e WHERE e.id = :id")

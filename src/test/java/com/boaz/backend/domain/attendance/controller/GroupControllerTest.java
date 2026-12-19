@@ -1,12 +1,14 @@
 package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup.GroupType;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup.StudyKind;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.attendance.service.GroupCommandService;
 import com.boaz.backend.domain.attendance.service.GroupQueryService;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JacksonConfig;
@@ -21,6 +23,7 @@ import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfi
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -34,9 +37,11 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -56,6 +61,7 @@ class GroupControllerTest {
     @Autowired MockMvc mockMvc;
 
     @MockitoBean GroupQueryService groupQueryService;
+    @MockitoBean GroupCommandService groupCommandService;
 
     private static UsernamePasswordAuthenticationToken auth() {
         return AuthFixtures.adminAuth(7L, Admin.Role.TEAM, Admin.TeamName.운영지원팀);
@@ -105,6 +111,92 @@ class GroupControllerTest {
             mockMvc.perform(get(GROUPS).param("season_period_id", "11,x").with(authentication(auth())))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error_code").value("INVALID_PARAMETER_TYPE"));
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-26 POST /seasons/{seasonId}/groups")
+    class Create {
+
+        private static final String GROUPS = "/api/v1/admin/attendance/seasons/1/groups";
+        private static final String VALID = """
+                {"group_type": "STUDY", "study_kind": "GENERAL", "season_period_id": 11, "name": "SQL 심화 스터디",
+                 "planned_sessions": 12, "leader_enrollment_id": 204, "member_enrollment_ids": [203, 204]}
+                """;
+
+        private void expectBadRequest(String body) throws Exception {
+            mockMvc.perform(post(GROUPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+        }
+
+        @Test
+        @DisplayName("TC-016 [예외] leader_enrollment_id 누락·null → 400 INVALID_INPUT_VALUE")
+        void leaderMissing() throws Exception {
+            expectBadRequest(VALID.replace("\"leader_enrollment_id\": 204, ", ""));
+            expectBadRequest(VALID.replace("\"leader_enrollment_id\": 204", "\"leader_enrollment_id\": null"));
+            verifyNoInteractions(groupCommandService);
+        }
+
+        @Test
+        @DisplayName("TC-017 [예외] 이름 누락·빈 값·공백·51자, 모르는 필드 → 400 INVALID_INPUT_VALUE. 50자는 통과")
+        void nameAndUnknownField() throws Exception {
+            String name = "\"name\": \"SQL 심화 스터디\"";
+            expectBadRequest(VALID.replace(name + ",", ""));
+            expectBadRequest(VALID.replace(name, "\"name\": \"\""));
+            expectBadRequest(VALID.replace(name, "\"name\": \"  \""));
+            expectBadRequest(VALID.replace(name, "\"name\": \"" + "가".repeat(51) + "\""));
+            expectBadRequest(VALID.replace(name, name + ", \"schedule\": []"));
+            verifyNoInteractions(groupCommandService);
+
+            mockMvc.perform(post(GROUPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content(VALID.replace(name, "\"name\": \"" + "가".repeat(50) + "\"")))
+                    .andExpect(status().isCreated());
+        }
+
+        @Test
+        @DisplayName("TC-018 201 Created와 만든 그룹의 상세. 요청 필드는 snake_case로 받는다")
+        void created() throws Exception {
+            when(groupCommandService.create(eq(1L), any())).thenReturn(new GroupDetailResponse(29L, 1L,
+                    "SQL 심화 스터디", GroupType.STUDY, StudyKind.GENERAL, null, 11L, SeasonPeriod.Type.VACATION, 12,
+                    new GroupResponse.FirstWeek(103L, 3), 2, 7, LEADER, List.of(), 0L));
+
+            mockMvc.perform(post(GROUPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content(VALID))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.status").value(201))
+                    .andExpect(jsonPath("$.data.id").value(29))
+                    .andExpect(jsonPath("$.data.season_id").value(1))
+                    .andExpect(jsonPath("$.data.activity_first_week.week_no").value(3))
+                    .andExpect(jsonPath("$.data.member_count").value(2))
+                    .andExpect(jsonPath("$.data.version").value(0));
+
+            ArgumentCaptor<GroupCreateRequest> request = ArgumentCaptor.forClass(GroupCreateRequest.class);
+            verify(groupCommandService).create(eq(1L), request.capture());
+            GroupCreateRequest value = request.getValue();
+            assertThat(value.getGroupType()).isEqualTo(GroupType.STUDY);
+            assertThat(value.getStudyKind()).isEqualTo(StudyKind.GENERAL);
+            assertThat(value.getSeasonPeriodId()).isEqualTo(11L);
+            assertThat(value.getTrack()).isNull();
+            assertThat(value.getName()).isEqualTo("SQL 심화 스터디");
+            assertThat(value.getPlannedSessions()).isEqualTo(12);
+            assertThat(value.getLeaderEnrollmentId()).isEqualTo(204L);
+            assertThat(value.getMemberEnrollmentIds()).containsExactly(203L, 204L);
+        }
+
+        @Test
+        @DisplayName("TC-019 [예외] member_enrollment_ids 중복·null 항목, planned_sessions 7.5·\"12\", enum이 아닌 group_type "
+                + "→ 400 INVALID_INPUT_VALUE")
+        void invalidValues() throws Exception {
+            String ids = "\"member_enrollment_ids\": [203, 204]";
+            String planned = "\"planned_sessions\": 12";
+            expectBadRequest(VALID.replace(ids, "\"member_enrollment_ids\": [203, 203]"));
+            expectBadRequest(VALID.replace(ids, "\"member_enrollment_ids\": [203, null]"));
+            expectBadRequest(VALID.replace(planned, "\"planned_sessions\": 7.5"));
+            expectBadRequest(VALID.replace(planned, "\"planned_sessions\": \"12\""));
+            expectBadRequest(VALID.replace("\"STUDY\"", "\"TEAM\""));
+            verifyNoInteractions(groupCommandService);
         }
     }
 
