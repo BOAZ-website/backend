@@ -7,6 +7,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
@@ -21,13 +22,17 @@ import java.time.LocalDateTime;
  * {@code member_enrollment.member_id → admin.member_id}로 찾으며, 계정이 없는 그룹장도 있을 수 있다.
  *
  * <p>교체하면 기존 행을 {@link #revoke(LocalDateTime)}하고 새 행을 넣는다. {@link #revokedAt}이 NULL인 행이
- * 현재 그룹장이고, 그룹당 1명은 생성 컬럼 {@code current_group_id}의 UNIQUE가 막는다(매핑하지 않음).
+ * 현재 그룹장이고, 그룹당 1명은 생성 컬럼 {@link #currentGroupId}의 UNIQUE가 막는다. V2.5.5 주석은 "엔티티에
+ * 매핑하지 않는다"고 적었지만, local 프로필에도 같은 UNIQUE가 생기도록 출결-04(#282)에서 생성식과 함께 읽기 전용으로 매핑했다.
  * 두 FK는 {@link #activitySeasonId}를 같이 쓰는 복합 FK라, 등록과 그룹이 같은 반기여야 저장된다.
  */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "admin_group_leader")
+@Table(name = "admin_group_leader", uniqueConstraints = {
+        // V2.5.5와 같은 이름. 해임된 행은 current_group_id가 NULL이라 빠진다.
+        @UniqueConstraint(name = "uk_current_group_leader", columnNames = "current_group_id")
+})
 public class AdminGroupLeader extends BaseEntity {
 
     @Id
@@ -50,6 +55,11 @@ public class AdminGroupLeader extends BaseEntity {
     private LocalDateTime assignedAt;
 
     private LocalDateTime revokedAt;
+
+    /** DB가 만드는 생성 컬럼. 생성식은 {@code V2.5.5}와 같다. 현재 그룹장이면 {@link #groupId}, 해임됐으면 NULL. */
+    @Column(insertable = false, updatable = false,
+            columnDefinition = "bigint GENERATED ALWAYS AS (IF(`revoked_at` IS NULL, `group_id`, NULL)) STORED")
+    private Long currentGroupId;
 
     @Builder
     public AdminGroupLeader(Long groupId, Long enrollmentId, Long activitySeasonId, LocalDateTime assignedAt) {

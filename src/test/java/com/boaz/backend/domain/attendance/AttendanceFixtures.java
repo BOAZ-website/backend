@@ -6,6 +6,7 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.ScoreRule;
 import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
@@ -230,6 +231,14 @@ public class AttendanceFixtures {
                 .groupId(group.getId()).enrollmentId(enrollment.getId())
                 .activitySeasonId(group.getActivitySeasonId())
                 .assignedAt(LocalDateTime.now())
+                .build());
+    }
+
+    /** 반기는 그룹의 반기로 넣는다. 등록이 다른 반기면 복합 FK가 막는다. */
+    public GroupMembership addMember(ActivityGroup group, MemberEnrollment enrollment) {
+        return em.persistFlushFind(GroupMembership.builder()
+                .groupId(group.getId()).enrollmentId(enrollment.getId())
+                .activitySeasonId(group.getActivitySeasonId())
                 .build());
     }
 

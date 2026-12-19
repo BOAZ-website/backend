@@ -14,13 +14,21 @@ import java.time.LocalDateTime;
  * 그룹(ADV 팀·멘멘·일반 스터디)({@code V2.5.4__create_activity_group.sql}).
  *
  * <p>ADV 팀은 반기 단위라 {@link #seasonPeriodId}가 NULL이고, 스터디는 방학·학기 중 한 기간에 속한다.
- * 종류별 필수 칸은 DB CHECK가 막는다. 생성 컬럼 {@code period_key}·{@code live_name}은 이름 UNIQUE용이라
- * 매핑하지 않는다. ERD에 생성·수정 시각이 없어 {@code BaseEntity}를 상속하지 않는다.
+ * 종류별 필수 칸은 DB CHECK가 막는다. 생성 컬럼 {@link #periodKey}·{@link #liveName}은 이름 UNIQUE용이고 DB가 만들어
+ * 읽기만 한다. V2.5.4 주석은 "엔티티에 매핑하지 않는다"고 적었지만, local 프로필(Flyway 없이 Hibernate가 테이블을 만듦)에도
+ * 같은 UNIQUE가 생기도록 출결-04(#282)에서 생성식과 함께 매핑했다. ERD에 생성·수정 시각이 없어 {@code BaseEntity}를
+ * 상속하지 않는다.
  */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "activity_group")
+@Table(name = "activity_group", uniqueConstraints = {
+        // V2.5.4와 같은 이름·컬럼 순서. 살아 있는 그룹끼리만 같은 반기·종류·기간 안에서 이름이 겹치지 않는다.
+        @UniqueConstraint(name = "uk_activity_group_live_name",
+                columnNames = {"activity_season_id", "group_type", "period_key", "live_name"}),
+        // group_membership·admin_group_leader의 복합 FK 대상.
+        @UniqueConstraint(name = "uk_activity_group_id_season", columnNames = {"id", "activity_season_id"})
+})
 public class ActivityGroup {
 
     public enum GroupType {
@@ -68,6 +76,16 @@ public class ActivityGroup {
     private Long version;
 
     private LocalDateTime deletedAt;
+
+    /** DB가 만드는 생성 컬럼. 생성식은 {@code V2.5.4}와 같다. ADV 팀의 NULL 기간을 0으로 바꿔 이름 UNIQUE에서 비교한다. */
+    @Column(insertable = false, updatable = false,
+            columnDefinition = "bigint GENERATED ALWAYS AS (IFNULL(`season_period_id`, 0)) STORED")
+    private Long periodKey;
+
+    /** DB가 만드는 생성 컬럼. 생성식은 {@code V2.5.4}와 같다. 삭제한 그룹은 NULL이라 이름을 다시 쓸 수 있다. */
+    @Column(insertable = false, updatable = false,
+            columnDefinition = "varchar(100) GENERATED ALWAYS AS (IF(`deleted_at` IS NULL, `name`, NULL)) STORED")
+    private String liveName;
 
     @Builder
     public ActivityGroup(Long activitySeasonId, Long seasonPeriodId, GroupType groupType, StudyKind studyKind,
