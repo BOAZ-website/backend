@@ -29,7 +29,8 @@ public record RosterResponse(
             @Schema(description = "병행 부문. 병행하지 않으면 null", nullable = true) Track parallelTrack,
             @Schema(description = "병행 수료 여부. 병행하지 않으면 null", nullable = true) Boolean isParallelCompleted,
             @Schema(description = "비고", nullable = true) String note,
-            @Schema(description = "소속 그룹. 그룹 구성원 테이블이 아직 없어 지금은 항상 빈 배열") List<Group> groups,
+            @Schema(description = "소속 그룹. 없으면 빈 배열. 삭제한 그룹 제외, group_type(ADV_TEAM → STUDY) → name 순")
+            List<Group> groups,
             @Schema(description = "등록 취소 행인지") boolean isCancelled,
             @Schema(description = "동시 수정 값. ATT-21에 보낸다", example = "0") Long version
     ) {

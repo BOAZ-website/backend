@@ -6,6 +6,7 @@ import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterCountResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.service.RosterCommandService;
 import com.boaz.backend.domain.attendance.service.RosterQueryService;
@@ -147,6 +148,28 @@ class SeasonEnrollmentControllerTest {
             mockMvc.perform(get(ROSTER).with(authentication(auth())))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.error_code").value("SEASON_NOT_FOUND"));
+        }
+
+        @Test
+        @DisplayName("TC-011 소속 그룹 groups[]를 group_id·name·group_type·study_kind(ADV 팀이면 null) snake_case로 돌려준다")
+        void groups() throws Exception {
+            RosterResponse.Enrollment enrollment = new RosterResponse.Enrollment(201L, 1L, "김민수", null, 28,
+                    Track.ENGINEERING, Member.Status.ACTIVE, SeasonRole.ADV, true, null, null, null,
+                    List.of(new RosterResponse.Group(20L, "ADV 1팀", ActivityGroup.GroupType.ADV_TEAM, null),
+                            new RosterResponse.Group(21L, "멘멘 스터디 A", ActivityGroup.GroupType.STUDY,
+                                    ActivityGroup.StudyKind.MENMEN)),
+                    false, 0L);
+            when(rosterQueryService.getRoster(eq(1L), any()))
+                    .thenReturn(new RosterResponse(List.of(), 1, List.of(enrollment)));
+
+            mockMvc.perform(get(ROSTER).with(authentication(auth())))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.enrollments[0].groups[0].group_id").value(20))
+                    .andExpect(jsonPath("$.data.enrollments[0].groups[0].name").value("ADV 1팀"))
+                    .andExpect(jsonPath("$.data.enrollments[0].groups[0].group_type").value("ADV_TEAM"))
+                    .andExpect(jsonPath("$.data.enrollments[0].groups[0].study_kind").value(nullValue()))
+                    .andExpect(jsonPath("$.data.enrollments[0].groups[1].group_type").value("STUDY"))
+                    .andExpect(jsonPath("$.data.enrollments[0].groups[1].study_kind").value("MENMEN"));
         }
     }
 

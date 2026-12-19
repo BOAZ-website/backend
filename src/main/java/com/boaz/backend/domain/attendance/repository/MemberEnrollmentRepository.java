@@ -139,9 +139,10 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
     List<Long> findExistingIds(@Param("ids") Collection<Long> ids);
 
     /**
-     * 출결 기록 쓰기가 셀의 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 취소 여부와 반기를 읽는다.
-     * 같은 등록의 기록 쓰기끼리는 서로 막지 않고, 등록 수정·취소(ATT-21·22)의 {@code FOR UPDATE}와만 순서가 정해진다.
-     * 있는 id만 넘긴다({@link #findExistingIds}). 기본 키 오름차순으로 잠근다.
+     * 출결 기록 쓰기·그룹장 교체(ATT-31)가 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 취소 여부와 반기를
+     * 읽는다. 공유 잠금끼리는 서로 막지 않고, 등록을 배타 잠금하는 쪽(재참여 ATT-19, 수정·취소
+     * ATT-21·22, 그룹 생성·배정 ATT-26·29)과만 순서가 정해진다. 기본 키 오름차순으로 잠근다. REPEATABLE READ인 출결 기록
+     * 쓰기는 있는 id만 넘긴다({@link #findExistingIds}). READ COMMITTED인 그룹 쓰기는 없는 id에 갭 잠금이 걸리지 않는다.
      */
     @Query(value = "SELECT id, activity_season_id AS activitySeasonId, deleted_at IS NOT NULL AS cancelledFlag"
             + " FROM member_enrollment WHERE id IN (:ids) ORDER BY id FOR SHARE", nativeQuery = true)

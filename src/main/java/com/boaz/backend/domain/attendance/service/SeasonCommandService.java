@@ -19,6 +19,7 @@ import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.domain.attendance.repository.ActivitySeasonRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
+import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonBaseWeekdayRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonPeriodRepository;
@@ -95,6 +96,7 @@ public class SeasonCommandService {
     private final AttendanceSessionRepository sessionRepository;
     private final ActivityGroupRepository groupRepository;
     private final AdminGroupLeaderRepository groupLeaderRepository;
+    private final GroupMembershipRepository membershipRepository;
     private final SeasonWriteGuard seasonWriteGuard;
     private final SeasonQueryService seasonQueryService;
     private final ScoreRuleSetValidator scoreRuleSetValidator;
@@ -445,7 +447,7 @@ public class SeasonCommandService {
     // ── ATT-83 ──────────────────────────────────────────────────────
 
     /**
-     * DRAFT 반기와 딸린 기간·주차·BASE 요일·명단·그룹·그룹장 이력을 한 트랜잭션에서 물리 삭제한다. 수정(ATT-04)이 기수를
+     * DRAFT 반기와 딸린 기간·주차·BASE 요일·명단·그룹·그룹 구성원·그룹장 이력을 한 트랜잭션에서 물리 삭제한다. 수정(ATT-04)이 기수를
      * 바꾸지 않으므로, 잘못 확정한 반기는 지우고 다시 확정한다.
      *
      * <p><b>READ COMMITTED로 실행한다.</b> 반기를 잠그기 전에 존재를 일반 읽기로 확인한다(없는 키에 잠금 읽기를 하지
@@ -456,10 +458,10 @@ public class SeasonCommandService {
      * <p>반기에 쓰는 경로(명단·그룹·그룹장·출석부·출결 기록 쓰기, 설정 수정·휴강 변경·활성화)는 모두 반기 행을 먼저
      * 잠근다. 그래서 배타 잠금을 얻은 뒤에는 이 반기에 커밋되지 않은 딸린 행이 없고 새로 생기지도 않으며, FK 자식부터
      * (전역 잠금 순서의 역순으로) 지워도 순환 대기가 없다. 알려진 대기: 행을 지울 때 FK 검사가 자식 표 인덱스(명단·기간·
-     * 주차·BASE 요일·그룹·출석부·출결 기록·그룹장)를 잠금 읽기해, 같은 인덱스 범위에 넣는 다른 반기의 쓰기(확정, 명단
+     * 주차·BASE 요일·그룹·그룹 구성원·출석부·출결 기록·그룹장)를 잠금 읽기해, 같은 인덱스 범위에 넣는 다른 반기의 쓰기(확정, 명단
      * 추가, 출석부·기록 저장 등)가 이 삭제가 커밋할 때까지 기다릴 수 있다(교착 아님).
      *
-     * <p>아직 없는 표(그룹 구성원, 행사, 출결 제출)는 지우지 않는다. 방어 검사가 놓친 참조가 남으면 FK 위반을 409
+     * <p>아직 없는 표(행사, 출결 제출)는 지우지 않는다. 방어 검사가 놓친 참조가 남으면 FK 위반을 409
      * {@code SEASON_NOT_DELETABLE}로 바꾸고 모두 롤백한다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -472,6 +474,7 @@ public class SeasonCommandService {
             List<Long> groupIds = groupRepository.findIdsBySeasonId(seasonId);
             if (!groupIds.isEmpty()) {
                 groupLeaderRepository.deleteByGroupIdIn(groupIds);
+                membershipRepository.deleteByGroupIdIn(groupIds);
             }
             groupRepository.deleteBySeasonId(seasonId);
             enrollmentRepository.deleteBySeasonId(seasonId);

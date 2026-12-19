@@ -2,6 +2,7 @@ package com.boaz.backend.domain.attendance.integration;
 
 import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.attendance.SeasonRequests;
+import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
@@ -17,6 +18,7 @@ import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
+import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
@@ -97,6 +99,7 @@ class GroupConcurrencyTest extends TestcontainersBase {
     @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
     @MockitoSpyBean ActivityGroupRepository groupRepository;
     @MockitoSpyBean AdminGroupLeaderRepository leaderRepository;
+    @MockitoSpyBean GroupMembershipRepository membershipRepository;
     @Autowired AttendanceSessionRepository sessionRepository;
     @Autowired AttendanceRecordRepository recordRepository;
 
@@ -292,6 +295,30 @@ class GroupConcurrencyTest extends TestcontainersBase {
                     "SELECT version FROM member_enrollment WHERE id = ?", Long.class, enrollmentId));
             return null;
         };
+    }
+
+    private Long enrollmentVersion(Long enrollmentId) {
+        return jdbc.queryForObject("SELECT version FROM member_enrollment WHERE id = ?", Long.class, enrollmentId);
+    }
+
+    private Callable<GroupDetailResponse> updateEnrollment(Long enrollmentId, String field, Object value) {
+        return () -> {
+            EnrollmentUpdateRequest request = new EnrollmentUpdateRequest();
+            ReflectionTestUtils.setField(request, "version", enrollmentVersion(enrollmentId));
+            ReflectionTestUtils.setField(request, field, JsonNullable.of(value));
+            rosterService.updateEnrollment(enrollmentId, request);
+            return null;
+        };
+    }
+
+    /** 방학 기간의 엔지니어링 멘멘(구성원은 {@link #enroll}로 만든 엔지니어링 회원). */
+    private GroupCreateRequest menmen(String name, Long leader, Long... members) {
+        GroupCreateRequest request = advTeam(name, leader, members);
+        ReflectionTestUtils.setField(request, "groupType", ActivityGroup.GroupType.STUDY);
+        ReflectionTestUtils.setField(request, "studyKind", ActivityGroup.StudyKind.MENMEN);
+        ReflectionTestUtils.setField(request, "seasonPeriodId", vacationId);
+        ReflectionTestUtils.setField(request, "plannedSessions", 7);
+        return request;
     }
 
     private List<Long> currentLeadersOf(Long groupId) {
@@ -810,5 +837,183 @@ class GroupConcurrencyTest extends TestcontainersBase {
         assertThat(currentLeadersOf(groupId)).containsExactly(leader);
         assertThat(count("SELECT COUNT(*) FROM admin_group_leader WHERE group_id = ?", groupId)).isEqualTo(1);
         assertThat(versionOf(groupId)).isZero();
+    }
+
+    // ── ATT-21·22·30·83 소속 ─────────────────────────────────────────
+
+    @Test
+    @DisplayName("ATT-21 TC-015 멘멘 배정과 menmen_joined=false 수정이 같은 등록에 오면 등록 잠금 순서대로 처리한다. 배정이 먼저면 "
+            + "수정은 소속을 보고 ENROLLMENT_IN_USE, 수정이 먼저면 배정은 성공한다(배정 조건에 menmen_joined 없음)")
+    void menmenAssignAndLeave() throws Exception {
+        Long groupId = groupService.create(seasonId, menmen("멘멘 A", enroll("그룹장A"), enroll("구성원0"))).id();
+        Long first = enroll("구성원1");
+        Long second = enroll("구성원2");
+
+        CountDownLatch assignLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, assignLocked)).when(enrollmentRepository)
+                .lockForUpdateByIdIn(any());
+        List<Outcome> assignFirst = runConcurrently(assign(groupId, first),
+                after(assignLocked, updateEnrollment(first, "menmenJoined", false)));
+
+        CountDownLatch updateLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, updateLocked)).when(enrollmentRepository)
+                .findByIdForUpdate(anyLong());
+        List<Outcome> updateFirst = runConcurrently(updateEnrollment(second, "menmenJoined", false),
+                after(updateLocked, assign(groupId, second)));
+
+        assertThat(assignFirst.get(0).error()).isNull();
+        assertThat(assignFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        assertThat(updateFirst).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(membersOf(groupId)).contains(first, second);
+        assertThat(count("SELECT COUNT(*) FROM member_enrollment WHERE id = ? AND menmen_joined = FALSE", second))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ATT-21 TC-016 ADV 팀 배정과 구분 변경(ADV→BASE)이 같은 등록에 오면 등록 잠금 순서대로 처리한다. 배정이 먼저면 "
+            + "수정은 ENROLLMENT_IN_USE, 수정이 먼저면 배정은 성공한다(배정 조건에 season_role 없음)")
+    void advAssignAndRoleChange() throws Exception {
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long first = enroll("구성원1");
+        Long second = enroll("구성원2");
+
+        CountDownLatch assignLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, assignLocked)).when(enrollmentRepository)
+                .lockForUpdateByIdIn(any());
+        List<Outcome> assignFirst = runConcurrently(assign(groupId, first),
+                after(assignLocked, updateEnrollment(first, "seasonRole", SeasonRole.BASE)));
+
+        CountDownLatch updateLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, updateLocked)).when(enrollmentRepository)
+                .findByIdForUpdate(anyLong());
+        List<Outcome> updateFirst = runConcurrently(updateEnrollment(second, "seasonRole", SeasonRole.BASE),
+                after(updateLocked, assign(groupId, second)));
+
+        assertThat(assignFirst.get(0).error()).isNull();
+        assertThat(assignFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        assertThat(updateFirst).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(membersOf(groupId)).containsExactly(first, second);
+    }
+
+    @Test
+    @DisplayName("ATT-21 TC-017 새 ADV 팀 생성(구성원 e)과 e의 구분 변경이 동시에 오면 등록 잠금 순서대로 처리한다. 생성이 먼저 "
+            + "커밋하면 수정은 새 팀 소속을 보고 ENROLLMENT_IN_USE, 수정이 먼저면 생성은 성공한다")
+    void createAndRoleChange() throws Exception {
+        Long first = enroll("구성원1");
+        Long second = enroll("구성원2");
+        Long leaderA = enroll("그룹장A");
+        Long leaderB = enroll("그룹장B");
+
+        CountDownLatch createLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, createLocked)).when(enrollmentRepository)
+                .lockForUpdateByIdIn(any());
+        List<Outcome> createFirst = runConcurrently(() -> groupService.create(seasonId, advTeam("ADV 1팀", leaderA,
+                first)), after(createLocked, updateEnrollment(first, "seasonRole", SeasonRole.BASE)));
+
+        CountDownLatch updateLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, updateLocked)).when(enrollmentRepository)
+                .findByIdForUpdate(anyLong());
+        List<Outcome> updateFirst = runConcurrently(updateEnrollment(second, "seasonRole", SeasonRole.BASE),
+                after(updateLocked, () -> groupService.create(seasonId, advTeam("ADV 2팀", leaderB, second))));
+
+        assertThat(createFirst.get(0).error()).isNull();
+        assertThat(createFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        assertThat(updateFirst).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id IN (?, ?)", first, second))
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("ATT-22 TC-014 배정과 같은 등록 취소가 동시에 오면 등록 잠금 순서대로 처리한다. 배정이 먼저면 취소는 기다렸다가 "
+            + "소속을 지우고 성공, 취소가 먼저면 배정은 ENROLLMENT_NOT_FOUND")
+    void assignAndCancel() throws Exception {
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long first = enroll("구성원1");
+        Long second = enroll("구성원2");
+
+        CountDownLatch assignLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, assignLocked)).when(enrollmentRepository)
+                .lockForUpdateByIdIn(any());
+        List<Outcome> assignFirst = runConcurrently(assign(groupId, first), after(assignLocked, cancel(first)));
+
+        CountDownLatch cancelLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, cancelLocked)).when(enrollmentRepository)
+                .findByIdForUpdate(anyLong());
+        List<Outcome> cancelFirst = runConcurrently(cancel(second), after(cancelLocked, assign(groupId, second)));
+
+        assertThat(assignFirst).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(cancelFirst.get(0).error()).isNull();
+        assertThat(cancelFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_NOT_FOUND);
+        assertThat(isCancelled(first)).isTrue();
+        assertThat(isCancelled(second)).isTrue();
+        assertThat(membersOf(groupId)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ATT-22 TC-015 서로 다른 등록의 취소(e1)와 그룹 생성(그룹장 e2, 구성원 e3)이 겹쳐도 교착 없이 둘 다 성공한다"
+            + "(스모크 확인): 생성이 소속을 넣고 그룹장을 넣기 전에 멈춘 동안, 취소가 기다림 없이 소속 DELETE와 그룹장 이력 "
+            + "확인을 마친다")
+    void cancelAndCreateDisjoint() throws Exception {
+        Long cancelled = enroll("취소할회원");
+        Long leader = enroll("그룹장A");
+        Long member = enroll("구성원1");
+        CountDownLatch inserted = new CountDownLatch(1);
+        CountDownLatch checked = new CountDownLatch(1);
+        AtomicBoolean cancelRanWhileCreateHeld = new AtomicBoolean();
+        Answer<?> realMembership = mockingDetails(membershipRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(inv -> {
+            Object result = realMembership.answer(inv);
+            inserted.countDown();
+            cancelRanWhileCreateHeld.set(checked.await(10, TimeUnit.SECONDS));
+            return result;
+        }).when(membershipRepository).saveAllAndFlush(any());
+        Answer<?> realLeader = mockingDetails(leaderRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(inv -> {
+            Object result = realLeader.answer(inv);
+            checked.countDown();
+            return result;
+        }).when(leaderRepository).lockAnyByEnrollmentForShare(anyLong());
+
+        List<Outcome> outcomes = runConcurrently(
+                () -> groupService.create(seasonId, advTeam("ADV 1팀", leader, member)),
+                after(inserted, cancel(cancelled)));
+
+        assertThat(cancelRanWhileCreateHeld).isTrue();
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(isCancelled(cancelled)).isTrue();
+        assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id = ?", member)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ATT-22 TC-016 [예외] 그룹장 이력 때문에 409로 끝난 취소는 먼저 지운 소속도 롤백한다")
+    void cancelRollsBackMembershipDelete() {
+        Long enrollment = enroll("그룹장A");
+        groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장B"), enrollment));
+        groupService.create(seasonId, advTeam("ADV 2팀", enrollment));
+
+        assertThatThrownBy(() -> cancel(enrollment).call()).isInstanceOfSatisfying(CustomException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE));
+
+        assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id = ?", enrollment)).isEqualTo(1);
+        assertThat(isCancelled(enrollment)).isFalse();
+    }
+
+    @Test
+    @DisplayName("ATT-83 TC-013 소속을 넣는 배정이 커밋하기 전에 반기 삭제가 오면, 삭제는 기다렸다가 새 소속까지 모두 지운다")
+    void deleteWaitsForAssign() throws Exception {
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long member = enroll("구성원1");
+        CountDownLatch inserted = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(membershipRepository, inserted)).when(membershipRepository).saveAndFlush(any());
+
+        List<Outcome> outcomes = runConcurrently(assign(groupId, member), after(inserted, () -> {
+            seasonService.delete(seasonId);
+            return null;
+        }));
+
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(count("SELECT COUNT(*) FROM group_membership WHERE activity_season_id = ?", seasonId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM activity_group WHERE activity_season_id = ?", seasonId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM activity_season WHERE id = ?", seasonId)).isZero();
     }
 }

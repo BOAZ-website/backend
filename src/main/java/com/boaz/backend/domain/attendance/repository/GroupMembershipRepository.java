@@ -79,6 +79,43 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
     @Query("DELETE FROM GroupMembership gm WHERE gm.groupId = :groupId AND gm.enrollmentId = :enrollmentId")
     int deleteMember(@Param("groupId") Long groupId, @Param("enrollmentId") Long enrollmentId);
 
+    /**
+     * 등록 취소(ATT-22)가 그 등록의 소속을 모두 지운다. 지운 행 수를 돌려준다. 호출하는 쪽은 등록 행을 먼저 배타 잠금하고,
+     * 그룹장 이력 확인(잠금 읽기)보다 먼저 부른다(이유는 {@code RosterCommandService.cancelEnrollment}).
+     */
+    @Modifying
+    @Query("DELETE FROM GroupMembership gm WHERE gm.enrollmentId = :enrollmentId")
+    int deleteByEnrollmentId(@Param("enrollmentId") Long enrollmentId);
+
+    /** 반기 삭제(ATT-83)가 그 반기 그룹들(삭제 표시한 그룹 포함)의 소속을 지운다. 호출하는 쪽은 반기를 배타 잠금한다. */
+    @Modifying
+    @Query("DELETE FROM GroupMembership gm WHERE gm.groupId IN :groupIds")
+    int deleteByGroupIdIn(@Param("groupIds") Collection<Long> groupIds);
+
+    /**
+     * 등록들이 속한 살아 있는 그룹(ATT-18 {@code groups[]}). 정렬은 호출하는 쪽이 한다. 삭제 표시한 그룹은 뺀다.
+     */
+    @Query("""
+            SELECT gm.enrollmentId AS enrollmentId, g.id AS groupId, g.name AS name, g.groupType AS groupType,
+                   g.studyKind AS studyKind
+            FROM GroupMembership gm
+            JOIN ActivityGroup g ON g.id = gm.groupId AND g.deletedAt IS NULL
+            WHERE gm.enrollmentId IN :enrollmentIds
+            """)
+    List<EnrollmentGroup> findLiveGroupsOf(@Param("enrollmentIds") Collection<Long> enrollmentIds);
+
+    interface EnrollmentGroup {
+        Long getEnrollmentId();
+
+        Long getGroupId();
+
+        String getName();
+
+        ActivityGroup.GroupType getGroupType();
+
+        ActivityGroup.StudyKind getStudyKind();
+    }
+
     /** 그룹 구성원과 회원 이름·기수·구분(ATT-25). 정렬은 호출하는 쪽이 한다. */
     @Query("""
             SELECT gm.id AS membershipId, e.id AS enrollmentId, m.id AS memberId, m.name AS name,
