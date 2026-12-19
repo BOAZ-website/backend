@@ -105,9 +105,12 @@ public interface AdminGroupLeaderRepository extends JpaRepository<AdminGroupLead
             nativeQuery = true)
     List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
 
-    /** 그룹의 현재 그룹장 행을 배타 잠금한다(ATT-28 해임). 호출하는 쪽은 그룹 행을 먼저 배타 잠금한다. */
+    /**
+     * 그룹의 현재 그룹장 행을 배타 잠금한다(ATT-28 해임). {@code uk_current_group_leader} 등호로 찾아 그 행만 잠근다.
+     * 호출하는 쪽은 그룹 행을 먼저 배타 잠금한다.
+     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT l FROM AdminGroupLeader l WHERE l.groupId = :groupId AND l.revokedAt IS NULL")
+    @Query("SELECT l FROM AdminGroupLeader l WHERE l.currentGroupId = :groupId")
     Optional<AdminGroupLeader> lockCurrentByGroupId(@Param("groupId") Long groupId);
 
     /**
