@@ -9,6 +9,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 /**
  * 그룹(ADV 팀·멘멘·일반 스터디)({@code V2.5.4__create_activity_group.sql}).
@@ -39,6 +40,41 @@ public class ActivityGroup {
     public enum StudyKind {
         @Schema(description = "멘멘 스터디") MENMEN,
         @Schema(description = "일반 스터디") GENERAL
+    }
+
+    /**
+     * 종류·스터디 종류 조합으로 정해지는 그룹 유형. 기간·계획 회차·부문 필수 여부와 "반기당 하나" 규칙이 유형마다 다르다.
+     * 판정은 그룹 생성 서비스가 이 값으로 한다. 서비스 규칙은 DB CHECK를 포함하고 더 엄격하다(ADV 팀의 스터디 종류·계획
+     * 회차도 거부). "반기당 하나"는 DB 제약이 없어 서비스만 검사한다.
+     */
+    public enum Kind {
+        ADV_TEAM, MENMEN, GENERAL;
+
+        /** ADV 팀에 스터디 종류가 있거나 스터디에 스터디 종류가 없으면 빈 값. */
+        public static Optional<Kind> of(GroupType groupType, StudyKind studyKind) {
+            if (groupType == GroupType.ADV_TEAM) {
+                return studyKind == null ? Optional.of(ADV_TEAM) : Optional.empty();
+            }
+            if (groupType == GroupType.STUDY && studyKind != null) {
+                return Optional.of(studyKind == StudyKind.MENMEN ? MENMEN : GENERAL);
+            }
+            return Optional.empty();
+        }
+
+        /** 스터디는 기간·계획 회차가 필수이고, ADV 팀은 둘 다 없다. */
+        public boolean isStudy() {
+            return this != ADV_TEAM;
+        }
+
+        /** ADV 팀·멘멘은 부문이 필수이고, 일반 스터디는 부문이 없다. */
+        public boolean requiresTrack() {
+            return this != GENERAL;
+        }
+
+        /** ADV 팀·멘멘은 한 회원이 반기에 이 유형 그룹 하나에만 속한다. 일반 스터디는 여러 개에 속할 수 있다. */
+        public boolean isExclusive() {
+            return this != GENERAL;
+        }
     }
 
     /** 방학 스터디 계획 회차 하한(ATT-26·32). */

@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.repository;
 
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -24,6 +25,45 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
         Long getGroupId();
 
         Long getMemberCount();
+    }
+
+    /**
+     * 등록들이 이미 속한 같은 유형(ADV 팀 또는 멘멘)의 살아 있는 그룹 소속. 등록 id 오름차순. 그룹 생성(ATT-26)이
+     * 등록을 배타 잠금한 뒤 READ COMMITTED 일반 읽기로 부른다.
+     */
+    default List<MembershipOwner> findSameKind(Collection<Long> enrollmentIds, ActivityGroup.Kind kind) {
+        return switch (kind) {
+            case ADV_TEAM -> findInLiveGroups(enrollmentIds, ActivityGroup.GroupType.ADV_TEAM, null);
+            case MENMEN -> findInLiveGroups(enrollmentIds, ActivityGroup.GroupType.STUDY, ActivityGroup.StudyKind.MENMEN);
+            case GENERAL -> throw new IllegalArgumentException("일반 스터디는 여러 그룹에 속할 수 있다");
+        };
+    }
+
+    @Query("""
+            SELECT gm.enrollmentId AS enrollmentId, m.name AS name, m.nameSuffix AS nameSuffix
+            FROM GroupMembership gm
+            JOIN ActivityGroup g ON g.id = gm.groupId AND g.deletedAt IS NULL
+            JOIN MemberEnrollment e ON e.id = gm.enrollmentId
+            JOIN Member m ON m.id = e.memberId
+            WHERE gm.enrollmentId IN :enrollmentIds AND g.groupType = :groupType
+              AND (:studyKind IS NULL OR g.studyKind = :studyKind)
+            ORDER BY gm.enrollmentId
+            """)
+    List<MembershipOwner> findInLiveGroups(@Param("enrollmentIds") Collection<Long> enrollmentIds,
+                                           @Param("groupType") ActivityGroup.GroupType groupType,
+                                           @Param("studyKind") ActivityGroup.StudyKind studyKind);
+
+    interface MembershipOwner {
+        Long getEnrollmentId();
+
+        String getName();
+
+        String getNameSuffix();
+
+        /** 명단(ATT-18)과 같은 표기: 이름 뒤에 동명이인 표시. */
+        default String displayName() {
+            return getNameSuffix() == null ? getName() : getName() + getNameSuffix();
+        }
     }
 
     /** 그룹 구성원과 회원 이름·기수·구분(ATT-25). 정렬은 호출하는 쪽이 한다. */

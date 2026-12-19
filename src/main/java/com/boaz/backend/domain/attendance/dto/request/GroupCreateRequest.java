@@ -1,0 +1,73 @@
+package com.boaz.backend.domain.attendance.dto.request;
+
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.global.common.BaseRequest;
+import com.boaz.backend.global.common.enums.Track;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import lombok.Getter;
+
+import java.util.List;
+
+/**
+ * 그룹 생성(ATT-26). 종류별 필수·금지 칸, 계획 회차, 스터디 인원은 서비스가 판정한다. 기간을 읽어야 판정되는 것이 섞여 있어
+ * 한 곳에서 명세 순서대로 보기 위해서다.
+ */
+@Getter
+public class GroupCreateRequest extends BaseRequest {
+
+    @NotNull(message = "group_type은 필수입니다.")
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "그룹 종류", example = "STUDY")
+    private ActivityGroup.GroupType groupType;
+
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "스터디 종류. STUDY면 필수, ADV 팀은 보내지 않음", nullable = true, example = "GENERAL")
+    private ActivityGroup.StudyKind studyKind;
+
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "스터디 기간 id. STUDY면 필수, ADV 팀은 보내지 않음", nullable = true, example = "11")
+    private Long seasonPeriodId;
+
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "ADV 팀·멘멘이면 필수, 일반 스터디는 보내지 않음", nullable = true,
+            allowableValues = {"ANALYSIS", "VISUALIZATION", "ENGINEERING"})
+    private Track track;
+
+    @NotNull(message = "name은 필수입니다.")
+    @Pattern(regexp = EnrollmentCreateRequest.NOT_BLANK_IF_PRESENT, message = "name은 빈 문자열일 수 없습니다.")
+    @Size(max = 50, message = "name은 50자 이하여야 합니다.")
+    @Schema(description = "그룹 이름. 1~50자", example = "SQL 심화 스터디")
+    private String name;
+
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "STUDY면 필수. 방학 7 이상, 학기 10 이상, 상한 없음. ADV 팀은 보내지 않음", nullable = true,
+            example = "12")
+    private Integer plannedSessions;
+
+    @NotNull(message = "leader_enrollment_id는 필수입니다.")
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "그룹장 등록 id. 구성원이 아니어도 됨", example = "204")
+    private Long leaderEnrollmentId;
+
+    @JsonDeserialize(contentUsing = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "구성원 등록 id. STUDY는 그룹장을 포함한 서로 다른 등록이 2명 이상. ADV 팀은 생략·[] 가능. 중복 불가",
+            nullable = true, example = "[203, 204]")
+    private List<@NotNull(message = "member_enrollment_ids에 null 항목을 넣을 수 없습니다.") Long> memberEnrollmentIds;
+
+    /** 생략·null이면 빈 목록. */
+    public List<Long> memberEnrollmentIdsOrEmpty() {
+        return memberEnrollmentIds == null ? List.of() : memberEnrollmentIds;
+    }
+
+    @AssertTrue(message = "member_enrollment_ids에 같은 등록을 두 번 넣을 수 없습니다.")
+    @Schema(hidden = true)
+    private boolean isMemberEnrollmentIdsDistinct() {
+        return memberEnrollmentIds == null
+                || memberEnrollmentIds.stream().distinct().count() == memberEnrollmentIds.size();
+    }
+}
