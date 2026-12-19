@@ -22,6 +22,7 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.boaz.backend.support.CommittedRuleSet;
+import com.boaz.backend.support.ConcurrentTestThreads;
 import com.boaz.backend.support.TestcontainersBase;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
@@ -46,7 +47,6 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -78,6 +78,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     @MockitoSpyBean AttendanceRecordRepository recordRepository;
     @MockitoSpyBean AttendanceSessionRepository sessionRepository;
 
+    private final ConcurrentTestThreads threads = new ConcurrentTestThreads();
     private Long seasonId;
     private CommittedRuleSet ruleSet;
     private Long memberId;
@@ -150,7 +151,9 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws InterruptedException {
+        // 실패한 테스트가 멈춰 둔 요청이 잠금을 쥔 채 남지 않게, 행을 지우기 전에 스레드를 모두 끝낸다.
+        threads.close();
         // 이 테스트는 커밋을 실제로 내므로 만든 행을 직접 지운다(FK 역순).
         jdbc.update("DELETE h FROM attendance_record_history h JOIN attendance_session s ON s.id = h.session_id"
                 + " WHERE s.activity_season_id = ?", seasonId);
@@ -224,8 +227,12 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     }
 
     /**
-     * 다른 트랜잭션의 행 잠금을 기다리는 트랜잭션이 생길 때까지 기다린다. {@code INNODB_TRX}는 PROCESS 권한이 있어야
-     * 보여서, 컨테이너의 root 계정(비밀번호는 테스트 계정과 같다)으로 따로 연결해 본다.
+     * 다른 트랜잭션의 행 잠금을 기다리는 트랜잭션이 생길 때까지 기다린다. 잠금 대기는 다른 사용자의 것이라 테스트 계정으로는
+     * 보이지 않아, 컨테이너의 root 계정(비밀번호는 테스트 계정과 같다)으로 따로 연결해 본다.
+     *
+     * <p>{@code information_schema.INNODB_TRX}는 쓰지 않는다. 그 표는 캐시라 마지막으로 읽은 지 0.1초가 지나야
+     * 새로 채워지므로, 이렇게 짧은 간격으로 계속 읽으면 처음 읽은 내용에 머물러 대기를 놓친다.
+     * {@code performance_schema.data_lock_waits}는 읽을 때마다 지금의 잠금 대기를 보여 준다.
      */
     private static void awaitLockWait() throws SQLException, InterruptedException {
         try (Connection root = DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
@@ -233,7 +240,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while (System.nanoTime() < deadline) {
                 try (ResultSet rs = statement.executeQuery(
-                        "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'")) {
+                        "SELECT COUNT(*) FROM performance_schema.data_lock_waits")) {
                     rs.next();
                     if (rs.getInt(1) > 0) {
                         return;
@@ -251,7 +258,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         AttendanceSession session = baseSession(1);
         assertThat(writeCell(session, Status.LATE, null, null)).isEqualTo(Result.CREATED);
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
+        ExecutorService pool = threads.pool(1);
         List<CellResult> results;
         try {
             results = tx.execute(status -> {
@@ -296,11 +303,11 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     @DisplayName("TC-028 같은 출석부를 동시에 만듦 → 중복 키 예외 없이 한 행만 남고 두 요청이 같은 출석부를 받는다")
     void concurrentSessionCreate() throws Exception {
         CountDownLatch reached = new CountDownLatch(1);
-        CountDownLatch proceed = new CountDownLatch(1);
+        CountDownLatch proceed = threads.gate();
         doAnswer(pauseFirstCall(sessionRepository, reached, proceed))
                 .when(sessionRepository).findBySessionKey(any());
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
+        ExecutorService pool = threads.pool(1);
         try {
             Future<AttendanceSession> slow = pool.submit(() -> baseSession(2));
             assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
@@ -324,11 +331,11 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         assertThat(writeCell(session, Status.LATE, null, null)).isEqualTo(Result.CREATED);
 
         CountDownLatch reached = new CountDownLatch(1);
-        CountDownLatch proceed = new CountDownLatch(1);
+        CountDownLatch proceed = threads.gate();
         doAnswer(pauseFirstCall(recordRepository, reached, proceed))
                 .when(recordRepository).lockForUpdateByEnrollment(anyLong(), anyLong());
 
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+        ExecutorService pool = threads.pool(2);
         try {
             Future<CellResult> first = pool.submit(() -> writeOne(session, Status.PRESENT, 0L, "먼저 시작한 정정"));
             assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
@@ -358,11 +365,11 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         AttendanceSession session = baseSession(1);
 
         CountDownLatch reached = new CountDownLatch(1);
-        CountDownLatch proceed = new CountDownLatch(1);
+        CountDownLatch proceed = threads.gate();
         doAnswer(pauseFirstCall(recordRepository, reached, proceed))
                 .when(recordRepository).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
 
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+        ExecutorService pool = threads.pool(2);
         try {
             Future<CellResult> first = pool.submit(() -> writeOne(session, Status.PRESENT, null, null));
             assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
@@ -390,7 +397,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     void conflictOnFirstInputAfterStaleRead() {
         AttendanceSession session = baseSession(1);
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
+        ExecutorService pool = threads.pool(1);
         CellResult result;
         try {
             result = tx.execute(status -> {
@@ -427,12 +434,12 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
                 Cell.ofEnrollment(thirdEnrollmentId, Status.LATE, null, null, null));
 
         CountDownLatch reached = new CountDownLatch(1);
-        CountDownLatch proceed = new CountDownLatch(1);
+        CountDownLatch proceed = threads.gate();
         // 먼저 시작한 요청을 새 칸을 넣기 직전에 멈춘다. 빈 칸은 쓰는 칸을 다 처리한 뒤에 확인한다.
         doAnswer(pauseBeforeFirstCall(recordRepository, reached, proceed))
                 .when(recordRepository).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
 
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+        ExecutorService pool = threads.pool(2);
         try {
             Future<List<CellResult>> slow = pool.submit(
                     () -> recordService.write(session, WriteContext.direct(adminId), first));
@@ -459,7 +466,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     void conflictOnEmptyCellAfterStaleRead() {
         AttendanceSession session = baseSession(1);
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
+        ExecutorService pool = threads.pool(1);
         List<CellResult> results;
         try {
             results = tx.execute(status -> {
@@ -508,12 +515,12 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     void cancelCommitsFirst() throws Exception {
         AttendanceSession session = baseSession(1);
         CountDownLatch reached = new CountDownLatch(1);
-        CountDownLatch proceed = new CountDownLatch(1);
+        CountDownLatch proceed = threads.gate();
         // 취소는 등록을 FOR UPDATE로 잠근 뒤 기록 유무를 본다. 그 직후(등록 잠금을 쥔 채) 멈춘다.
         doAnswer(pauseFirstCall(recordRepository, reached, proceed))
                 .when(recordRepository).lockAnyByEnrollmentForShare(anyLong());
 
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+        ExecutorService pool = threads.pool(2);
         try {
             Future<?> cancel = pool.submit(() -> rosterService.cancelEnrollment(enrollmentId, 0L));
             assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
@@ -549,13 +556,13 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
     void saveCommitsFirst() throws Exception {
         AttendanceSession session = baseSession(1);
         CountDownLatch reached = new CountDownLatch(1);
-        CountDownLatch proceed = new CountDownLatch(1);
+        CountDownLatch proceed = threads.gate();
         // 저장은 반기·등록을 잠근 뒤 기록을 넣는다. 넣기 직전에 멈춘다. 넣은 뒤에 멈추면 기록 INSERT의 FK 검사가
         // 등록에 거는 공유 잠금만으로도 취소가 기다리므로, 등록 잠금이 없어도 통과하는 테스트가 된다.
         doAnswer(pauseBeforeFirstCall(recordRepository, reached, proceed))
                 .when(recordRepository).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
 
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+        ExecutorService pool = threads.pool(2);
         try {
             Future<CellResult> save = pool.submit(() -> writeOne(session, Status.PRESENT, null, null));
             assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();

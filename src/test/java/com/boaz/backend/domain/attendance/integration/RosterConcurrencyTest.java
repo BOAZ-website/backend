@@ -12,6 +12,7 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.boaz.backend.support.CommittedRuleSet;
+import com.boaz.backend.support.ConcurrentTestThreads;
 import com.boaz.backend.support.TestcontainersBase;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
@@ -36,7 +37,6 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
@@ -63,6 +63,7 @@ class RosterConcurrencyTest extends TestcontainersBase {
     @Autowired JdbcTemplate jdbc;
     @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
 
+    private final ConcurrentTestThreads threads = new ConcurrentTestThreads();
     private Long seasonId;
     private CommittedRuleSet ruleSet;
     private final List<Long> memberIds = new ArrayList<>();
@@ -71,6 +72,7 @@ class RosterConcurrencyTest extends TestcontainersBase {
     @BeforeEach
     void setUp() {
         barrier = new CyclicBarrier(2);
+        threads.onClose(barrier::reset);
         // 리포지토리는 JDK 프록시라 callRealMethod를 쓸 수 없다. 스파이의 기본 응답(원래 리포지토리에 위임)을 부른다.
         Answer<?> real = mockingDetails(enrollmentRepository).getMockCreationSettings().getDefaultAnswer();
         Answer<?> thenMeet = inv -> {
@@ -102,7 +104,9 @@ class RosterConcurrencyTest extends TestcontainersBase {
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws InterruptedException {
+        // 실패한 테스트가 멈춰 둔 요청이 잠금을 쥔 채 남지 않게, 행을 지우기 전에 스레드를 모두 끝낸다.
+        threads.close();
         // 이 테스트는 커밋을 실제로 내므로 만든 행을 직접 지운다(FK 역순).
         jdbc.update("DELETE FROM member_enrollment WHERE activity_season_id = ?", seasonId);
         jdbc.update("DELETE FROM member WHERE id IN (?, ?)", memberIds.get(0), memberIds.get(1));
@@ -120,7 +124,7 @@ class RosterConcurrencyTest extends TestcontainersBase {
     }
 
     private List<Outcome> runConcurrently(Runnable first, Runnable second) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+        ExecutorService pool = threads.pool(2);
         try {
             Future<Outcome> a = pool.submit(outcomeOf(first));
             Future<Outcome> b = pool.submit(outcomeOf(second));

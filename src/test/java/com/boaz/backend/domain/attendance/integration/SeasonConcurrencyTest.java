@@ -13,6 +13,7 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.boaz.backend.support.CommittedRuleSet;
+import com.boaz.backend.support.ConcurrentTestThreads;
 import com.boaz.backend.support.TestcontainersBase;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
@@ -33,7 +34,6 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
@@ -63,6 +63,7 @@ class SeasonConcurrencyTest extends TestcontainersBase {
     @MockitoSpyBean ActivitySeasonRepository seasonRepository;
     @MockitoSpyBean SeasonWeekRepository weekRepository;
 
+    private final ConcurrentTestThreads threads = new ConcurrentTestThreads();
     private CommittedRuleSet ruleSet;
     private final List<Long> memberIds = new ArrayList<>();
     private CyclicBarrier barrier;
@@ -70,6 +71,7 @@ class SeasonConcurrencyTest extends TestcontainersBase {
     @BeforeEach
     void setUp() {
         barrier = new CyclicBarrier(2);
+        threads.onClose(barrier::reset);
         tx.executeWithoutResult(status -> {
             ruleSet = CommittedRuleSet.create(em, ruleProperties.requiredKeys());
             for (int term : List.of(93, 93, 95, 95)) {
@@ -82,7 +84,9 @@ class SeasonConcurrencyTest extends TestcontainersBase {
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws InterruptedException {
+        // 실패한 테스트가 멈춰 둔 요청이 잠금을 쥔 채 남지 않게, 행을 지우기 전에 스레드를 모두 끝낸다.
+        threads.close();
         // 이 테스트는 커밋을 실제로 내므로 만든 행을 직접 지운다(FK 역순).
         String seasons = "SELECT id FROM activity_season WHERE year >= " + FIRST_YEAR;
         for (String table : List.of("member_enrollment", "season_week", "season_base_weekday", "season_period")) {
@@ -107,7 +111,7 @@ class SeasonConcurrencyTest extends TestcontainersBase {
     }
 
     private List<Outcome> runConcurrently(Callable<?> first, Callable<?> second) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+        ExecutorService pool = threads.pool(2);
         try {
             Future<Outcome> a = pool.submit(outcomeOf(first));
             Future<Outcome> b = pool.submit(outcomeOf(second));
