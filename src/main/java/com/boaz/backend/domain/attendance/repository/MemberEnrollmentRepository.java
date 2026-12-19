@@ -109,4 +109,34 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT e FROM MemberEnrollment e WHERE e.id = :id")
     Optional<MemberEnrollment> findByIdForUpdate(@Param("id") Long id);
+
+    /**
+     * 출결 기록 쓰기가 잠그기 전에 있는 등록 id만 고르는 잠금 없는 읽기. 없는 키를 잠금 읽기하면 갭 잠금이 걸려
+     * 명단 추가(ATT-19)의 INSERT와 교착될 수 있어서, 있는 행만 {@link #lockForShareByIdIn}으로 잠근다.
+     * 등록 행은 지우지 않고 취소 표시만 하므로(ATT-22) 여기서 본 행은 잠글 때도 있다.
+     */
+    @Query("SELECT e.id FROM MemberEnrollment e WHERE e.id IN :ids")
+    List<Long> findExistingIds(@Param("ids") Collection<Long> ids);
+
+    /**
+     * 출결 기록 쓰기가 셀의 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 취소 여부와 반기를 읽는다.
+     * 같은 등록의 기록 쓰기끼리는 서로 막지 않고, 등록 수정·취소(ATT-21·22)의 {@code FOR UPDATE}와만 순서가 정해진다.
+     * 있는 id만 넘긴다({@link #findExistingIds}). 기본 키 오름차순으로 잠근다.
+     */
+    @Query(value = "SELECT id, activity_season_id AS activitySeasonId, deleted_at IS NOT NULL AS cancelled"
+            + " FROM member_enrollment WHERE id IN (:ids) ORDER BY id FOR SHARE", nativeQuery = true)
+    List<LockedEnrollment> lockForShareByIdIn(@Param("ids") Collection<Long> ids);
+
+    interface LockedEnrollment {
+        Long getId();
+
+        Long getActivitySeasonId();
+
+        /** MySQL 불리언 식은 정수(1·0)로 온다. */
+        Number getCancelled();
+
+        default boolean isCancelled() {
+            return getCancelled().intValue() != 0;
+        }
+    }
 }

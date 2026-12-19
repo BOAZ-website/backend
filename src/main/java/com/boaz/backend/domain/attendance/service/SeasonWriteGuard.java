@@ -29,6 +29,7 @@ import java.util.List;
  *     <li>{@code activity_group}</li>
  *     <li>{@code member}</li>
  *     <li>{@code member_enrollment}</li>
+ *     <li>{@code attendance_record}(출결 기록 쓰기는 등록을 공유 잠금한 뒤, 등록 수정·취소는 등록을 배타 잠금한 뒤)</li>
  *     <li>{@code admin_group_leader}</li>
  *     <li>{@code admin}</li>
  * </ol>

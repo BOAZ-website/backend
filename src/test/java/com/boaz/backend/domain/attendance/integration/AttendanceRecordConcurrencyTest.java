@@ -16,8 +16,10 @@ import com.boaz.backend.domain.attendance.service.AttendanceRecordService.CellRe
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Result;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.WriteContext;
 import com.boaz.backend.domain.attendance.service.AttendanceSessionService;
+import com.boaz.backend.domain.attendance.service.RosterCommandService;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
+import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.boaz.backend.support.CommittedRuleSet;
 import com.boaz.backend.support.TestcontainersBase;
@@ -42,6 +44,7 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -49,6 +52,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
@@ -67,6 +71,7 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
 
     @Autowired AttendanceRecordService recordService;
     @Autowired AttendanceSessionService sessionService;
+    @Autowired RosterCommandService rosterService;
     @Autowired EntityManager em;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
@@ -481,5 +486,94 @@ class AttendanceRecordConcurrencyTest extends TestcontainersBase {
         assertThat(empty.record().getVersion()).isZero();
         assertThat(results.get(1).result()).as("다른 칸은 저장").isEqualTo(Result.CREATED);
         assertThat(storedStatus(session, otherEnrollmentId)).isEqualTo("PRESENT");
+    }
+
+    private int recordCountOf(AttendanceSession session, Long enrollment) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record WHERE session_id = ? AND enrollment_id = ?",
+                Integer.class, session.getId(), enrollment);
+    }
+
+    private int historyCountOf(Long enrollment) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record_history WHERE enrollment_id = ?",
+                Integer.class, enrollment);
+    }
+
+    private Object deletedAtOf(Long enrollment) {
+        return jdbc.queryForObject("SELECT deleted_at FROM member_enrollment WHERE id = ?", Object.class, enrollment);
+    }
+
+    @Test
+    @DisplayName("TC-038 [예외] 등록 취소(ATT-22)가 등록을 잠근 사이 그 회원 칸을 저장 → 저장은 등록 잠금을 기다리고, 취소가 "
+            + "커밋되면 그 셀은 INVALID. 저장 쪽이 미리 일반 읽기로 명단을 봤어도 기록은 남지 않는다")
+    void cancelCommitsFirst() throws Exception {
+        AttendanceSession session = baseSession(1);
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        // 취소는 등록을 FOR UPDATE로 잠근 뒤 기록 유무를 본다. 그 직후(등록 잠금을 쥔 채) 멈춘다.
+        doAnswer(pauseFirstCall(recordRepository, reached, proceed))
+                .when(recordRepository).lockAnyByEnrollmentForShare(anyLong());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> cancel = pool.submit(() -> rosterService.cancelEnrollment(enrollmentId, 0L));
+            assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<List<CellResult>> save = pool.submit(() -> tx.execute(status -> {
+                // 호출하는 쪽이 명단을 잠금 없이 확인한 상황. 취소는 아직 커밋 전이라 살아 있는 등록으로 보이고,
+                // 이 트랜잭션의 스냅숏도 여기서 생긴다.
+                assertThat(em.createNativeQuery("SELECT deleted_at FROM member_enrollment WHERE id = ?")
+                        .setParameter(1, enrollmentId).getSingleResult()).isNull();
+                return recordService.write(session, WriteContext.direct(adminId), List.of(
+                        Cell.ofEnrollment(enrollmentId, Status.PRESENT, null, null, null),
+                        Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null, null)));
+            }));
+            awaitLockWait();
+            proceed.countDown();
+
+            cancel.get(20, TimeUnit.SECONDS);
+            List<CellResult> results = save.get(20, TimeUnit.SECONDS);
+            assertThat(results).extracting(CellResult::result).containsExactly(Result.INVALID, Result.CREATED);
+            assertThat(results.get(0).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(deletedAtOf(enrollmentId)).as("취소는 반영").isNotNull();
+        assertThat(recordCountOf(session, enrollmentId)).as("취소된 등록의 기록").isZero();
+        assertThat(historyCountOf(enrollmentId)).isZero();
+        assertThat(recordCountOf(session, otherEnrollmentId)).as("다른 칸은 저장").isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("TC-039 [예외] 저장이 등록을 잠근 뒤 기록을 넣기 전에 그 등록을 취소(ATT-22) → 취소는 저장을 기다렸다가 "
+            + "409 ENROLLMENT_IN_USE, 등록은 취소되지 않고 기록은 남는다")
+    void saveCommitsFirst() throws Exception {
+        AttendanceSession session = baseSession(1);
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        // 저장은 반기·등록을 잠근 뒤 기록을 넣는다. 넣기 직전에 멈춘다. 넣은 뒤에 멈추면 기록 INSERT의 FK 검사가
+        // 등록에 거는 공유 잠금만으로도 취소가 기다리므로, 등록 잠금이 없어도 통과하는 테스트가 된다.
+        doAnswer(pauseBeforeFirstCall(recordRepository, reached, proceed))
+                .when(recordRepository).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<CellResult> save = pool.submit(() -> writeOne(session, Status.PRESENT, null, null));
+            assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<?> cancel = pool.submit(() -> rosterService.cancelEnrollment(enrollmentId, 0L));
+            awaitLockWait();
+            proceed.countDown();
+
+            assertThat(save.get(20, TimeUnit.SECONDS).result()).isEqualTo(Result.CREATED);
+            ExecutionException failure = catchThrowableOfType(ExecutionException.class,
+                    () -> cancel.get(20, TimeUnit.SECONDS));
+            assertThat(failure).as("취소는 실패해야 한다").isNotNull();
+            assertThat(failure.getCause()).isInstanceOfSatisfying(CustomException.class,
+                    e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE));
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(deletedAtOf(enrollmentId)).as("등록은 살아 있음").isNull();
+        assertThat(recordCountOf(session, enrollmentId)).isEqualTo(1);
     }
 }

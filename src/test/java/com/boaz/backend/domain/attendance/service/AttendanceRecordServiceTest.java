@@ -463,4 +463,67 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
                 .containsExactly(Status.LATE, 0L);
         assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), haneul.getId())).isEmpty();
     }
+
+    /** 그 등록의 기록 이력 수. 기록이 남지 않은 셀은 이력도 없어야 한다. */
+    private long historyCountOf(MemberEnrollment enrollment) {
+        em.flush();
+        return em.getEntityManager().createQuery(
+                        "SELECT COUNT(h) FROM AttendanceRecordHistory h WHERE h.enrollmentId = :id", Long.class)
+                .setParameter("id", enrollment.getId())
+                .getSingleResult();
+    }
+
+    @Test
+    @DisplayName("TC-040 [예외] 취소된 등록의 셀 → 그 셀만 INVALID(INVALID_INPUT_VALUE), 기록·이력 없음. 다른 셀은 저장")
+    void cancelledEnrollment() {
+        fx.cancel(haneul);
+
+        List<CellResult> results = write(
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null),
+                Cell.ofEnrollment(haneul.getId(), Status.LATE, null, null, null));
+
+        assertThat(results).extracting(CellResult::result).containsExactly(Result.CREATED, Result.INVALID);
+        assertThat(results.get(1).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(results.get(1).record()).isNull();
+        assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), haneul.getId())).isEmpty();
+        assertThat(historyCountOf(haneul)).isZero();
+        assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), minsu.getId())).isPresent();
+    }
+
+    @Test
+    @DisplayName("TC-041 [예외] 다른 반기의 등록 셀 → 그 셀만 INVALID(INVALID_INPUT_VALUE), 기록 없음")
+    void enrollmentOfOtherSeason() {
+        ActivitySeason other = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+        MemberEnrollment elsewhere = fx.enroll(fx.member("다른반기"), other);
+
+        List<CellResult> results = write(
+                Cell.ofEnrollment(elsewhere.getId(), Status.PRESENT, null, null, null),
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null));
+
+        assertThat(results).extracting(CellResult::result).containsExactly(Result.INVALID, Result.CREATED);
+        assertThat(results.get(0).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), elsewhere.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("TC-042 [예외] 없는 등록 id의 셀 → 예외 없이 그 셀만 INVALID(INVALID_INPUT_VALUE). 다른 셀은 저장")
+    void missingEnrollment() {
+        List<CellResult> results = write(
+                Cell.ofEnrollment(999_999L, Status.PRESENT, null, null, null),
+                Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null));
+
+        assertThat(results).extracting(CellResult::result).containsExactly(Result.INVALID, Result.CREATED);
+        assertThat(results.get(0).errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    @DisplayName("TC-043 [예외] 취소된 등록에 기록이 없던 칸의 미기록 요청 → UNCHANGED가 아니라 INVALID(명단 판정이 ①단계)")
+    void cancelledEnrollmentEmptyToEmpty() {
+        fx.cancel(haneul);
+
+        CellResult result = writeOne(Cell.ofEnrollment(haneul.getId(), null, null, null, null));
+
+        assertThat(result.result()).isEqualTo(Result.INVALID);
+        assertThat(result.errorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+    }
 }
