@@ -114,6 +114,7 @@ public enum ErrorCode {
             "휴강은 최대 2주까지 지정할 수 있습니다."),
     DUPLICATE_ACTIVITY_SEASON(HttpStatus.CONFLICT, "DUPLICATE_ACTIVITY_SEASON", "같은 연도·반기의 반기가 이미 있습니다."),
     DUPLICATE_BASE_TERM(HttpStatus.CONFLICT, "DUPLICATE_BASE_TERM", "이미 다른 반기의 BASE 기수입니다."),
+    DUPLICATE_ADV_TERM(HttpStatus.CONFLICT, "DUPLICATE_ADV_TERM", "이미 다른 반기의 ADV 기수입니다."),
     /** 기본 메시지는 수정(ATT-04)용. 활성화(ATT-05)는 메시지를 바꿔 던진다. */
     SEASON_NOT_DRAFT(HttpStatus.CONFLICT, "SEASON_NOT_DRAFT", "예정 상태의 반기만 수정할 수 있습니다."),
     /** 응답 {@code data}에 현재 ACTIVE 반기의 id·이름을 담는다. */

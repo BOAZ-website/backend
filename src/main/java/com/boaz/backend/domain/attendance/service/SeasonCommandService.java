@@ -69,6 +69,7 @@ public class SeasonCommandService {
 
     private static final String UK_YEAR_HALF = "uk_activity_season_year_half";
     private static final String UK_BASE_TERM = "uk_activity_season_base_term";
+    private static final String UK_ADV_TERM = "uk_activity_season_adv_term";
 
     /** 재번호 때 {@code week_no} UNIQUE 충돌을 피하려고 잠시 옮겨 두는 차이. {@code ck_season_week_week_no}(1 이상)를 지킨다. */
     private static final int RENUMBER_OFFSET = 10_000;
@@ -140,7 +141,7 @@ public class SeasonCommandService {
 
     /**
      * 반기·기간·주차·BASE 요일·명단을 한 트랜잭션으로 저장한다. 반기는 DRAFT, ADV 리더 입력 시작 주차는 4(ADV 4주차가 없으면
-     * null)다. 같은 연도·반기나 BASE 기수를 동시에 확정하면 UNIQUE가 하나만 통과시킨다.
+     * null)다. 같은 연도·반기나 BASE·ADV 기수를 동시에 확정하면 UNIQUE가 하나만 통과시킨다.
      */
     public SeasonCreateResponse create(SeasonCreateRequest request) {
         Plan plan = SeasonSettings.plan(request);
@@ -151,6 +152,9 @@ public class SeasonCommandService {
         }
         if (seasonRepository.existsByBaseTerm(request.getBaseTerm())) {
             throw new CustomException(ErrorCode.DUPLICATE_BASE_TERM);
+        }
+        if (seasonRepository.existsByAdvTerm(request.getAdvTerm())) {
+            throw new CustomException(ErrorCode.DUPLICATE_ADV_TERM);
         }
 
         ActivitySeason season = saveSeason(ActivitySeason.builder()
@@ -451,6 +455,9 @@ public class SeasonCommandService {
         }
         if (message.contains(UK_BASE_TERM)) {
             return ErrorCode.DUPLICATE_BASE_TERM;
+        }
+        if (message.contains(UK_ADV_TERM)) {
+            return ErrorCode.DUPLICATE_ADV_TERM;
         }
         throw e;
     }

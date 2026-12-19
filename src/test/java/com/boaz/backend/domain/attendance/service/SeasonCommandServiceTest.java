@@ -149,9 +149,14 @@ class SeasonCommandServiceTest extends TestcontainersBase {
     /** 다른 연도의 반기. 명단 대상이 되지 않게 기수를 크게 둔다. */
     private ActivitySeason otherSeason(String name, int year, ActivitySeason.Half half, int baseTerm,
                                        ActivitySeason.Status status) {
+        return otherSeason(name, year, half, baseTerm, baseTerm + 50, status);
+    }
+
+    private ActivitySeason otherSeason(String name, int year, ActivitySeason.Half half, int baseTerm, int advTerm,
+                                       ActivitySeason.Status status) {
         LocalDate start = LocalDate.of(year, 1, 5);
         return fx.season(ActivitySeason.builder()
-                .name(name).baseTerm(baseTerm).advTerm(baseTerm + 50)
+                .name(name).baseTerm(baseTerm).advTerm(advTerm)
                 .baseStartOn(start).advStartOn(start).vacationStudyStartOn(start).semesterStudyStartOn(start)
                 .year(year).half(half).status(status).scoreRuleSetId(fx.ruleSetId())
                 .build());
@@ -407,6 +412,25 @@ class SeasonCommandServiceTest extends TestcontainersBase {
             assertError(() -> service.create(create(b -> b.put("void_week_nos", List.of(2, 3, 4)))),
                     ErrorCode.SEASON_VOID_WEEK_LIMIT_EXCEEDED);
             assertThat(countSeasons()).isEqualTo(seasons);
+        }
+
+        @Test
+        @DisplayName("TC-029 [예외] 같은 ADV 기수의 반기가 있음 → DUPLICATE_ADV_TERM(이미 다른 반기의 ADV 기수입니다.), "
+                + "아무것도 저장하지 않는다. 연도·반기나 BASE 기수도 겹치면 DUPLICATE_ACTIVITY_SEASON → DUPLICATE_BASE_TERM 순서로 먼저")
+        void duplicateAdvTerm() {
+            otherSeason("30-1", 2030, ActivitySeason.Half.H1, 80, 27, ActivitySeason.Status.ARCHIVED);
+            long seasons = countSeasons();
+            assertThatThrownBy(() -> service.create(create()))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_ADV_TERM);
+                        assertThat(e.getMessage()).isEqualTo("이미 다른 반기의 ADV 기수입니다.");
+                    });
+
+            otherSeason("31-1", 2031, ActivitySeason.Half.H1, 28, 70, ActivitySeason.Status.DRAFT);
+            assertError(() -> service.create(create()), ErrorCode.DUPLICATE_BASE_TERM);
+            otherSeason("26-2", 2026, ActivitySeason.Half.H2, 81, 71, ActivitySeason.Status.ACTIVE);
+            assertError(() -> service.create(create()), ErrorCode.DUPLICATE_ACTIVITY_SEASON);
+            assertThat(countSeasons()).isEqualTo(seasons + 2);
         }
     }
 

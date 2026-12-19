@@ -39,6 +39,8 @@ public interface ActivitySeasonRepository extends JpaRepository<ActivitySeason, 
 
     boolean existsByBaseTerm(Integer baseTerm);
 
+    boolean existsByAdvTerm(Integer advTerm);
+
     /** ACTIVE는 최대 1개지만 DB 제약이 없어 목록으로 받는다. id 오름차순. */
     List<ActivitySeason> findByStatusOrderByIdAsc(ActivitySeason.Status status);
 }
