@@ -88,4 +88,13 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     @Query(value = "SELECT id FROM attendance_record WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
             nativeQuery = true)
     List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
+
+    /**
+     * 그룹 출석부에 공식 출결 기록이 있는지 잠금 읽기로 본다(ATT-27 부문 변경, ATT-28 삭제). 출석부는 잠그지 않고 기록만
+     * 잠근다. 출석부는 일반 읽기이므로 호출하는 쪽은 READ COMMITTED로 그룹 행을 먼저 배타 잠금한다. 그룹 출석부에 기록을
+     * 쓰는 경로(출결-05)도 그룹을 먼저 잠가야 이 확인이 유효하다.
+     */
+    @Query(value = "SELECT r.id FROM attendance_session s JOIN attendance_record r ON r.session_id = s.id"
+            + " WHERE s.group_id = :groupId LIMIT 1 FOR SHARE OF r", nativeQuery = true)
+    List<Long> lockAnyByGroupForShare(@Param("groupId") Long groupId);
 }

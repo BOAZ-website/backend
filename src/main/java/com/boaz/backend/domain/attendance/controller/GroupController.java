@@ -1,6 +1,8 @@
 package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupDeleteRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
@@ -16,7 +18,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -71,6 +75,31 @@ public class GroupController {
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.created(groupCommandService.create(seasonId, request)));
+    }
+
+    @Operation(summary = "그룹 수정 (ATT-27)",
+            description = "이름·부문(ADV 팀·멘멘)만 바꾼다. 생략한 필드는 유지하고 null은 400. 그룹 출석부에 공식 출결이 있으면 "
+                    + "부문을 바꿀 수 없다(409 GROUP_IN_USE). 응답은 수정 뒤 상세와 새 version이다.")
+    @PreAuthorize(GROUP_WRITE)
+    @PatchMapping("/groups/{groupId}")
+    public ResponseEntity<ApiResponse<GroupDetailResponse>> updateGroup(
+            @PathVariable Long groupId,
+            @Valid @RequestBody GroupUpdateRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(groupCommandService.update(groupId, request)));
+    }
+
+    @Operation(summary = "그룹 삭제 (ATT-28)",
+            description = "삭제 표시하고 현재 그룹장을 해임한다. 그룹 출석부에 공식 출결이 있으면 409 GROUP_IN_USE. "
+                    + "version은 본문으로 받는다. 성공하면 data는 null이다.")
+    @PreAuthorize(GROUP_WRITE)
+    @DeleteMapping("/groups/{groupId}")
+    public ResponseEntity<ApiResponse<Void>> deleteGroup(
+            @PathVariable Long groupId,
+            @Valid @RequestBody GroupDeleteRequest request
+    ) {
+        groupCommandService.delete(groupId, request.getVersion());
+        return ResponseEntity.ok(ApiResponse.ok(null));
     }
 
     @Operation(summary = "그룹 상세 조회 (ATT-25)",

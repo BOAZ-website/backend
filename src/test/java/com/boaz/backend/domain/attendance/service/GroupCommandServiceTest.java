@@ -1,12 +1,17 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup.GroupType;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup.StudyKind;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
@@ -22,33 +27,39 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.openapitools.jackson.nullable.JsonNullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 
-/** 그룹 생성(ATT-26). 실제 MySQL에 반기·기간·회원·등록을 저장해 확인한다. 동시 요청은 {@code GroupConcurrencyTest}가 본다. */
+/** 그룹 생성·수정·삭제(ATT-26·27·28). 실제 MySQL에 반기·기간·회원·등록을 저장해 확인한다. 동시 요청은 {@code GroupConcurrencyTest}가 본다. */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, GroupCommandService.class, GroupLeaderService.class, GroupAssembler.class,
-        SeasonWriteGuard.class, MutableClock.Config.class})
+        GroupWriteGuard.class, GroupQueryService.class, SeasonWriteGuard.class, MutableClock.Config.class})
 @ActiveProfiles("test")
-@DisplayName("그룹 생성")
+@DisplayName("그룹 생성·수정·삭제")
 class GroupCommandServiceTest extends TestcontainersBase {
 
     @Autowired TestEntityManager em;
     @Autowired GroupCommandService service;
+    @Autowired GroupQueryService queryService;
+    @MockitoSpyBean SeasonWriteGuard seasonWriteGuard;
 
     private AttendanceFixtures fx;
     private ActivitySeason season;
@@ -122,6 +133,28 @@ class GroupCommandServiceTest extends TestcontainersBase {
         em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = :now WHERE id = :id")
                 .setParameter("now", LocalDateTime.now()).setParameter("id", groupId).executeUpdate();
         em.clear();
+    }
+
+    /** 그룹 출석부(ADV 1주차)와 공식 출결 기록 하나. */
+    private void officialRecord(ActivityGroup group, MemberEnrollment enrollment) {
+        AttendanceSession session = em.persistFlushFind(
+                AttendanceSession.adv(group.getActivitySeasonId(), schedule.week(1).getId(), group.getId()));
+        em.persistFlushFind(AttendanceRecord.builder()
+                .sessionId(session.getId()).enrollmentId(enrollment.getId())
+                .status(AttendanceRecord.Status.PRESENT).source(AttendanceRecord.Source.DIRECT)
+                .build());
+    }
+
+    private static GroupUpdateRequest update(Long version, Map<String, Object> fields) {
+        GroupUpdateRequest request = new GroupUpdateRequest();
+        ReflectionTestUtils.setField(request, "version", version);
+        fields.forEach((field, value) -> ReflectionTestUtils.setField(request, field, JsonNullable.of(value)));
+        return request;
+    }
+
+    private ActivityGroup reload(ActivityGroup group) {
+        em.clear();
+        return em.find(ActivityGroup.class, group.getId());
     }
 
     @Nested
@@ -370,6 +403,282 @@ class GroupCommandServiceTest extends TestcontainersBase {
         @DisplayName("TC-015 [예외] 반기가 없으면 404 SEASON_NOT_FOUND")
         void seasonNotFound() {
             assertError(() -> service.create(999_999L, adv("ADV 1팀", 1L)), ErrorCode.SEASON_NOT_FOUND);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-27 그룹 수정")
+    class Update {
+
+        @Test
+        @DisplayName("TC-001 이름·부문을 바꾸면 응답은 수정 뒤 상세이고 version이 1 오른다")
+        void update() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            fx.assignLeader(adv, enroll("박지훈", Track.ENGINEERING));
+
+            GroupDetailResponse response = service.update(adv.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("name", "ADV 새팀", "track", Track.ANALYSIS)));
+
+            assertThat(response.name()).isEqualTo("ADV 새팀");
+            assertThat(response.track()).isEqualTo(Track.ANALYSIS);
+            assertThat(response.version()).isEqualTo(1L);
+            assertThat(response.leader().name()).isEqualTo("박지훈");
+            assertThat(reload(adv).getName()).isEqualTo("ADV 새팀");
+        }
+
+        @Test
+        @DisplayName("TC-002 [예외] 종료(ARCHIVED) 반기의 그룹 → 409 SEASON_ARCHIVED(version 409보다 먼저)")
+        void archived() {
+            ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            ActivityGroup adv = fx.advTeam(archived, "ADV 1팀");
+
+            assertError(() -> service.update(adv.getId(), GroupCommandServiceTest.update(0L, Map.of("name", "새 이름"))),
+                    ErrorCode.SEASON_ARCHIVED);
+            assertError(() -> service.update(adv.getId(), GroupCommandServiceTest.update(5L, Map.of("name", "새 이름"))),
+                    ErrorCode.SEASON_ARCHIVED);
+        }
+
+        @Test
+        @DisplayName("TC-003 생략한 필드는 유지한다: 이름만 보내면 부문은 그대로, 부문만 보내면 이름은 그대로. 바뀐 값이 없어도 "
+                + "version은 1 오른다")
+        void omittedFieldsKept() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            fx.assignLeader(adv, enroll("박지훈", Track.ENGINEERING));
+
+            GroupDetailResponse renamed = service.update(adv.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("name", "ADV 새팀")));
+            GroupDetailResponse moved = service.update(adv.getId(),
+                    GroupCommandServiceTest.update(1L, Map.of("track", Track.VISUALIZATION)));
+
+            assertThat(renamed.track()).isEqualTo(Track.ENGINEERING);
+            assertThat(moved.name()).isEqualTo("ADV 새팀");
+            assertThat(moved.track()).isEqualTo(Track.VISUALIZATION);
+            assertThat(moved.version()).isEqualTo(2L);
+
+            GroupDetailResponse unchanged = service.update(adv.getId(), GroupCommandServiceTest.update(2L, Map.of()));
+            GroupDetailResponse same = service.update(adv.getId(),
+                    GroupCommandServiceTest.update(3L, Map.of("name", "ADV 새팀", "track", Track.VISUALIZATION)));
+            assertThat(unchanged.version()).isEqualTo(3L);
+            assertThat(same.version()).isEqualTo(4L);
+            assertThat(reload(adv).getVersion()).isEqualTo(4L);
+        }
+
+        @Test
+        @DisplayName("TC-004 [예외] 일반 스터디에 track → 400, ADV 팀 track·name에 null → 400(null은 요청만으로 판정해 없는 그룹 "
+                + "404보다 먼저)")
+        void invalidTrack() {
+            ActivityGroup study = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "스터디");
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            GroupUpdateRequest nullTrack = GroupCommandServiceTest.update(0L, Map.of());
+            ReflectionTestUtils.setField(nullTrack, "track", JsonNullable.of(null));
+            GroupUpdateRequest nullName = GroupCommandServiceTest.update(0L, Map.of());
+            ReflectionTestUtils.setField(nullName, "name", JsonNullable.of(null));
+
+            assertError(() -> service.update(study.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ANALYSIS))), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.update(adv.getId(), nullTrack), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.update(adv.getId(), nullName), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.update(999_999L, nullTrack), ErrorCode.INVALID_INPUT_VALUE);
+        }
+
+        @Test
+        @DisplayName("TC-005 [예외] 그룹 출석부에 공식 출결이 있으면 부문 변경은 409 GROUP_IN_USE(같은 이름 충돌보다 먼저), "
+                + "이름만 바꾸거나 같은 부문을 보내면 허용")
+        void trackInUse() {
+            fx.advTeam(season, "ADV 2팀");
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
+            fx.assignLeader(adv, leader);
+            officialRecord(adv, leader);
+
+            assertError(() -> service.update(adv.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ANALYSIS))), ErrorCode.GROUP_IN_USE);
+            assertError(() -> service.update(adv.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("name", "ADV 2팀", "track", Track.ANALYSIS))),
+                    ErrorCode.GROUP_IN_USE);
+            GroupDetailResponse renamed = service.update(adv.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("name", "ADV 새팀", "track", Track.ENGINEERING)));
+            assertThat(renamed.name()).isEqualTo("ADV 새팀");
+        }
+
+        @Test
+        @DisplayName("TC-006 [예외] 같은 반기·종류·기간의 다른 살아 있는 그룹 이름 → 409 DUPLICATE_GROUP_NAME")
+        void duplicateName() {
+            fx.advTeam(season, "ADV 1팀");
+            ActivityGroup second = fx.advTeam(season, "ADV 2팀");
+
+            assertError(() -> service.update(second.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("name", "ADV 1팀"))), ErrorCode.DUPLICATE_GROUP_NAME);
+        }
+
+        @Test
+        @DisplayName("TC-007 [예외] 요청 version이 현재 값과 다르면 409 OPTIMISTIC_LOCK_CONFLICT(일반 스터디 track 400보다 먼저)")
+        void staleVersion() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup study = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "스터디");
+
+            assertError(() -> service.update(adv.getId(), GroupCommandServiceTest.update(1L, Map.of("name", "새 이름"))),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            assertError(() -> service.update(study.getId(),
+                    GroupCommandServiceTest.update(1L, Map.of("track", Track.ANALYSIS))),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+
+        @Test
+        @DisplayName("TC-008 [예외] 없는 그룹·삭제한 그룹, 반기 잠금을 기다리는 동안 반기가 지워진 그룹 → 404 GROUP_NOT_FOUND")
+        void notFound() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup other = fx.advTeam(season, "ADV 2팀");
+            delete(adv.getId());
+
+            for (Long id : List.of(999_999L, adv.getId())) {
+                assertError(() -> service.update(id, GroupCommandServiceTest.update(0L, Map.of("name", "새 이름"))),
+                        ErrorCode.GROUP_NOT_FOUND);
+            }
+            // 반기 삭제(ATT-83)가 먼저 커밋한 경우: 반기 잠금 읽기가 반기를 찾지 못한다.
+            doThrow(new CustomException(ErrorCode.SEASON_NOT_FOUND)).when(seasonWriteGuard).lockForWrite(season.getId());
+            assertError(() -> service.update(other.getId(), GroupCommandServiceTest.update(0L, Map.of("name", "새 이름"))),
+                    ErrorCode.GROUP_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-009 멘멘 부문을 바꾸면 새 부문과 맞지 않는 기존 구성원이 있어도 허용한다")
+        void menmenTrackChangeKeepsMembers() {
+            MemberEnrollment leader = enroll("박지훈", Track.ANALYSIS);
+            MemberEnrollment member = enroll("이서연", Track.ANALYSIS);
+            Long id = service.create(season.getId(), menmen("멘멘 A", Track.ANALYSIS, leader.getId(), member.getId()))
+                    .id();
+
+            GroupDetailResponse moved = service.update(id,
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ENGINEERING)));
+
+            assertThat(moved.track()).isEqualTo(Track.ENGINEERING);
+            assertThat(moved.members()).extracting(GroupDetailResponse.Member::enrollmentId)
+                    .containsExactly(member.getId());
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-28 그룹 삭제")
+    class Delete {
+
+        private Admin leaderAdmin;
+        private MemberEnrollment leader;
+
+        private ActivityGroup advWithLeader(String name) {
+            ActivityGroup adv = fx.advTeam(season, name);
+            fx.assignLeader(adv, leader);
+            return adv;
+        }
+
+        @BeforeEach
+        void leader() {
+            Member member = fx.member("박지훈", null, 27, Track.ENGINEERING, Member.Status.ACTIVE);
+            leaderAdmin = fx.admin(member);
+            leader = fx.enroll(member, season, SeasonRole.ADV, null);
+        }
+
+        @Test
+        @DisplayName("TC-001 ADV 팀을 삭제하면 행은 남고 deleted_at이 채워지며 version이 오른다")
+        void delete() {
+            ActivityGroup adv = advWithLeader("ADV 1팀");
+
+            service.delete(adv.getId(), 0L);
+
+            ActivityGroup deleted = reload(adv);
+            assertThat(deleted.getDeletedAt()).isNotNull();
+            assertThat(deleted.getVersion()).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("TC-002 [예외] 종료(ARCHIVED) 반기의 그룹 → 409 SEASON_ARCHIVED(version 409보다 먼저)")
+        void archived() {
+            ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            ActivityGroup adv = fx.advTeam(archived, "ADV 1팀");
+
+            assertError(() -> service.delete(adv.getId(), 0L), ErrorCode.SEASON_ARCHIVED);
+            assertError(() -> service.delete(adv.getId(), 5L), ErrorCode.SEASON_ARCHIVED);
+        }
+
+        @Test
+        @DisplayName("TC-003 [예외] 요청 version이 현재 값과 다르면 409 OPTIMISTIC_LOCK_CONFLICT(공식 출결 GROUP_IN_USE보다 먼저)")
+        void staleVersion() {
+            ActivityGroup adv = advWithLeader("ADV 1팀");
+            officialRecord(adv, leader);
+
+            assertError(() -> service.delete(adv.getId(), 1L), ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+
+        @Test
+        @DisplayName("TC-004 [예외] 그룹 출석부에 공식 출결이 있으면 409 GROUP_IN_USE(삭제 문구)")
+        void inUse() {
+            ActivityGroup adv = advWithLeader("ADV 1팀");
+            officialRecord(adv, leader);
+
+            assertThatThrownBy(() -> service.delete(adv.getId(), 0L))
+                    .isInstanceOf(CustomException.class)
+                    .satisfies(e -> {
+                        assertThat(((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.GROUP_IN_USE);
+                        assertThat(e.getMessage()).isEqualTo("이미 출결이 있어 삭제할 수 없습니다.");
+                    });
+        }
+
+        @Test
+        @DisplayName("TC-005 현재 그룹장을 해임하고 지정 이력 행은 남긴다")
+        void revokesLeader() {
+            ActivityGroup adv = advWithLeader("ADV 1팀");
+
+            service.delete(adv.getId(), 0L);
+            em.clear();
+
+            List<AdminGroupLeader> rows = em.getEntityManager()
+                    .createQuery("SELECT l FROM AdminGroupLeader l WHERE l.groupId = :id", AdminGroupLeader.class)
+                    .setParameter("id", adv.getId()).getResultList();
+            assertThat(rows).singleElement().satisfies(row -> {
+                assertThat(row.getEnrollmentId()).isEqualTo(leader.getId());
+                assertThat(row.getRevokedAt()).isNotNull();
+            });
+        }
+
+        @Test
+        @DisplayName("TC-006 그룹장 해임만 하고 그룹장 회원의 관리자 계정은 그대로 둔다(HOST 계정 정리는 #285)")
+        void keepsAdminAccount() {
+            ActivityGroup adv = advWithLeader("ADV 1팀");
+
+            service.delete(adv.getId(), 0L);
+            em.clear();
+
+            assertThat(em.find(Admin.class, leaderAdmin.getId()).getDeletedAt()).isNull();
+        }
+
+        @Test
+        @DisplayName("TC-007 삭제한 그룹은 목록과 같은 유형 중복 소속 검사에서 빠진다")
+        void excludedAfterDelete() {
+            MemberEnrollment member = enroll("이서연", Track.ENGINEERING);
+            Long first = service.create(season.getId(), adv("ADV 1팀", leader.getId(), member.getId())).id();
+
+            service.delete(first, 0L);
+            em.clear();
+
+            assertThat(queryService.getGroups(season.getId(), new GroupQueryService.Filter(null, null, null)))
+                    .isEmpty();
+            assertThat(service.create(season.getId(), adv("ADV 2팀", leader.getId(), member.getId())).memberCount())
+                    .isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("TC-008 [예외] 이미 삭제한 그룹·없는 그룹, 반기 잠금을 기다리는 동안 반기가 지워진 그룹 → 404 GROUP_NOT_FOUND")
+        void notFound() {
+            ActivityGroup adv = advWithLeader("ADV 1팀");
+            ActivityGroup other = advWithLeader("ADV 2팀");
+            service.delete(adv.getId(), 0L);
+            em.clear();
+
+            assertError(() -> service.delete(adv.getId(), 1L), ErrorCode.GROUP_NOT_FOUND);
+            assertError(() -> service.delete(999_999L, 0L), ErrorCode.GROUP_NOT_FOUND);
+            // 반기 삭제(ATT-83)가 먼저 커밋한 경우: 반기 잠금 읽기가 반기를 찾지 못한다.
+            doThrow(new CustomException(ErrorCode.SEASON_NOT_FOUND)).when(seasonWriteGuard).lockForWrite(season.getId());
+            assertError(() -> service.delete(other.getId(), 0L), ErrorCode.GROUP_NOT_FOUND);
         }
     }
 }

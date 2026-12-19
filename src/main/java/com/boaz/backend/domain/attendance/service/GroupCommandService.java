@@ -1,12 +1,14 @@
 package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.MembershipOwner;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
@@ -18,11 +20,14 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
+import org.openapitools.jackson.nullable.JsonNullable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +39,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 그룹 생성(ATT-26).
+ * 그룹 생성·수정·삭제(ATT-26·27·28).
  *
  * <p>잠금 순서는 {@link SeasonWriteGuard}의 전역 순서를 따르되, 새 그룹 행은 등록을 잠그고 검사를 마친 뒤에 넣는다. 커밋 전의
  * 새 행은 다른 요청이 볼 수 없어 먼저 잡아도 막을 상대가 없고, 이름 UNIQUE 대기를 모든 행 잠금 뒤로 미루기 위해서다.
@@ -46,6 +51,7 @@ public class GroupCommandService {
     static final String UK_LIVE_NAME = "uk_activity_group_live_name";
     static final String UK_MEMBERSHIP = "uk_group_membership_group_enrollment";
     static final String OTHER_GROUP_MESSAGE = "%s 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.";
+    static final String IN_USE_ON_DELETE = "이미 출결이 있어 삭제할 수 없습니다.";
 
     private final SeasonWriteGuard seasonWriteGuard;
     private final SeasonPeriodRepository periodRepository;
@@ -53,8 +59,11 @@ public class GroupCommandService {
     private final MemberEnrollmentRepository enrollmentRepository;
     private final ActivityGroupRepository groupRepository;
     private final GroupMembershipRepository membershipRepository;
+    private final AttendanceRecordRepository recordRepository;
+    private final GroupWriteGuard groupWriteGuard;
     private final GroupLeaderService groupLeaderService;
     private final GroupAssembler groupAssembler;
+    private final Clock clock;
 
     /**
      * READ COMMITTED로 실행한다. 같은 유형 소속은 등록을 배타 잠금한 뒤의 일반 읽기로 판정하므로, 그 읽기가 잠금을 기다리는
@@ -104,6 +113,65 @@ public class GroupCommandService {
             checkNoOtherGroup(kind, memberIds);
         }
         return groupAssembler.toDetail(insert(seasonId, request, enrollmentIds, memberIds));
+    }
+
+    /**
+     * ATT-27. 이름·부문만 바꾼다. 생략한 필드는 유지하고, 부문은 그룹 출석부에 공식 출결이 없을 때만 바꾼다. 응답은 수정 뒤
+     * 상세와 새 version이다. 바뀐 값이 없어도 version은 1 오른다. READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public GroupDetailResponse update(Long groupId, GroupUpdateRequest request) {
+        if (isExplicitNull(request.getName()) || isExplicitNull(request.getTrack())) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        ActivityGroup group = groupWriteGuard.lock(groupId, request.getVersion());
+        if (request.getTrack().isPresent() && !group.kind().requiresTrack()) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        String name = valueOr(request.getName(), group.getName());
+        Track track = valueOr(request.getTrack(), group.getTrack());
+        if (track != group.getTrack() && !recordRepository.lockAnyByGroupForShare(groupId).isEmpty()) {
+            throw new CustomException(ErrorCode.GROUP_IN_USE);
+        }
+        if (Objects.equals(name, group.getName()) && track == group.getTrack()) {
+            groupWriteGuard.bumpVersion(group);
+            return groupAssembler.toDetail(group);
+        }
+        group.rename(name);
+        group.changeTrack(track);
+        try {
+            groupRepository.saveAndFlush(group);
+        } catch (DataIntegrityViolationException e) {
+            if (Objects.toString(e.getMostSpecificCause().getMessage()).contains(UK_LIVE_NAME)) {
+                throw new CustomException(ErrorCode.DUPLICATE_GROUP_NAME);
+            }
+            throw e;
+        }
+        return groupAssembler.toDetail(group);
+    }
+
+    /**
+     * ATT-28. 삭제 표시하고 현재 그룹장을 해임한다. 그룹 출석부에 공식 출결이 있으면 거부한다. 소속 행은 남기고, 그룹 기준
+     * 조회가 모두 {@code deleted_at IS NULL}을 붙여 뺀다. 승인 대기 제출 검사는 제출 표가 생기는 출결-05에서 더한다.
+     * READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void delete(Long groupId, Long version) {
+        ActivityGroup group = groupWriteGuard.lock(groupId, version);
+        if (!recordRepository.lockAnyByGroupForShare(groupId).isEmpty()) {
+            throw CustomException.withMessage(ErrorCode.GROUP_IN_USE, IN_USE_ON_DELETE);
+        }
+        group.markDeleted(LocalDateTime.now(clock));
+        groupLeaderService.revokeOnDelete(groupId);
+        groupRepository.flush();
+    }
+
+    private static boolean isExplicitNull(JsonNullable<?> value) {
+        return value.isPresent() && value.get() == null;
+    }
+
+    private static <T> T valueOr(JsonNullable<T> value, T current) {
+        return value.isPresent() ? value.get() : current;
     }
 
     /** 요청만으로 판정하는 400. 반기·기간·등록을 읽기 전에 본다. */

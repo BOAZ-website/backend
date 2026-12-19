@@ -3,7 +3,9 @@ package com.boaz.backend.domain.admin.repository;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -102,6 +104,11 @@ public interface AdminGroupLeaderRepository extends JpaRepository<AdminGroupLead
     @Query(value = "SELECT id FROM admin_group_leader WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
             nativeQuery = true)
     List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
+
+    /** 그룹의 현재 그룹장 행을 배타 잠금한다(ATT-28 해임). 호출하는 쪽은 그룹 행을 먼저 배타 잠금한다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT l FROM AdminGroupLeader l WHERE l.groupId = :groupId AND l.revokedAt IS NULL")
+    Optional<AdminGroupLeader> lockCurrentByGroupId(@Param("groupId") Long groupId);
 
     /**
      * 반기 삭제(ATT-83). 그룹의 현재·해임 그룹장 행을 모두 지운다. 이 표에는 반기로 시작하는 인덱스가 없어

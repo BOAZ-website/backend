@@ -1,13 +1,20 @@
 package com.boaz.backend.domain.attendance.integration;
 
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.attendance.SeasonRequests;
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
 import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
@@ -25,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.stubbing.Answer;
+import org.openapitools.jackson.nullable.JsonNullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -48,14 +56,19 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockingDetails;
 
 /**
- * 그룹 쓰기 두 건을 실제로 커밋하며 동시에 실행한다. 두 요청이 <b>잠그기 전 읽기를 모두 마친 뒤</b> 잠그도록 장벽으로 맞추거나,
+ * 커밋을 실제로 내야 확인되는 그룹 쓰기: 동시 쓰기 두 건과, 도중 실패 때 전부 롤백되는지(ATT-28 TC-010), 첫 읽기 뒤 커밋된 출결을 보는지(ATT-27 TC-013, ATT-28 TC-012).
+ *
+ * <p>동시 쓰기는 두 건을 실제로 커밋하며 동시에 실행한다. 두 요청이 <b>잠그기 전 읽기를 모두 마친 뒤</b> 잠그도록 장벽으로 맞추거나,
  * 한쪽이 잠금을 쥔 동안 다른 쪽이 그 잠금을 기다리는 것을 {@code performance_schema.data_lock_waits}로 확인한다.
  * 교착처럼 업무 오류가 아닌 예외는 {@code Future.get}에서 드러나 테스트가 실패한다.
  *
@@ -72,6 +85,10 @@ class GroupConcurrencyTest extends TestcontainersBase {
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
     @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
+    @MockitoSpyBean ActivityGroupRepository groupRepository;
+    @MockitoSpyBean AdminGroupLeaderRepository leaderRepository;
+    @Autowired AttendanceSessionRepository sessionRepository;
+    @Autowired AttendanceRecordRepository recordRepository;
 
     private final ConcurrentTestThreads threads = new ConcurrentTestThreads();
     private final List<Long> memberIds = new ArrayList<>();
@@ -101,6 +118,9 @@ class GroupConcurrencyTest extends TestcontainersBase {
         // 실패한 테스트가 멈춰 둔 요청이 잠금을 쥔 채 남지 않게, 행을 지우기 전에 스레드를 모두 끝낸다.
         threads.close();
         // 이 테스트는 커밋을 실제로 내므로 만든 행을 직접 지운다(FK 역순).
+        jdbc.update("DELETE r FROM attendance_record r JOIN attendance_session s ON s.id = r.session_id"
+                + " WHERE s.activity_season_id = ?", seasonId);
+        jdbc.update("DELETE FROM attendance_session WHERE activity_season_id = ?", seasonId);
         for (String table : List.of("admin_group_leader", "group_membership", "activity_group", "member_enrollment",
                 "season_week", "season_base_weekday", "season_period")) {
             jdbc.update("DELETE FROM " + table + " WHERE activity_season_id = ?", seasonId);
@@ -153,6 +173,79 @@ class GroupConcurrencyTest extends TestcontainersBase {
             barrier.await(10, TimeUnit.SECONDS);
             return result;
         }).when(enrollmentRepository).findKeysByIdIn(any());
+    }
+
+    /** 두 요청이 잠그기 전 그룹의 반기 읽기를 마친 뒤 만나게 한다. */
+    private void meetAfterGroupSeasonRead() {
+        Answer<?> real = mockingDetails(groupRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(inv -> {
+            Object result = real.answer(inv);
+            barrier.await(10, TimeUnit.SECONDS);
+            return result;
+        }).when(groupRepository).findLiveSeasonIdById(anyLong());
+    }
+
+    /**
+     * 첫 요청이 그룹 행을 배타 잠금한 채, 두 번째 요청이 같은 그룹 잠금을 기다리기 시작할 때까지 멈추게 한다. 두 번째 요청은
+     * {@code locked}가 열린 뒤 시작한다.
+     */
+    private void holdFirstGroupLock(CountDownLatch locked) {
+        Answer<?> real = mockingDetails(groupRepository).getMockCreationSettings().getDefaultAnswer();
+        AtomicBoolean held = new AtomicBoolean();
+        doAnswer(inv -> {
+            Object result = real.answer(inv);
+            if (held.compareAndSet(false, true)) {
+                locked.countDown();
+                awaitLockWait();
+            }
+            return result;
+        }).when(groupRepository).findByIdForUpdate(anyLong());
+    }
+
+    private static Callable<GroupDetailResponse> after(CountDownLatch locked, Callable<GroupDetailResponse> action) {
+        return () -> {
+            if (!locked.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("첫 요청이 그룹을 잠그지 못했다");
+            }
+            return action.call();
+        };
+    }
+
+    private Callable<GroupDetailResponse> deleteGroup(Long groupId) {
+        return () -> {
+            groupService.delete(groupId, 0L);
+            return null;
+        };
+    }
+
+    /** 요청이 그룹의 반기 읽기(첫 일반 읽기)를 마친 직후, 다른 트랜잭션에서 그룹 출석부와 공식 출결을 커밋한다. */
+    private void commitRecordAfterFirstRead(Long groupId, Long enrollmentId) {
+        Long weekId = jdbc.queryForObject("SELECT id FROM season_week WHERE activity_season_id = ? ORDER BY week_no"
+                + " LIMIT 1", Long.class, seasonId);
+        Answer<?> real = mockingDetails(groupRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(inv -> {
+            Object result = real.answer(inv);
+            threads.pool(1).submit(() -> tx.executeWithoutResult(status -> {
+                AttendanceSession session = sessionRepository.saveAndFlush(
+                        AttendanceSession.adv(seasonId, weekId, groupId));
+                recordRepository.saveAndFlush(AttendanceRecord.builder()
+                        .sessionId(session.getId()).enrollmentId(enrollmentId)
+                        .status(AttendanceRecord.Status.PRESENT).source(AttendanceRecord.Source.DIRECT)
+                        .build());
+            })).get(10, TimeUnit.SECONDS);
+            return result;
+        }).when(groupRepository).findLiveSeasonIdById(anyLong());
+    }
+
+    private static GroupUpdateRequest rename(String name) {
+        GroupUpdateRequest request = new GroupUpdateRequest();
+        ReflectionTestUtils.setField(request, "version", 0L);
+        ReflectionTestUtils.setField(request, "name", JsonNullable.of(name));
+        return request;
+    }
+
+    private Map<String, Object> groupRow(Long groupId) {
+        return jdbc.queryForMap("SELECT name, version, deleted_at FROM activity_group WHERE id = ?", groupId);
     }
 
     /** 커밋한 회원과 이 반기 등록. */
@@ -302,5 +395,98 @@ class GroupConcurrencyTest extends TestcontainersBase {
         assertThat(outcomes).extracting(Outcome::code).containsExactly(null, null);
         assertThat(count("SELECT COUNT(*) FROM group_membership WHERE activity_season_id = ?", seasonId))
                 .isEqualTo(2);
+    }
+
+    // ── ATT-27 ──────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("ATT-27 TC-012 같은 그룹을 같은 version으로 동시에 수정하면 하나만 성공하고 다른 쪽은 OPTIMISTIC_LOCK_CONFLICT")
+    void concurrentUpdates() throws Exception {
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        meetAfterGroupSeasonRead();
+
+        List<Outcome> outcomes = runConcurrently(() -> groupService.update(groupId, rename("첫째")),
+                () -> groupService.update(groupId, rename("둘째")));
+
+        assertThat(outcomes).extracting(Outcome::code)
+                .containsExactlyInAnyOrder(null, ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        String winner = outcomes.stream().map(Outcome::value).filter(v -> v != null).findFirst().orElseThrow().name();
+        assertThat(groupRow(groupId)).containsEntry("name", winner).containsEntry("version", 1L);
+    }
+
+    @Test
+    @DisplayName("ATT-27 TC-013 [예외] 수정이 그룹의 반기를 읽은 뒤 다른 요청이 그룹 출석부와 공식 출결을 커밋하면, 그 출결을 보고 "
+            + "부문 변경은 409 GROUP_IN_USE")
+    void trackChangeSeesRecordCommittedAfterFirstRead() {
+        Long leader = enroll("그룹장A");
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", leader)).id();
+        commitRecordAfterFirstRead(groupId, leader);
+        GroupUpdateRequest request = new GroupUpdateRequest();
+        ReflectionTestUtils.setField(request, "version", 0L);
+        ReflectionTestUtils.setField(request, "track", JsonNullable.of(Track.ANALYSIS));
+
+        assertThatThrownBy(() -> groupService.update(groupId, request))
+                .isInstanceOfSatisfying(CustomException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.GROUP_IN_USE));
+        assertThat(groupRow(groupId)).containsEntry("version", 0L);
+    }
+
+    // ── ATT-28 ──────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("ATT-28 TC-010 삭제 표시와 그룹장 해임을 DB에 보낸 뒤 실패하면 둘 다 롤백된다")
+    void rollsBackOnFailure() {
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Answer<?> real = mockingDetails(groupRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(inv -> {
+            real.answer(inv);
+            throw new IllegalStateException("flush 뒤 실패");
+        }).when(groupRepository).flush();
+
+        assertThatThrownBy(() -> groupService.delete(groupId, 0L)).isInstanceOf(IllegalStateException.class);
+
+        assertThat(groupRow(groupId)).containsEntry("version", 0L).containsEntry("deleted_at", null);
+        assertThat(count("SELECT COUNT(*) FROM admin_group_leader WHERE group_id = ? AND revoked_at IS NULL",
+                groupId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ATT-28 TC-011 삭제와 수정이 같은 그룹에 오면 그룹 잠금 순서대로 처리한다. 삭제가 먼저면 수정은 GROUP_NOT_FOUND, "
+            + "수정이 먼저면 삭제는 OPTIMISTIC_LOCK_CONFLICT")
+    void deleteAndUpdateInLockOrder() throws Exception {
+        Long first = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long second = groupService.create(seasonId, advTeam("ADV 2팀", enroll("그룹장B"))).id();
+
+        CountDownLatch deleteLocked = new CountDownLatch(1);
+        holdFirstGroupLock(deleteLocked);
+        List<Outcome> deleteFirst = runConcurrently(deleteGroup(first),
+                after(deleteLocked, () -> groupService.update(first, rename("새 이름"))));
+
+        CountDownLatch updateLocked = new CountDownLatch(1);
+        holdFirstGroupLock(updateLocked);
+        List<Outcome> updateFirst = runConcurrently(() -> groupService.update(second, rename("새 이름")),
+                after(updateLocked, deleteGroup(second)));
+
+        assertThat(deleteFirst.get(0).error()).isNull();
+        assertThat(deleteFirst.get(1).code()).isEqualTo(ErrorCode.GROUP_NOT_FOUND);
+        assertThat(groupRow(first).get("deleted_at")).isNotNull();
+        assertThat(groupRow(first)).containsEntry("name", "ADV 1팀");
+        assertThat(updateFirst.get(0).error()).isNull();
+        assertThat(updateFirst.get(1).code()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(groupRow(second)).containsEntry("name", "새 이름").containsEntry("deleted_at", null);
+    }
+
+    @Test
+    @DisplayName("ATT-28 TC-012 [예외] 삭제가 그룹의 반기를 읽은 뒤 다른 요청이 그룹 출석부와 공식 출결을 커밋하면, 그 출결을 보고 "
+            + "409 GROUP_IN_USE")
+    void seesRecordCommittedAfterFirstRead() {
+        Long leader = enroll("그룹장A");
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", leader)).id();
+        commitRecordAfterFirstRead(groupId, leader);
+
+        assertThatThrownBy(() -> groupService.delete(groupId, 0L))
+                .isInstanceOfSatisfying(CustomException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.GROUP_IN_USE));
+        assertThat(groupRow(groupId)).containsEntry("deleted_at", null);
     }
 }

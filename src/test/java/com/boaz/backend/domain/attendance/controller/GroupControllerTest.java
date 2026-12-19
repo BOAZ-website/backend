@@ -2,6 +2,7 @@ package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup.GroupType;
@@ -12,12 +13,15 @@ import com.boaz.backend.domain.attendance.service.GroupCommandService;
 import com.boaz.backend.domain.attendance.service.GroupQueryService;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JacksonConfig;
+import com.boaz.backend.global.exception.CustomException;
+import com.boaz.backend.global.exception.ErrorCode;
 import com.boaz.backend.support.AuthFixtures;
 import com.boaz.backend.support.TestSecurityConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.openapitools.jackson.nullable.JsonNullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
@@ -36,11 +40,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -197,6 +204,81 @@ class GroupControllerTest {
             expectBadRequest(VALID.replace(planned, "\"planned_sessions\": \"12\""));
             expectBadRequest(VALID.replace("\"STUDY\"", "\"TEAM\""));
             verifyNoInteractions(groupCommandService);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-27 PATCH /groups/{groupId}")
+    class Update {
+
+        private static final String GROUP = "/api/v1/admin/attendance/groups/21";
+
+        private void expectBadRequest(String body) throws Exception {
+            mockMvc.perform(patch(GROUP).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+        }
+
+        @Test
+        @DisplayName("TC-010 [예외] 빈 문자열·공백·51자 name, 모르는 track 값, version 누락·null → 400. name·track에 보낸 null은 "
+                + "서비스로 넘겨 거기서 400")
+        void invalidBody() throws Exception {
+            expectBadRequest("{\"version\": 0, \"name\": \"\"}");
+            expectBadRequest("{\"version\": 0, \"name\": \" \"}");
+            expectBadRequest("{\"version\": 0, \"name\": \"" + "가".repeat(51) + "\"}");
+            expectBadRequest("{\"version\": 0, \"track\": \"X\"}");
+            expectBadRequest("{\"version\": 0, \"track\": 0}");
+            expectBadRequest("{\"name\": \"새 이름\"}");
+            expectBadRequest("{\"version\": null, \"name\": \"새 이름\"}");
+            expectBadRequest("{\"version\": \"0\", \"name\": \"새 이름\"}");
+            verifyNoInteractions(groupCommandService);
+
+            when(groupCommandService.update(eq(21L), any())).thenThrow(new CustomException(ErrorCode.INVALID_INPUT_VALUE));
+            expectBadRequest("{\"version\": 0, \"name\": null}");
+            ArgumentCaptor<GroupUpdateRequest> request = ArgumentCaptor.forClass(GroupUpdateRequest.class);
+            verify(groupCommandService).update(eq(21L), request.capture());
+            assertThat(request.getValue().getName()).isEqualTo(JsonNullable.of(null));
+            assertThat(request.getValue().getTrack()).isEqualTo(JsonNullable.undefined());
+
+            mockMvc.perform(patch(GROUP).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"version\": 0, \"track\": null, \"name\": \"" + "가".repeat(50) + "\"}"))
+                    .andExpect(status().isBadRequest());
+            verify(groupCommandService, times(2)).update(eq(21L), request.capture());
+            assertThat(request.getValue().getTrack()).isEqualTo(JsonNullable.of(null));
+            assertThat(request.getValue().getName()).isEqualTo(JsonNullable.of("가".repeat(50)));
+        }
+
+        @Test
+        @DisplayName("TC-011 [예외] 모르는 필드·바꿀 수 없는 필드(group_type·study_kind·season_period_id·planned_sessions) → 400")
+        void unknownField() throws Exception {
+            expectBadRequest("{\"version\": 0, \"color\": \"red\"}");
+            expectBadRequest("{\"version\": 0, \"group_type\": \"STUDY\"}");
+            expectBadRequest("{\"version\": 0, \"study_kind\": \"GENERAL\"}");
+            expectBadRequest("{\"version\": 0, \"season_period_id\": 11}");
+            expectBadRequest("{\"version\": 0, \"planned_sessions\": 8}");
+            verifyNoInteractions(groupCommandService);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-28 DELETE /groups/{groupId}")
+    class Delete {
+
+        @Test
+        @DisplayName("TC-009 [예외] 본문 version 누락 → 400. 보내면 200과 data null")
+        void versionRequired() throws Exception {
+            mockMvc.perform(delete("/api/v1/admin/attendance/groups/21").with(authentication(auth()))
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            verifyNoInteractions(groupCommandService);
+
+            mockMvc.perform(delete("/api/v1/admin/attendance/groups/21").with(authentication(auth()))
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"version\": 3}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").value(nullValue()));
+            verify(groupCommandService).delete(21L, 3L);
         }
     }
 

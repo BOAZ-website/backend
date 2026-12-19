@@ -139,6 +139,25 @@ public class ActivityGroup {
         return deletedAt != null;
     }
 
+    public Kind kind() {
+        return Kind.of(groupType, studyKind).orElseThrow();
+    }
+
+    /** 이름 변경(ATT-27). 바뀌면 {@code @Version}이 오른다. */
+    public void rename(String name) {
+        this.name = name;
+    }
+
+    /** 부문 변경(ATT-27). 바뀌면 {@code @Version}이 오른다. 종류별 부문 규칙과 출결 유무는 호출하는 쪽이 먼저 본다. */
+    public void changeTrack(Track track) {
+        this.track = track;
+    }
+
+    /** 삭제 표시(ATT-28). 행은 남고 생성 컬럼 {@code live_name}이 NULL이 되어 이름을 다시 쓸 수 있다. */
+    public void markDeleted(LocalDateTime now) {
+        this.deletedAt = now;
+    }
+
     @Builder
     public ActivityGroup(Long activitySeasonId, Long seasonPeriodId, GroupType groupType, StudyKind studyKind,
                          String name, Track track, Integer plannedSessions) {
