@@ -3,6 +3,7 @@ package com.boaz.backend.domain.attendance.integration;
 import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.attendance.SeasonRequests;
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
@@ -19,8 +20,10 @@ import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
+import com.boaz.backend.domain.attendance.service.GroupLeaderService;
 import com.boaz.backend.domain.attendance.service.GroupMembershipService;
 import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
+import com.boaz.backend.domain.attendance.service.RosterCommandService;
 import com.boaz.backend.domain.attendance.service.SeasonCommandService;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
@@ -84,6 +87,8 @@ class GroupConcurrencyTest extends TestcontainersBase {
 
     @Autowired GroupCommandService groupService;
     @Autowired GroupMembershipService membershipService;
+    @Autowired GroupLeaderService leaderService;
+    @Autowired RosterCommandService rosterService;
     @Autowired AttendanceRecordService recordService;
     @Autowired SeasonCommandService seasonService;
     @Autowired EntityManager em;
@@ -195,22 +200,13 @@ class GroupConcurrencyTest extends TestcontainersBase {
      * {@code locked}가 열린 뒤 시작한다.
      */
     private void holdFirstGroupLock(CountDownLatch locked) {
-        Answer<?> real = mockingDetails(groupRepository).getMockCreationSettings().getDefaultAnswer();
-        AtomicBoolean held = new AtomicBoolean();
-        doAnswer(inv -> {
-            Object result = real.answer(inv);
-            if (held.compareAndSet(false, true)) {
-                locked.countDown();
-                awaitLockWait();
-            }
-            return result;
-        }).when(groupRepository).findByIdForUpdate(anyLong());
+        doAnswer(holdingFirstCall(groupRepository, locked)).when(groupRepository).findByIdForUpdate(anyLong());
     }
 
     private static Callable<GroupDetailResponse> after(CountDownLatch locked, Callable<GroupDetailResponse> action) {
         return () -> {
             if (!locked.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("첫 요청이 그룹을 잠그지 못했다");
+                throw new IllegalStateException("첫 요청이 잠금을 잡지 못했다");
             }
             return action.call();
         };
@@ -264,6 +260,47 @@ class GroupConcurrencyTest extends TestcontainersBase {
         ReflectionTestUtils.setField(request, "enrollmentId", enrollmentId);
         ReflectionTestUtils.setField(request, "version", version);
         return request;
+    }
+
+    /** 첫 호출이 잠금을 잡은 채, 다른 요청이 행 잠금을 기다리기 시작할 때까지 멈추게 하는 스파이 응답. */
+    private static Answer<?> holdingFirstCall(Object spy, CountDownLatch locked) {
+        Answer<?> real = mockingDetails(spy).getMockCreationSettings().getDefaultAnswer();
+        AtomicBoolean held = new AtomicBoolean();
+        return inv -> {
+            Object result = real.answer(inv);
+            if (held.compareAndSet(false, true)) {
+                locked.countDown();
+                awaitLockWait();
+            }
+            return result;
+        };
+    }
+
+    private Callable<GroupDetailResponse> changeLeader(Long groupId, Long enrollmentId) {
+        return () -> {
+            GroupLeaderChangeRequest request = new GroupLeaderChangeRequest();
+            ReflectionTestUtils.setField(request, "enrollmentId", enrollmentId);
+            ReflectionTestUtils.setField(request, "version", versionOf(groupId));
+            leaderService.change(groupId, request);
+            return null;
+        };
+    }
+
+    private Callable<GroupDetailResponse> cancel(Long enrollmentId) {
+        return () -> {
+            rosterService.cancelEnrollment(enrollmentId, jdbc.queryForObject(
+                    "SELECT version FROM member_enrollment WHERE id = ?", Long.class, enrollmentId));
+            return null;
+        };
+    }
+
+    private List<Long> currentLeadersOf(Long groupId) {
+        return jdbc.queryForList("SELECT enrollment_id FROM admin_group_leader WHERE group_id = ? AND revoked_at IS NULL",
+                Long.class, groupId);
+    }
+
+    private boolean isCancelled(Long enrollmentId) {
+        return count("SELECT COUNT(*) FROM member_enrollment WHERE id = ? AND deleted_at IS NOT NULL", enrollmentId) == 1;
     }
 
     private Long versionOf(Long groupId) {
@@ -590,13 +627,7 @@ class GroupConcurrencyTest extends TestcontainersBase {
                     Track.ENGINEERING, ((java.sql.Date) week.get("start_date")).toLocalDate()));
         });
         CountDownLatch locked = new CountDownLatch(1);
-        Answer<?> real = mockingDetails(enrollmentRepository).getMockCreationSettings().getDefaultAnswer();
-        doAnswer(inv -> {
-            Object result = real.answer(inv);
-            locked.countDown();
-            awaitLockWait();
-            return result;
-        }).when(enrollmentRepository).lockForUpdateByIdIn(any());
+        doAnswer(holdingFirstCall(enrollmentRepository, locked)).when(enrollmentRepository).lockForUpdateByIdIn(any());
         List<AttendanceRecordService.CellResult> saved = new ArrayList<>();
 
         List<Outcome> outcomes = runConcurrently(assign(groupId, member), after(locked, () -> {
@@ -679,5 +710,105 @@ class GroupConcurrencyTest extends TestcontainersBase {
         assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
         assertThat(membersOf(teamA)).containsExactly(second);
         assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id = ?", first)).isEqualTo(1);
+    }
+
+    // ── ATT-31 ──────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("ATT-31 TC-014 교체와 새 그룹장 등록 취소(ATT-22)가 동시에 오면 등록 잠금 순서대로 처리한다. 교체가 먼저면 취소는 "
+            + "ENROLLMENT_IN_USE, 취소가 먼저면 교체는 ENROLLMENT_NOT_FOUND")
+    void changeAndCancelNewLeader() throws Exception {
+        Long first = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long second = groupService.create(seasonId, advTeam("ADV 2팀", enroll("그룹장B"))).id();
+        Long nextA = enroll("새그룹장A");
+        Long nextB = enroll("새그룹장B");
+
+        CountDownLatch changeLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, changeLocked)).when(enrollmentRepository)
+                .lockForShareByIdIn(any());
+        List<Outcome> changeFirst = runConcurrently(changeLeader(first, nextA), after(changeLocked, cancel(nextA)));
+
+        CountDownLatch cancelLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, cancelLocked)).when(enrollmentRepository)
+                .findByIdForUpdate(anyLong());
+        List<Outcome> cancelFirst = runConcurrently(cancel(nextB), after(cancelLocked, changeLeader(second, nextB)));
+
+        assertThat(changeFirst.get(0).error()).isNull();
+        assertThat(changeFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        assertThat(currentLeadersOf(first)).containsExactly(nextA);
+        assertThat(isCancelled(nextA)).isFalse();
+        assertThat(cancelFirst.get(0).error()).isNull();
+        assertThat(cancelFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_NOT_FOUND);
+        assertThat(isCancelled(nextB)).isTrue();
+        assertThat(currentLeadersOf(second)).hasSize(1).doesNotContain(nextB);
+        assertThat(versionOf(second)).isZero();
+    }
+
+    @Test
+    @DisplayName("ATT-31 TC-015 같은 그룹을 같은 version으로 동시에 교체하면 하나만 성공하고 다른 쪽은 OPTIMISTIC_LOCK_CONFLICT. "
+            + "현재 그룹장은 하나다")
+    void concurrentChanges() throws Exception {
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"))).id();
+        Long nextA = enroll("새그룹장A");
+        Long nextB = enroll("새그룹장B");
+        meetAfterGroupSeasonRead();
+
+        List<Outcome> outcomes = runConcurrently(changeLeader(groupId, nextA), changeLeader(groupId, nextB));
+
+        assertThat(outcomes).extracting(Outcome::code).containsExactlyInAnyOrder(null,
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        Long winner = outcomes.get(0).error() == null ? nextA : nextB;
+        assertThat(currentLeadersOf(groupId)).containsExactly(winner);
+        assertThat(versionOf(groupId)).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("ATT-31 TC-016 교체와 이전 그룹장 등록 취소(ATT-22)가 동시에 와도 교착 없이 교체는 성공하고 취소는 "
+            + "ENROLLMENT_IN_USE다(어느 쪽이 먼저 등록을 잠가도 같다)")
+    void changeAndCancelPreviousLeader() throws Exception {
+        Long leaderA = enroll("그룹장A");
+        Long leaderB = enroll("그룹장B");
+        Long first = groupService.create(seasonId, advTeam("ADV 1팀", leaderA)).id();
+        Long second = groupService.create(seasonId, advTeam("ADV 2팀", leaderB)).id();
+        Long nextA = enroll("새그룹장A");
+        Long nextB = enroll("새그룹장B");
+
+        CountDownLatch changeLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, changeLocked)).when(enrollmentRepository)
+                .lockForShareByIdIn(any());
+        List<Outcome> changeFirst = runConcurrently(changeLeader(first, nextA), after(changeLocked, cancel(leaderA)));
+
+        CountDownLatch cancelLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, cancelLocked)).when(enrollmentRepository)
+                .findByIdForUpdate(anyLong());
+        List<Outcome> cancelFirst = runConcurrently(cancel(leaderB), after(cancelLocked, changeLeader(second, nextB)));
+
+        assertThat(changeFirst.get(0).error()).isNull();
+        assertThat(changeFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        assertThat(cancelFirst.get(0).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        assertThat(cancelFirst.get(1).error()).isNull();
+        assertThat(currentLeadersOf(first)).containsExactly(nextA);
+        assertThat(currentLeadersOf(second)).containsExactly(nextB);
+        assertThat(isCancelled(leaderA)).isFalse();
+        assertThat(isCancelled(leaderB)).isFalse();
+    }
+
+    @Test
+    @DisplayName("ATT-31 TC-017 해임·새 그룹장을 DB에 보낸 뒤 version을 올리다 실패하면 모두 롤백된다")
+    void changeRollsBackOnFailure() {
+        Long leader = enroll("그룹장A");
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", leader)).id();
+        Long next = enroll("새그룹장A");
+        Answer<?> real = mockingDetails(groupRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(inv -> {
+            real.answer(inv);
+            throw new IllegalStateException("version 올린 뒤 실패");
+        }).when(groupRepository).incrementVersion(anyLong());
+
+        assertThatThrownBy(() -> changeLeader(groupId, next).call()).isInstanceOf(IllegalStateException.class);
+
+        assertThat(currentLeadersOf(groupId)).containsExactly(leader);
+        assertThat(count("SELECT COUNT(*) FROM admin_group_leader WHERE group_id = ?", groupId)).isEqualTo(1);
+        assertThat(versionOf(groupId)).isZero();
     }
 }

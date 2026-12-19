@@ -2,13 +2,16 @@ package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupDeleteRequest;
+import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
+import com.boaz.backend.domain.attendance.dto.response.GroupLeaderChangeResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
+import com.boaz.backend.domain.attendance.service.GroupLeaderService;
 import com.boaz.backend.domain.attendance.service.GroupMembershipService;
 import com.boaz.backend.domain.attendance.service.GroupQueryService;
 import com.boaz.backend.global.common.ApiResponse;
@@ -26,6 +29,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -49,6 +53,7 @@ public class GroupController {
     private final GroupQueryService groupQueryService;
     private final GroupCommandService groupCommandService;
     private final GroupMembershipService groupMembershipService;
+    private final GroupLeaderService groupLeaderService;
 
     @Operation(summary = "그룹 목록 조회 (ATT-24)",
             description = "삭제한 그룹은 뺀다. 필터 group_type·study_kind·season_period_id는 여러 값을 받는다(반복 또는 "
@@ -129,6 +134,19 @@ public class GroupController {
             @Valid @RequestBody GroupMembershipRequest request
     ) {
         return ResponseEntity.ok(ApiResponse.ok(groupMembershipService.release(groupId, request)));
+    }
+
+    @Operation(summary = "그룹장 교체 (ATT-31)",
+            description = "이전 그룹장을 해임하고 새 그룹장을 지정한 뒤 version을 1 올린다. 해임만 하는 요청은 없어 "
+                    + "enrollment_id가 필수다. 같은 등록을 다시 지정하면 changed=false이고 version은 그대로다. 탈퇴·제명 "
+                    + "회원은 409. 이전 그룹장 계정 정리는 아직 연결하지 않아 previous_leader_account_removed는 항상 false다.")
+    @PreAuthorize(GROUP_WRITE)
+    @PutMapping("/groups/{groupId}/leader")
+    public ResponseEntity<ApiResponse<GroupLeaderChangeResponse>> changeLeader(
+            @PathVariable Long groupId,
+            @Valid @RequestBody GroupLeaderChangeRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(groupLeaderService.change(groupId, request)));
     }
 
     @Operation(summary = "그룹 상세 조회 (ATT-25)",

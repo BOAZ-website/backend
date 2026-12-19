@@ -236,7 +236,7 @@ public class GroupCommandService {
                     .map(id -> GroupMembership.builder()
                             .groupId(group.getId()).enrollmentId(id).activitySeasonId(seasonId).build())
                     .toList());
-            groupLeaderService.assignFirst(group, request.getLeaderEnrollmentId());
+            groupLeaderService.assign(group, request.getLeaderEnrollmentId());
             return group;
         } catch (DataIntegrityViolationException e) {
             String message = Objects.toString(e.getMostSpecificCause().getMessage());
