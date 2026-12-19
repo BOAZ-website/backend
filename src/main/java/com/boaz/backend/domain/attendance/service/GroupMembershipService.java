@@ -27,7 +27,7 @@ import java.util.Objects;
 /**
  * 구성원 배정·해제(ATT-29·30)와, 그룹 생성(ATT-26)도 쓰는 소속 검사(ADV 팀·멘멘은 반기에 같은 유형 그룹 하나, 멘멘 부문).
  *
- * <p>잠금 순서는 반기 S → 그룹 X({@link GroupWriteGuard}) → 멘멘이면 회원 S → 등록 X다. 해제는 등록을 잠그지 않는다.
+ * <p>잠금 순서는 반기 S → 그룹 X({@link GroupWriteGuard}) → 멘멘이면 회원 S → 등록 X다. 해제는 등록을 S로 잠근다.
  * {@code assign}·{@code release}는 READ COMMITTED로 실행한다. 소속은 그룹·등록을 배타 잠금한 뒤의 일반 읽기로 판정하므로,
  * 잠금을 기다리는 동안 커밋된 소속까지 봐야 한다. 격리 수준은 새 트랜잭션에서만 적용되므로 두 메서드는 다른 트랜잭션 안에서
  * 부르지 않는다. 두 검사 메서드({@code checkTrack}·{@code checkNoOtherGroup})는 호출하는 쪽이 READ COMMITTED로 등록을
@@ -98,10 +98,16 @@ public class GroupMembershipService {
     /**
      * ATT-30. 한 명을 해제하고 version을 1 올린다. 이 그룹 구성원이 아니면 400이다. 스터디 구성원이 2명 미만이 돼도
      * 막지 않는다. 승인 대기 제출 검사는 제출 표가 생기는 출결-05에서 더한다.
+     *
+     * <p>소속 행을 지우기 전에 대상 등록을 공유 잠금한다. 등록 취소(ATT-22)는 등록 X를 잡고 같은 소속 행을
+     * {@code enrollment_id} 인덱스로 지우는데, 해제는 (group_id, enrollment_id) UNIQUE 인덱스로 지워 두 DELETE가 보조
+     * 인덱스와 클러스터 레코드를 반대 순서로 잠근다. 등록에서 먼저 줄 세우지 않으면 교착된다(ATT-30 TC-009의 잠금을 뺀
+     * 변이로 확인). READ COMMITTED라 없는 등록 id를 잠금 읽기해도 갭 잠금은 걸리지 않는다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupMembershipResponse release(Long groupId, GroupMembershipRequest request) {
         ActivityGroup group = groupWriteGuard.lock(groupId, request.getVersion());
+        enrollmentRepository.lockForShareByIdIn(List.of(request.getEnrollmentId()));
         if (membershipRepository.deleteMember(groupId, request.getEnrollmentId()) == 0) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }

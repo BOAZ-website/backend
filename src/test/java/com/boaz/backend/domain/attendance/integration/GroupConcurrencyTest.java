@@ -311,6 +311,13 @@ class GroupConcurrencyTest extends TestcontainersBase {
         };
     }
 
+    private Callable<GroupDetailResponse> release(Long groupId, Long enrollmentId) {
+        return () -> {
+            membershipService.release(groupId, membership(enrollmentId, versionOf(groupId)));
+            return null;
+        };
+    }
+
     /** 방학 기간의 엔지니어링 멘멘(구성원은 {@link #enroll}로 만든 엔지니어링 회원). */
     private GroupCreateRequest menmen(String name, Long leader, Long... members) {
         GroupCreateRequest request = advTeam(name, leader, members);
@@ -996,6 +1003,31 @@ class GroupConcurrencyTest extends TestcontainersBase {
 
         assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id = ?", enrollment)).isEqualTo(1);
         assertThat(isCancelled(enrollment)).isFalse();
+    }
+
+    @Test
+    @DisplayName("ATT-30 TC-009 해제와 같은 등록 취소(ATT-22)가 동시에 와도 교착 없이 등록 잠금 순서대로 처리한다. 해제가 먼저면 "
+            + "둘 다 성공, 취소가 먼저면 해제는 소속이 없어 INVALID_INPUT_VALUE")
+    void releaseAndCancel() throws Exception {
+        Long first = enroll("구성원1");
+        Long second = enroll("구성원2");
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"), first, second)).id();
+
+        CountDownLatch releaseLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, releaseLocked)).when(enrollmentRepository)
+                .lockForShareByIdIn(any());
+        List<Outcome> releaseFirst = runConcurrently(release(groupId, first), after(releaseLocked, cancel(first)));
+
+        CountDownLatch cancelLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, cancelLocked)).when(enrollmentRepository)
+                .findByIdForUpdate(anyLong());
+        List<Outcome> cancelFirst = runConcurrently(cancel(second), after(cancelLocked, release(groupId, second)));
+
+        assertThat(releaseFirst).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(cancelFirst.get(0).error()).isNull();
+        assertThat(cancelFirst.get(1).code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(membersOf(groupId)).isEmpty();
+        assertThat(versionOf(groupId)).isEqualTo(1L);
     }
 
     @Test
