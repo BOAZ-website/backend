@@ -17,7 +17,10 @@ import java.time.LocalDate;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "season_week")
+@Table(name = "season_week", uniqueConstraints = {
+        // local 프로필(ddl-auto: create)에도 마이그레이션과 같은 이름·컬럼 순서로 만든다.
+        @UniqueConstraint(name = "uk_season_week_season_week_no", columnNames = {"activity_season_id", "week_no"})
+})
 public class SeasonWeek {
 
     @Id

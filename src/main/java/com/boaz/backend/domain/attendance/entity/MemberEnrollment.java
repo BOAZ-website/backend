@@ -20,7 +20,11 @@ import java.time.LocalDateTime;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "member_enrollment")
+@Table(name = "member_enrollment", uniqueConstraints = {
+        // local 프로필(ddl-auto: create)에도 마이그레이션과 같은 이름·컬럼 순서로 만든다.
+        @UniqueConstraint(name = "uk_member_enrollment_season_member", columnNames = {"activity_season_id", "member_id"}),
+        @UniqueConstraint(name = "uk_member_enrollment_id_season", columnNames = {"id", "activity_season_id"})
+})
 public class MemberEnrollment {
 
     public enum SeasonRole {
