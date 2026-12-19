@@ -417,7 +417,7 @@ INSERT INTO review (name, track, term, content, image_url, created_at, updated_a
 ('오엠엘', 'ENGINEERING', 17, 'MLOps 파이프라인을 직접 구축해보며 모델 배포의 전 과정을 이해할 수 있었습니다. 취업 준비에도 큰 도움이 된 경험이었어요.', null, NOW(), NOW());
 
 -- score_rule_set·score_rule 임시 데이터 (반기 확정 #281)
--- 반기 확정(ATT-03)에 쓸 기본 점수 규칙 버전. application.yml attendance.score.required-rule-keys의 필수 키를 모두 넣는다.
+-- 반기 확정(ATT-03)에 쓸 기본 점수 규칙 버전. RequiredScoreRuleKeys(코드 상수)의 필수 키를 모두 넣는다.
 -- 점수 값은 출결 규정 합의 전 자리 표시값이다. 명세에 정해진 값은 STUDY_CHINBA_PRESENT 0.50점뿐이라 나머지는 0점으로 둔다.
 INSERT INTO score_rule_set (id, name, calc_version, unexcused_late_bundle_size, study_complete_max_absences, created_at, created_by)
 VALUES (1, '기본 규칙(로컬)', 1, 3, 2, NOW(), 1);

@@ -2,7 +2,6 @@ package com.boaz.backend.domain.attendance;
 
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
@@ -12,6 +11,7 @@ import com.boaz.backend.domain.attendance.entity.ScoreRule;
 import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
+import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
@@ -63,16 +63,16 @@ public class AttendanceFixtures {
     }
 
     /** 점수 규칙 버전과 주어진 키의 규칙 행(모두 1.00점). */
-    public ScoreRuleSet scoreRuleSet(String name, ScoreRuleProperties.RuleKey... rules) {
+    public ScoreRuleSet scoreRuleSet(String name, RequiredScoreRuleKeys.RuleKey... rules) {
         return scoreRuleSet(name, Arrays.asList(rules));
     }
 
-    public ScoreRuleSet scoreRuleSet(String name, Collection<ScoreRuleProperties.RuleKey> rules) {
+    public ScoreRuleSet scoreRuleSet(String name, Collection<RequiredScoreRuleKeys.RuleKey> rules) {
         ScoreRuleSet ruleSet = em.persistFlushFind(ScoreRuleSet.builder()
                 .name(name).calcVersion(1).unexcusedLateBundleSize(3).studyCompleteMaxAbsences(2)
                 .createdAt(LocalDateTime.now()).createdBy(ruleCreatorId())
                 .build());
-        for (ScoreRuleProperties.RuleKey rule : rules) {
+        for (RequiredScoreRuleKeys.RuleKey rule : rules) {
             em.persist(ScoreRule.builder().ruleSetId(ruleSet.getId()).scope(rule.scope()).ruleKey(rule.ruleKey())
                     .points(BigDecimal.ONE).build());
         }

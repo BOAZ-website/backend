@@ -1,10 +1,10 @@
 package com.boaz.backend.domain.attendance;
 
-import com.boaz.backend.domain.attendance.config.ScoreRuleProperties.RuleKey;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.ScoreRule;
 import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
 import com.boaz.backend.domain.attendance.repository.ScoreRuleRepository;
+import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys.RuleKey;
 import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.support.TestcontainersBase;
 import jakarta.persistence.PersistenceException;
