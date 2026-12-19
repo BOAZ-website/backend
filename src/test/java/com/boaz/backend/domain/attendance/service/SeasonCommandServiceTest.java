@@ -638,7 +638,7 @@ class SeasonCommandServiceTest extends TestcontainersBase {
         @DisplayName("TC-003 [예외] 대상이 ACTIVE·ARCHIVED → SEASON_NOT_DRAFT(예정 상태의 반기만 활성화할 수 있습니다.), "
                 + "없는 반기 → SEASON_NOT_FOUND")
         void notDraft() {
-            // 이미 ACTIVE인 반기를 다시 활성화: 다른 ACTIVE 반기는 없으므로 SEASON_NOT_DRAFT다.
+            // 이미 ACTIVE인 반기를 다시 활성화: 대상이 DRAFT가 아니므로 SEASON_NOT_DRAFT다(대상 상태를 먼저 본다).
             ActivitySeason active = otherSeason("26-1", 2026, ActivitySeason.Half.H1, 79, ActivitySeason.Status.ACTIVE);
             assertThatThrownBy(() -> service.activate(active.getId()))
                     .isInstanceOfSatisfying(CustomException.class, e -> {
