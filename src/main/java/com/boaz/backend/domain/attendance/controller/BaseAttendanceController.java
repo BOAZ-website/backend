@@ -60,7 +60,7 @@ public class BaseAttendanceController {
                     + "UNCHANGED, CONFLICT, INVALID)로 준다. 기존 기록을 바꾸거나 지우면 reason 필수. 요청 전체 오류: "
                     + "track=ALL 400 INVALID_TRACK_SELECTION, cells 없음·같은 등록 중복 400, 주차 없음 404 WEEK_NOT_FOUND, "
                     + "409 SEASON_ARCHIVED → SEASON_NOT_ACTIVE → BASE_NOT_STARTED → SEASON_WEEK_VOIDED, 교착·잠금 대기 "
-                    + "시간 초과 409 OPTIMISTIC_LOCK_CONFLICT. 출석부가 없으면 만든다.")
+                    + "시간 초과 409 CONCURRENT_REQUEST_CONFLICT. 출석부가 없으면 만든다.")
     @PreAuthorize(BASE_WRITE)
     @PutMapping("/records")
     public ResponseEntity<ApiResponse<BaseRecordsResponse>> saveRecords(

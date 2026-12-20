@@ -11,6 +11,7 @@ import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonBaseWeekday;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Result;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
@@ -29,7 +30,9 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.DayOfWeek;
@@ -39,6 +42,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
 /**
  * BASE 출결 입력(ATT-38). 실제 MySQL에 반기·주차·명단을 저장해 확인한다. 셀 판정의 세부(사유 글자 수, 이모지 등)는
@@ -60,6 +65,7 @@ class BaseRecordCommandServiceTest extends TestcontainersBase {
     @Autowired TestEntityManager em;
     @Autowired BaseRecordCommandService service;
     @Autowired MutableClock clock;
+    @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
 
     private AttendanceFixtures fx;
     private ActivitySeason season;
@@ -385,5 +391,18 @@ class BaseRecordCommandServiceTest extends TestcontainersBase {
                 .containsExactly(Result.INVALID, Result.INVALID);
         assertThat(response.summary()).isEqualTo(new BaseSheetResponse.Summary(2, 0, 2, List.of()));
         assertThat(sessionCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("TC-020 셀 등록 잠금 읽기가 교착 상태·잠금 대기 시간 초과로 실패하면 요청 전체가 409 CONCURRENT_REQUEST_CONFLICT다"
+            + "(OPTIMISTIC_LOCK_CONFLICT가 아님). 출석부도 기록도 만들지 않는다")
+    void lockFailure() {
+        doThrow(new CannotAcquireLockException("Deadlock found when trying to get lock")).when(enrollmentRepository)
+                .lockRosterForShareByIdIn(any());
+
+        BaseRecordsRequest request = request(week(2).getId(), Track.ENGINEERING, create(minsu, Status.PRESENT));
+
+        assertError(() -> service.save(request, adminId), ErrorCode.CONCURRENT_REQUEST_CONFLICT);
+        assertThat(sessionCount()).isZero();
     }
 }

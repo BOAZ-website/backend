@@ -110,7 +110,7 @@ public class BaseRecordCommandService {
                     summary(seasonId, track, session), results);
         } catch (PessimisticLockingFailureException e) {
             // 교착 상태나 잠금 대기 시간 초과. MySQL이 트랜잭션을 이미 되돌렸을 수 있어 이어 가지 않는다.
-            throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            throw new CustomException(ErrorCode.CONCURRENT_REQUEST_CONFLICT);
         }
     }
 

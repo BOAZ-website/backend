@@ -73,7 +73,7 @@ import java.util.stream.IntStream;
  *         갭 잠금을 거는데, 이를 쥔 채 다른 칸을 INSERT하면 화면 전체를 저장하는 요청끼리 서로의 갭 잠금을 기다려 교착
  *         상태가 된다. 마지막에 확인하면 갭 잠금을 쥔 채 INSERT하는 순서가 생기지 않는다</li>
  *     <li>요청끼리 칸을 잠그는 순서가 엇갈리지 않도록 셀을 회원 id → 외부 참가자 id 순서로 처리한다(결과는 요청 순서).
- *         그래도 교착 상태나 잠금 대기 시간 초과가 나면 요청 전체를 409 {@code OPTIMISTIC_LOCK_CONFLICT}로 실패시킨다</li>
+ *         그래도 교착 상태나 잠금 대기 시간 초과가 나면 요청 전체를 409 {@code CONCURRENT_REQUEST_CONFLICT}로 실패시킨다</li>
  * </ul>
  *
  * <p><b>반기 등록 잠금.</b> 반기 행 공유 잠금 다음, 기록을 잠그거나 넣기 전에 회원 셀의 반기 등록을 id 오름차순으로
@@ -286,7 +286,7 @@ public class AttendanceRecordService {
             }
         } catch (PessimisticLockingFailureException e) {
             // 교착 상태나 잠금 대기 시간 초과. MySQL이 트랜잭션을 이미 되돌렸을 수 있어 이어 가지 않는다.
-            throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            throw new CustomException(ErrorCode.CONCURRENT_REQUEST_CONFLICT);
         }
         return Arrays.asList(results);
     }
