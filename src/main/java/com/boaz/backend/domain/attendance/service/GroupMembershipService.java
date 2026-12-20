@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
@@ -45,6 +46,7 @@ public class GroupMembershipService {
     private final MemberRepository memberRepository;
     private final MemberEnrollmentRepository enrollmentRepository;
     private final GroupMembershipRepository membershipRepository;
+    private final AdminGroupLeaderRepository leaderRepository;
     private final GroupAssembler groupAssembler;
 
     /** ATT-29. 한 명을 배정하고 version을 1 올린다. 판정 순서는 이 그룹 구성원 409가 다른 그룹 소속 409보다 먼저다. */
@@ -99,6 +101,11 @@ public class GroupMembershipService {
      * ATT-30. 한 명을 해제하고 version을 1 올린다. 이 그룹 구성원이 아니면 400이다. 스터디 구성원이 2명 미만이 돼도
      * 막지 않는다. 승인 대기 제출 검사는 제출 표가 생기는 출결-05에서 더한다.
      *
+     * <p>현재 그룹장은 409 {@code GROUP_LEADER_NOT_REMOVABLE}로 거부한다. 그룹장은 구성원 중에서 고르므로, 빼려면 그룹장을
+     * 먼저 바꾼다(출결 담당 결정 2026-12-19). 그룹장을 바꾸는 쓰기(ATT-28·31)는 모두 이 그룹 행을 배타 잠금하므로, 그룹 잠금
+     * 뒤의 일반 읽기(READ COMMITTED)는 마지막으로 커밋된 그룹장을 본다. 같은 그룹 version을 받은 교체(ATT-31)와 해제가
+     * 겹치면 뒤에 잠금을 얻은 쪽이 version 409로 끝난다.
+     *
      * <p>소속 행을 지우기 전에 대상 등록을 공유 잠금한다. 등록 취소(ATT-22)는 등록 X를 잡고 같은 소속 행을
      * {@code enrollment_id} 인덱스로 지우는데, 해제는 (group_id, enrollment_id) UNIQUE 인덱스로 지워 두 DELETE가 보조
      * 인덱스와 클러스터 레코드를 반대 순서로 잠근다. 등록에서 먼저 줄 세우지 않으면 교착된다(두 DELETE 직전에 만나게 한
@@ -108,6 +115,10 @@ public class GroupMembershipService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupMembershipResponse release(Long groupId, GroupMembershipRequest request) {
         ActivityGroup group = groupWriteGuard.lock(groupId, request.getVersion());
+        if (leaderRepository.findCurrentLeaderNames(List.of(groupId)).stream()
+                .anyMatch(leader -> leader.getEnrollmentId().equals(request.getEnrollmentId()))) {
+            throw new CustomException(ErrorCode.GROUP_LEADER_NOT_REMOVABLE);
+        }
         enrollmentRepository.lockForShareByIdIn(List.of(request.getEnrollmentId()));
         if (membershipRepository.deleteMember(groupId, request.getEnrollmentId()) == 0) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);

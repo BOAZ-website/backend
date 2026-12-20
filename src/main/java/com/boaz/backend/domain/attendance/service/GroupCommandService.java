@@ -74,8 +74,8 @@ public class GroupCommandService {
         ActivityGroup.Kind kind = validateRequest(request);
         Long leaderId = request.getLeaderEnrollmentId();
         List<Long> memberIds = request.memberEnrollmentIdsOrEmpty();
+        // 그룹장은 구성원 중 한 명이라(validateRequest) 구성원 등록만 모으면 그룹장 등록도 들어 있다.
         SortedSet<Long> enrollmentIds = new TreeSet<>(memberIds);
-        enrollmentIds.add(leaderId);
         // 잠그기 전에는 값만 읽는다. 엔티티를 올리면 뒤의 잠금 읽기가 그 옛 엔티티를 돌려준다.
         Map<Long, EnrollmentKey> keys = enrollmentRepository.findKeysByIdIn(enrollmentIds).stream()
                 .collect(Collectors.toMap(EnrollmentKey::getId, Function.identity()));
@@ -110,10 +110,10 @@ public class GroupCommandService {
                 GroupMembershipService.checkTrack(request.getTrack(), enrollment, members.get(enrollment.getMemberId()));
             }
         }
-        if (kind.isExclusive() && !memberIds.isEmpty()) {
+        if (kind.isExclusive()) {
             membershipService.checkNoOtherGroup(kind, memberIds);
         }
-        return groupAssembler.toDetail(insert(seasonId, request, enrollmentIds, memberIds));
+        return groupAssembler.toDetail(insert(seasonId, request, enrollmentIds));
     }
 
     /**
@@ -175,7 +175,11 @@ public class GroupCommandService {
         return value.isPresent() ? value.get() : current;
     }
 
-    /** 요청만으로 판정하는 400. 반기·기간·등록을 읽기 전에 본다. */
+    /**
+     * 요청만으로 판정하는 400. 반기·기간·등록을 읽기 전에 본다. 그룹장은 구성원 중에서 고르므로 {@code member_enrollment_ids}에
+     * 그룹장이 없으면 400이고, 스터디 인원(2명 이상)은 구성원 목록의 서로 다른 등록 수로만 센다. ADV 팀은 그룹장 한 명이면
+     * 된다(출결 담당 결정 2026-12-19).
+     */
     private static ActivityGroup.Kind validateRequest(GroupCreateRequest request) {
         ActivityGroup.Kind kind = ActivityGroup.Kind.of(request.getGroupType(), request.getStudyKind())
                 .orElseThrow(() -> new CustomException(ErrorCode.INVALID_INPUT_VALUE));
@@ -186,12 +190,12 @@ public class GroupCommandService {
         if (!periodFieldsOk || !trackOk) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
-        if (kind.isStudy()) {
-            Set<Long> people = new HashSet<>(request.memberEnrollmentIdsOrEmpty());
-            people.add(request.getLeaderEnrollmentId());
-            if (people.size() < 2) {
-                throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
-            }
+        List<Long> memberIds = request.memberEnrollmentIdsOrEmpty();
+        if (!memberIds.contains(request.getLeaderEnrollmentId())) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        if (kind.isStudy() && new HashSet<>(memberIds).size() < 2) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         return kind;
     }
@@ -223,16 +227,14 @@ public class GroupCommandService {
      * 그룹 → 소속(등록 id 오름차순) → 그룹장 순서로 넣고 바로 내보낸다. 커밋 때 나는 제약 위반은 전역 처리기에 없어 500이
      * 되므로, 여기서 내보내고 제약 이름으로 409를 고른다.
      */
-    private ActivityGroup insert(Long seasonId, GroupCreateRequest request, SortedSet<Long> enrollmentIds,
-                                 List<Long> memberIds) {
+    private ActivityGroup insert(Long seasonId, GroupCreateRequest request, SortedSet<Long> enrollmentIds) {
         try {
             ActivityGroup group = groupRepository.saveAndFlush(ActivityGroup.builder()
                     .activitySeasonId(seasonId).seasonPeriodId(request.getSeasonPeriodId())
                     .groupType(request.getGroupType()).studyKind(request.getStudyKind())
                     .name(request.getName()).track(request.getTrack()).plannedSessions(request.getPlannedSessions())
                     .build());
-            Set<Long> memberSet = Set.copyOf(memberIds);
-            membershipRepository.saveAllAndFlush(enrollmentIds.stream().filter(memberSet::contains)
+            membershipRepository.saveAllAndFlush(enrollmentIds.stream()
                     .map(id -> GroupMembership.builder()
                             .groupId(group.getId()).enrollmentId(id).activitySeasonId(seasonId).build())
                     .toList());

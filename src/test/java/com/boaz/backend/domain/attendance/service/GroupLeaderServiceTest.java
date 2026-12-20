@@ -65,8 +65,21 @@ class GroupLeaderServiceTest extends TestcontainersBase {
         fx = new AttendanceFixtures(em);
         season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
         group = fx.advTeam(season, "ADV 1팀");
-        current = enroll(season, "최유진", Member.Status.ACTIVE);
+        current = join(group, enroll(season, "최유진", Member.Status.ACTIVE));
         currentLeader = fx.assignLeader(group, current);
+    }
+
+    /** 그룹장은 구성원 중에서 고르므로(출결 담당 결정 2026-12-19) 새 그룹장 후보를 먼저 구성원으로 넣는다. */
+    private MemberEnrollment join(ActivityGroup target, MemberEnrollment enrollment) {
+        fx.addMember(target, enrollment);
+        return enrollment;
+    }
+
+    private List<Long> membersOf(ActivityGroup target) {
+        em.clear();
+        return em.getEntityManager().createQuery("SELECT m.enrollmentId FROM GroupMembership m"
+                + " WHERE m.groupId = :groupId ORDER BY m.enrollmentId", Long.class)
+                .setParameter("groupId", target.getId()).getResultList();
     }
 
     private MemberEnrollment enroll(ActivitySeason target, String name, Member.Status status) {
@@ -102,7 +115,7 @@ class GroupLeaderServiceTest extends TestcontainersBase {
     @DisplayName("TC-001 교체하면 이전 행은 해임 시각만 채워 남고, 새 그룹장 행이 생기고, version이 1 오르고, 응답에 새·이전 "
             + "그룹장이 있다")
     void change() {
-        MemberEnrollment next = enroll(season, "김민수", Member.Status.ACTIVE);
+        MemberEnrollment next = join(group, enroll(season, "김민수", Member.Status.ACTIVE));
 
         GroupLeaderChangeResponse response = service.change(group.getId(), request(next.getId(), 0L));
 
@@ -185,7 +198,7 @@ class GroupLeaderServiceTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-005 [예외] 탈퇴 회원 → 409 MEMBER_WITHDRAWN. 이전 그룹장과 version은 그대로다")
     void withdrawn() {
-        MemberEnrollment next = enroll(season, "김민수", Member.Status.WITHDRAWN);
+        MemberEnrollment next = join(group, enroll(season, "김민수", Member.Status.WITHDRAWN));
 
         assertError(() -> service.change(group.getId(), request(next.getId(), 0L)), ErrorCode.MEMBER_WITHDRAWN);
 
@@ -197,8 +210,8 @@ class GroupLeaderServiceTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-006 [예외] 제명 회원 → 409 MEMBER_EXPELLED. 수료 회원은 그룹장이 될 수 있다")
     void expelled() {
-        MemberEnrollment expelled = enroll(season, "김민수", Member.Status.EXPELLED);
-        MemberEnrollment completed = enroll(season, "이서연", Member.Status.COMPLETED);
+        MemberEnrollment expelled = join(group, enroll(season, "김민수", Member.Status.EXPELLED));
+        MemberEnrollment completed = join(group, enroll(season, "이서연", Member.Status.COMPLETED));
 
         assertError(() -> service.change(group.getId(), request(expelled.getId(), 0L)), ErrorCode.MEMBER_EXPELLED);
         assertThat(service.change(group.getId(), request(completed.getId(), 0L)).changed()).isTrue();
@@ -215,7 +228,7 @@ class GroupLeaderServiceTest extends TestcontainersBase {
         ActivitySeason draft = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
         ActivityGroup planned = fx.advTeam(draft, "ADV 1팀");
         fx.assignLeader(planned, enroll(draft, "박지훈", Member.Status.ACTIVE));
-        MemberEnrollment draftNext = enroll(draft, "정하늘", Member.Status.ACTIVE);
+        MemberEnrollment draftNext = join(planned, enroll(draft, "정하늘", Member.Status.ACTIVE));
 
         assertError(() -> service.change(old.getId(), request(next.getId(), 0L)), ErrorCode.SEASON_ARCHIVED);
         assertError(() -> service.change(old.getId(), request(next.getId(), 5L)), ErrorCode.SEASON_ARCHIVED);
@@ -248,7 +261,7 @@ class GroupLeaderServiceTest extends TestcontainersBase {
             + "정리를 연결)")
     void accountNotRemoved() {
         Long adminId = fx.admin(em.find(Member.class, current.getMemberId())).getId();
-        MemberEnrollment next = enroll(season, "김민수", Member.Status.ACTIVE);
+        MemberEnrollment next = join(group, enroll(season, "김민수", Member.Status.ACTIVE));
 
         GroupLeaderChangeResponse response = service.change(group.getId(), request(next.getId(), 0L));
 
@@ -274,10 +287,40 @@ class GroupLeaderServiceTest extends TestcontainersBase {
     @DisplayName("TC-011 [예외] 새 그룹장 행이 uk_current_group_leader를 어기면 409 OPTIMISTIC_LOCK_CONFLICT로 바꾼다(해임 "
             + "UPDATE를 먼저 내보내지 않아 실제 제약 위반을 낸다)")
     void uniqueViolation() {
-        MemberEnrollment next = enroll(season, "김민수", Member.Status.ACTIVE);
+        MemberEnrollment next = join(group, enroll(season, "김민수", Member.Status.ACTIVE));
         doNothing().when(leaderRepository).flush();
 
         assertError(() -> service.change(group.getId(), request(next.getId(), 0L)),
                 ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+    }
+
+    @Test
+    @DisplayName("TC-020 [예외] 새 그룹장이 이 그룹 구성원이 아니면 400 INVALID_INPUT_VALUE(다른 반기 400 뒤, 탈퇴·제명 409 앞). "
+            + "다른 그룹의 구성원이어도 같고, 그룹장·구성원·version은 그대로다")
+    void notMember() {
+        MemberEnrollment outsider = enroll(season, "김민수", Member.Status.ACTIVE);
+        MemberEnrollment withdrawnOutsider = enroll(season, "이서연", Member.Status.WITHDRAWN);
+        MemberEnrollment elsewhere = join(fx.advTeam(season, "ADV 2팀"), enroll(season, "박지훈", Member.Status.ACTIVE));
+
+        assertError(() -> service.change(group.getId(), request(outsider.getId(), 0L)), ErrorCode.INVALID_INPUT_VALUE);
+        assertError(() -> service.change(group.getId(), request(withdrawnOutsider.getId(), 0L)),
+                ErrorCode.INVALID_INPUT_VALUE);
+        assertError(() -> service.change(group.getId(), request(elsewhere.getId(), 0L)),
+                ErrorCode.INVALID_INPUT_VALUE);
+
+        assertThat(currentLeaders()).containsExactly(current.getId());
+        assertThat(membersOf(group)).containsExactly(current.getId());
+        assertThat(versionOf(group)).isZero();
+    }
+
+    @Test
+    @DisplayName("TC-021 교체한 뒤에도 이전 그룹장은 구성원으로 남고, 새 그룹장도 그대로 구성원이다")
+    void previousLeaderStaysMember() {
+        MemberEnrollment next = join(group, enroll(season, "김민수", Member.Status.ACTIVE));
+
+        service.change(group.getId(), request(next.getId(), 0L));
+
+        assertThat(currentLeaders()).containsExactly(next.getId());
+        assertThat(membersOf(group)).containsExactlyInAnyOrder(current.getId(), next.getId());
     }
 }

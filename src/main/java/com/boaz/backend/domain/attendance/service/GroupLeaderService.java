@@ -7,6 +7,7 @@ import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupLeaderChangeResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.LockedEnrollment;
@@ -45,11 +46,14 @@ public class GroupLeaderService {
     private final MemberRepository memberRepository;
     private final MemberEnrollmentRepository enrollmentRepository;
     private final AdminGroupLeaderRepository leaderRepository;
+    private final GroupMembershipRepository membershipRepository;
     private final Clock clock;
 
     /**
      * ATT-31. 현재 그룹장을 해임하고 새 그룹장을 넣은 뒤 version을 1 올린다. 같은 등록을 다시 지정하면 아무것도 바꾸지 않고
-     * {@code changed=false}다.
+     * {@code changed=false}다. 새 그룹장은 이 그룹 구성원이어야 하고(아니면 400), 이전 그룹장은 구성원으로 남는다(출결 담당
+     * 결정 2026-12-19). 구성원 여부는 그룹 X와 새 등록 S를 잡은 뒤의 일반 읽기다. 이 그룹의 소속을 바꾸는 배정·해제(ATT-29·30)는
+     * 그룹 X에서, 소속을 지우는 등록 취소(ATT-22)는 등록 X에서 이 요청과 줄 선다.
      *
      * <p>잠금 순서는 반기 S → 그룹 X({@link GroupWriteGuard}) → 새 그룹장 회원 S → 새 등록·현재 그룹장 등록 S(id 오름차순)
      * → 현재 그룹장 행 X다. 현재 그룹장 등록도 잠가, 그 등록의 취소(ATT-22)와의 순서를 그룹장 행보다 먼저 등록 단계에서
@@ -80,6 +84,9 @@ public class GroupLeaderService {
         }
         if (!target.getActivitySeasonId().equals(group.getActivitySeasonId())) {
             throw new CustomException(ErrorCode.ENROLLMENT_SEASON_MISMATCH);
+        }
+        if (!membershipRepository.existsByGroupIdAndEnrollmentId(groupId, enrollmentId)) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         checkEligible(leader);
 

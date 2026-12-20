@@ -156,6 +156,21 @@ class GroupControllerTest {
         }
 
         @Test
+        @DisplayName("TC-028 [예외] member_enrollment_ids 누락·null → 400 INVALID_INPUT_VALUE. ADV 팀도 그룹장을 넣은 구성원 목록이 "
+                + "필수다")
+        void membersRequired() throws Exception {
+            String ids = ", \"member_enrollment_ids\": [203, 204]";
+            String adv = """
+                    {"group_type": "ADV_TEAM", "track": "ENGINEERING", "name": "ADV 1팀", "leader_enrollment_id": 204}
+                    """;
+            expectBadRequest(VALID.replace(ids, ""));
+            expectBadRequest(VALID.replace(ids, ", \"member_enrollment_ids\": null"));
+            expectBadRequest(adv);
+            expectBadRequest(adv.replace("204}", "204, \"member_enrollment_ids\": null}"));
+            verifyNoInteractions(groupCommandService);
+        }
+
+        @Test
         @DisplayName("TC-017 [예외] 이름 누락·빈 값·공백·51자, 모르는 필드 → 400 INVALID_INPUT_VALUE. 50자는 통과")
         void nameAndUnknownField() throws Exception {
             String name = "\"name\": \"SQL 심화 스터디\"";
@@ -374,6 +389,19 @@ class GroupControllerTest {
                         .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
             }
             verifyNoInteractions(groupMembershipService);
+        }
+
+        @Test
+        @DisplayName("TC-013 [예외] 해제 대상이 현재 그룹장이면 409 GROUP_LEADER_NOT_REMOVABLE과 명세 문구")
+        void currentLeaderConflict() throws Exception {
+            when(groupMembershipService.release(eq(20L), any()))
+                    .thenThrow(new CustomException(ErrorCode.GROUP_LEADER_NOT_REMOVABLE));
+
+            mockMvc.perform(delete(MEMBERSHIPS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"enrollment_id\": 205, \"version\": 2}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error_code").value("GROUP_LEADER_NOT_REMOVABLE"))
+                    .andExpect(jsonPath("$.message").value("그룹장은 구성원에서 뺄 수 없습니다. 그룹장을 먼저 바꿔 주세요."));
         }
 
         @Test

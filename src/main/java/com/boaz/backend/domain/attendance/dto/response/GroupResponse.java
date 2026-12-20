@@ -17,7 +17,7 @@ public record GroupResponse(
         @Schema(description = "스터디 계획 회차. ADV 팀이면 null", nullable = true) Integer plannedSessions,
         @Schema(description = "활동 1주차. 반기 시작일이 속한 공통 주차(휴강 주차여도 그대로)")
         FirstWeek activityFirstWeek,
-        @Schema(description = "구성원 수(group_membership 행 수)", example = "2") Integer memberCount,
+        @Schema(description = "구성원 수(group_membership 행 수). 그룹장도 구성원이라 포함", example = "2") Integer memberCount,
         @Schema(description = "현재 그룹장. 팀장 없는 그룹은 허용하지 않아 항상 있다") Leader leader,
         @Schema(description = "동시 수정 값(activity_group.version)", example = "1") Long version
 ) {

@@ -40,8 +40,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -105,16 +107,29 @@ class GroupCommandServiceTest extends TestcontainersBase {
         return request;
     }
 
+    /**
+     * 그룹장은 구성원 중에서 고르므로(출결 담당 결정 2026-12-19) 아래 세 헬퍼는 구성원 목록 맨 앞에 그룹장을 넣는다. 그룹장을
+     * 구성원에서 빼야 하는 경우는 {@link #request}를 직접 쓴다.
+     */
+    private static Long[] withLeader(Long leader, Long... members) {
+        Set<Long> ids = new LinkedHashSet<>(List.of(leader));
+        ids.addAll(Arrays.asList(members));
+        return ids.toArray(Long[]::new);
+    }
+
     private static GroupCreateRequest adv(String name, Long leader, Long... members) {
-        return request(GroupType.ADV_TEAM, null, null, Track.ENGINEERING, name, null, leader, members);
+        return request(GroupType.ADV_TEAM, null, null, Track.ENGINEERING, name, null, leader,
+                withLeader(leader, members));
     }
 
     private GroupCreateRequest general(String name, Long leader, Long... members) {
-        return request(GroupType.STUDY, StudyKind.GENERAL, vacation(), null, name, 12, leader, members);
+        return request(GroupType.STUDY, StudyKind.GENERAL, vacation(), null, name, 12, leader,
+                withLeader(leader, members));
     }
 
     private GroupCreateRequest menmen(String name, Track track, Long leader, Long... members) {
-        return request(GroupType.STUDY, StudyKind.MENMEN, vacation(), track, name, 7, leader, members);
+        return request(GroupType.STUDY, StudyKind.MENMEN, vacation(), track, name, 7, leader,
+                withLeader(leader, members));
     }
 
     private static void assertError(ThrowingCallable call, ErrorCode code) {
@@ -179,8 +194,8 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertThat(advTeam.version()).isZero();
             assertThat(advTeam.leader().enrollmentId()).isEqualTo(leader.getId());
             assertThat(advTeam.members()).extracting(GroupDetailResponse.Member::enrollmentId)
-                    .containsExactly(member.getId());
-            assertThat(advTeam.memberCount()).isEqualTo(1);
+                    .containsExactly(leader.getId(), member.getId());
+            assertThat(advTeam.memberCount()).isEqualTo(2);
             assertThat(mm.studyKind()).isEqualTo(StudyKind.MENMEN);
             assertThat(mm.track()).isEqualTo(Track.ENGINEERING);
             assertThat(mm.plannedSessions()).isEqualTo(7);
@@ -189,7 +204,7 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertThat(study.track()).isNull();
             assertThat(study.periodType()).isEqualTo(SeasonPeriod.Type.VACATION);
             assertThat(study.activityFirstWeek().weekNo()).isEqualTo(1);
-            assertThat(count("group_membership", advTeam.id())).isEqualTo(1);
+            assertThat(count("group_membership", advTeam.id())).isEqualTo(2);
             assertThat(count("group_membership", mm.id())).isEqualTo(2);
             assertThat(count("admin_group_leader", study.id())).isEqualTo(1);
         }
@@ -224,15 +239,15 @@ class GroupCommandServiceTest extends TestcontainersBase {
         void requestOnlyBadRequestBeforeNotFound() {
             Long missing = 999_999L;
             List<GroupCreateRequest> bad = List.of(
-                    request(GroupType.ADV_TEAM, StudyKind.GENERAL, null, Track.ENGINEERING, "a", null, 1L),
-                    request(GroupType.STUDY, null, 1L, null, "b", 12, 1L, 2L),
-                    request(GroupType.ADV_TEAM, null, 1L, Track.ENGINEERING, "c", null, 1L),
-                    request(GroupType.ADV_TEAM, null, null, Track.ENGINEERING, "d", 7, 1L),
-                    request(GroupType.ADV_TEAM, null, null, null, "e", null, 1L),
-                    request(GroupType.STUDY, StudyKind.MENMEN, 1L, null, "f", 7, 1L, 2L),
-                    request(GroupType.STUDY, StudyKind.GENERAL, 1L, Track.ANALYSIS, "g", 12, 1L, 2L),
-                    request(GroupType.STUDY, StudyKind.GENERAL, 1L, null, "h", null, 1L, 2L),
-                    request(GroupType.STUDY, StudyKind.GENERAL, null, null, "i", 12, 1L, 2L));
+                    request(GroupType.ADV_TEAM, StudyKind.GENERAL, null, Track.ENGINEERING, "a", null, 1L, 1L),
+                    request(GroupType.STUDY, null, 1L, null, "b", 12, 1L, 1L, 2L),
+                    request(GroupType.ADV_TEAM, null, 1L, Track.ENGINEERING, "c", null, 1L, 1L),
+                    request(GroupType.ADV_TEAM, null, null, Track.ENGINEERING, "d", 7, 1L, 1L),
+                    request(GroupType.ADV_TEAM, null, null, null, "e", null, 1L, 1L),
+                    request(GroupType.STUDY, StudyKind.MENMEN, 1L, null, "f", 7, 1L, 1L, 2L),
+                    request(GroupType.STUDY, StudyKind.GENERAL, 1L, Track.ANALYSIS, "g", 12, 1L, 1L, 2L),
+                    request(GroupType.STUDY, StudyKind.GENERAL, 1L, null, "h", null, 1L, 1L, 2L),
+                    request(GroupType.STUDY, StudyKind.GENERAL, null, null, "i", 12, 1L, 1L, 2L));
 
             for (GroupCreateRequest request : bad) {
                 assertError(() -> service.create(missing, request), ErrorCode.INVALID_INPUT_VALUE);
@@ -240,10 +255,10 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertError(() -> service.create(missing, adv("ADV", 1L)), ErrorCode.SEASON_NOT_FOUND);
 
             assertError(() -> service.create(missing, request(GroupType.STUDY, StudyKind.GENERAL, vacation(), null,
-                    "다른 반기 기간", 12, 1L, 2L)), ErrorCode.SEASON_NOT_FOUND);
+                    "다른 반기 기간", 12, 1L, 1L, 2L)), ErrorCode.SEASON_NOT_FOUND);
             ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
             assertError(() -> service.create(archived.getId(), request(GroupType.STUDY, StudyKind.MENMEN, semester(),
-                    Track.ENGINEERING, "학기 멘멘", 10, 1L, 2L)), ErrorCode.SEASON_ARCHIVED);
+                    Track.ENGINEERING, "학기 멘멘", 10, 1L, 1L, 2L)), ErrorCode.SEASON_ARCHIVED);
         }
 
         @Test
@@ -253,22 +268,25 @@ class GroupCommandServiceTest extends TestcontainersBase {
             MemberEnrollment member = enroll("이서연", Track.ENGINEERING);
 
             assertError(() -> service.create(season.getId(), request(GroupType.STUDY, StudyKind.MENMEN, semester(),
-                    Track.ENGINEERING, "멘멘", 10, leader.getId(), member.getId())), ErrorCode.INVALID_INPUT_VALUE);
+                    Track.ENGINEERING, "멘멘", 10, leader.getId(), leader.getId(), member.getId())),
+                    ErrorCode.INVALID_INPUT_VALUE);
         }
 
         @Test
         @DisplayName("TC-006 [예외] 멘멘 구성원의 본래·병행 부문이 모두 그룹 부문과 다르면 400 MEMBER_TRACK_MISMATCH, 병행 부문이 "
-                + "같으면 허용")
+                + "같으면 허용. 그룹장도 구성원이라 같은 검사를 받는다")
         void menmenTrack() {
-            MemberEnrollment leader = enroll("박지훈", Track.ANALYSIS);
+            MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
             MemberEnrollment other = enroll("이서연", Track.ANALYSIS);
             MemberEnrollment parallel = enroll(season, "정하늘", Track.ANALYSIS, Member.Status.ACTIVE,
                     Track.ENGINEERING);
 
             assertError(() -> service.create(season.getId(),
                     menmen("멘멘 A", Track.ENGINEERING, leader.getId(), other.getId())), ErrorCode.MEMBER_TRACK_MISMATCH);
+            assertError(() -> service.create(season.getId(),
+                    menmen("멘멘 A", Track.ENGINEERING, other.getId(), leader.getId())), ErrorCode.MEMBER_TRACK_MISMATCH);
             assertThat(service.create(season.getId(), menmen("멘멘 B", Track.ENGINEERING, leader.getId(),
-                    parallel.getId())).memberCount()).isEqualTo(1);
+                    parallel.getId())).memberCount()).isEqualTo(2);
         }
 
         @Test
@@ -280,27 +298,30 @@ class GroupCommandServiceTest extends TestcontainersBase {
             Long m = member.getId();
 
             assertError(() -> service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, vacation(),
-                    null, "방학", 6, l, m)), ErrorCode.INVALID_INPUT_VALUE);
+                    null, "방학", 6, l, l, m)), ErrorCode.INVALID_INPUT_VALUE);
             assertError(() -> service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, semester(),
-                    null, "학기", 9, l, m)), ErrorCode.INVALID_INPUT_VALUE);
+                    null, "학기", 9, l, l, m)), ErrorCode.INVALID_INPUT_VALUE);
             assertThat(service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, vacation(), null,
-                    "방학", 7, l, m)).plannedSessions()).isEqualTo(7);
+                    "방학", 7, l, l, m)).plannedSessions()).isEqualTo(7);
             assertThat(service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, semester(), null,
-                    "학기", 10, l, m)).plannedSessions()).isEqualTo(10);
+                    "학기", 10, l, l, m)).plannedSessions()).isEqualTo(10);
         }
 
         @Test
-        @DisplayName("TC-008 [예외] 스터디 인원이 그룹장 포함 1명이면 반기 조회 전에 400, 그룹장+1명은 허용")
+        @DisplayName("TC-008 [예외] 스터디 구성원이 [그룹장]만이면 반기 조회 전에 400, [그룹장, 1명]은 허용. 인원은 "
+                + "member_enrollment_ids의 서로 다른 등록 수로만 센다")
         void studyHeadcount() {
             MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
             MemberEnrollment member = enroll("이서연", Track.ENGINEERING);
+            Long l = leader.getId();
 
-            assertError(() -> service.create(999_999L, general("혼자", leader.getId(), leader.getId())),
-                    ErrorCode.INVALID_INPUT_VALUE);
-            assertError(() -> service.create(999_999L, general("혼자", leader.getId())),
-                    ErrorCode.INVALID_INPUT_VALUE);
-            assertThat(service.create(season.getId(), general("둘", leader.getId(), member.getId())).memberCount())
-                    .isEqualTo(1);
+            for (StudyKind kind : StudyKind.values()) {
+                Track track = kind == StudyKind.MENMEN ? Track.ENGINEERING : null;
+                assertError(() -> service.create(999_999L, request(GroupType.STUDY, kind, vacation(), track, "혼자", 7,
+                        l, l)), ErrorCode.INVALID_INPUT_VALUE);
+            }
+            assertThat(service.create(season.getId(), general("둘", l, member.getId())).memberCount())
+                    .isEqualTo(2);
         }
 
         @Test
@@ -349,9 +370,10 @@ class GroupCommandServiceTest extends TestcontainersBase {
         @DisplayName("TC-012 [예외] 같은 반기·종류·기간에 같은 이름의 살아 있는 그룹 → 409 DUPLICATE_GROUP_NAME, 삭제한 그룹 이름은 다시 쓴다")
         void duplicateName() {
             MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
+            MemberEnrollment other = enroll("이서연", Track.ENGINEERING);
             Long first = service.create(season.getId(), adv("ADV 1팀", leader.getId())).id();
 
-            assertError(() -> service.create(season.getId(), adv("ADV 1팀", leader.getId())),
+            assertError(() -> service.create(season.getId(), adv("ADV 1팀", other.getId())),
                     ErrorCode.DUPLICATE_GROUP_NAME);
             delete(first);
             assertThat(service.create(season.getId(), adv("ADV 1팀", leader.getId())).name()).isEqualTo("ADV 1팀");
@@ -365,30 +387,35 @@ class GroupCommandServiceTest extends TestcontainersBase {
             MemberEnrollment member = fx.enroll(fx.member("김민수", "98", 28, Track.ENGINEERING, Member.Status.ACTIVE),
                     season, SeasonRole.BASE, null);
             MemberEnrollment later = enroll("최유진", Track.ENGINEERING);
+            MemberEnrollment leader3 = enroll("정하늘", Track.ENGINEERING);
+            MemberEnrollment leader2 = enroll("한지민", Track.ENGINEERING);
             Long first = service.create(season.getId(), adv("ADV 1팀", leader.getId(), member.getId())).id();
-            service.create(season.getId(), adv("ADV 3팀", leader.getId(), later.getId()));
+            service.create(season.getId(), adv("ADV 3팀", leader3.getId(), later.getId()));
 
             assertThatThrownBy(() -> service.create(season.getId(),
-                    adv("ADV 2팀", leader.getId(), later.getId(), member.getId())))
+                    adv("ADV 2팀", leader2.getId(), later.getId(), member.getId())))
                     .isInstanceOf(CustomException.class)
                     .satisfies(e -> {
                         assertThat(((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
                         assertThat(e.getMessage()).isEqualTo("김민수98 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.");
                     });
+            // 그룹장도 구성원이라 다른 ADV 팀의 그룹장은 같은 검사에 걸린다.
+            assertError(() -> service.create(season.getId(), adv("ADV 2팀", leader.getId())),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
             service.create(season.getId(), general("스터디 A", leader.getId(), member.getId()));
             assertThat(service.create(season.getId(), general("스터디 B", leader.getId(), member.getId())).memberCount())
-                    .isEqualTo(1);
+                    .isEqualTo(2);
             delete(first);
-            assertThat(service.create(season.getId(), adv("ADV 2팀", leader.getId(), member.getId())).memberCount())
-                    .isEqualTo(1);
+            assertThat(service.create(season.getId(), adv("ADV 2팀", leader2.getId(), member.getId())).memberCount())
+                    .isEqualTo(2);
 
             // 멘멘: 일반 스터디 소속(스터디 A·B)은 멘멘 생성을 막지 않고, 다른 멘멘 소속은 막는다.
             service.create(season.getId(), menmen("멘멘 A", Track.ENGINEERING, leader.getId(), member.getId()));
             assertError(() -> service.create(season.getId(),
-                    menmen("멘멘 B", Track.ENGINEERING, leader.getId(), member.getId())),
+                    menmen("멘멘 B", Track.ENGINEERING, later.getId(), member.getId())),
                     ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
             assertThat(service.create(season.getId(), general("스터디 C", leader.getId(), member.getId())).memberCount())
-                    .isEqualTo(1);
+                    .isEqualTo(2);
         }
 
         @Test
@@ -404,6 +431,49 @@ class GroupCommandServiceTest extends TestcontainersBase {
         @DisplayName("TC-015 [예외] 반기가 없으면 404 SEASON_NOT_FOUND")
         void seasonNotFound() {
             assertError(() -> service.create(999_999L, adv("ADV 1팀", 1L)), ErrorCode.SEASON_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-025 [예외] 그룹장이 member_enrollment_ids에 없으면 종류와 관계없이 반기 조회 전에 400 INVALID_INPUT_VALUE. "
+                + "구성원 목록 생략·[]도 같다")
+        void leaderNotInMembers() {
+            MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
+            MemberEnrollment a = enroll("이서연", Track.ENGINEERING);
+            MemberEnrollment b = enroll("정하늘", Track.ENGINEERING);
+            Long l = leader.getId();
+            GroupCreateRequest omitted = request(GroupType.ADV_TEAM, null, null, Track.ENGINEERING, "생략", null, l);
+            ReflectionTestUtils.setField(omitted, "memberEnrollmentIds", null);
+
+            List<GroupCreateRequest> bad = List.of(
+                    request(GroupType.ADV_TEAM, null, null, Track.ENGINEERING, "ADV", null, l, a.getId()),
+                    request(GroupType.ADV_TEAM, null, null, Track.ENGINEERING, "빈 목록", null, l),
+                    omitted,
+                    request(GroupType.STUDY, StudyKind.GENERAL, vacation(), null, "일반", 12, l, a.getId(), b.getId()),
+                    request(GroupType.STUDY, StudyKind.MENMEN, vacation(), Track.ENGINEERING, "멘멘", 7, l, a.getId(),
+                            b.getId()));
+            for (GroupCreateRequest request : bad) {
+                assertError(() -> service.create(999_999L, request), ErrorCode.INVALID_INPUT_VALUE);
+                assertError(() -> service.create(season.getId(), request), ErrorCode.INVALID_INPUT_VALUE);
+            }
+            assertThat(((Number) em.getEntityManager().createNativeQuery("SELECT COUNT(*) FROM activity_group")
+                    .getSingleResult()).intValue()).isZero();
+        }
+
+        @Test
+        @DisplayName("TC-026 ADV 팀은 구성원이 [그룹장]만이어도 만들 수 있고, 그룹장이 구성원 목록과 소속 행에 들어간다")
+        void advLeaderOnly() {
+            MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
+
+            GroupDetailResponse created = service.create(season.getId(), request(GroupType.ADV_TEAM, null, null,
+                    Track.ENGINEERING, "ADV 1팀", null, leader.getId(), leader.getId()));
+
+            assertThat(created.leader().enrollmentId()).isEqualTo(leader.getId());
+            assertThat(created.memberCount()).isEqualTo(1);
+            assertThat(created.members()).extracting(GroupDetailResponse.Member::enrollmentId)
+                    .containsExactly(leader.getId());
+            assertThat(count("group_membership", created.id())).isEqualTo(1);
+            assertThat(queryService.getGroups(season.getId(), new GroupQueryService.Filter(null, null, null)))
+                    .singleElement().satisfies(g -> assertThat(g.memberCount()).isEqualTo(1));
         }
     }
 
@@ -555,7 +625,7 @@ class GroupCommandServiceTest extends TestcontainersBase {
 
             assertThat(moved.track()).isEqualTo(Track.ENGINEERING);
             assertThat(moved.members()).extracting(GroupDetailResponse.Member::enrollmentId)
-                    .containsExactly(member.getId());
+                    .containsExactly(leader.getId(), member.getId());
         }
     }
 
@@ -664,7 +734,7 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertThat(queryService.getGroups(season.getId(), new GroupQueryService.Filter(null, null, null)))
                     .isEmpty();
             assertThat(service.create(season.getId(), adv("ADV 2팀", leader.getId(), member.getId())).memberCount())
-                    .isEqualTo(1);
+                    .isEqualTo(2);
         }
 
         @Test

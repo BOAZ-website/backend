@@ -140,6 +140,9 @@ public enum ErrorCode {
     ENROLLMENT_SEASON_MISMATCH(HttpStatus.BAD_REQUEST, "ENROLLMENT_SEASON_MISMATCH",
             "다른 반기에 등록된 회원은 넣을 수 없습니다."),
     MEMBER_TRACK_MISMATCH(HttpStatus.BAD_REQUEST, "MEMBER_TRACK_MISMATCH", "그룹 부문과 다른 부문의 회원은 넣을 수 없습니다."),
+    /** 구성원 해제(ATT-30). 그룹장은 구성원 중에서 고르므로 현재 그룹장은 뺄 수 없다(출결 담당 결정 2026-12-19). */
+    GROUP_LEADER_NOT_REMOVABLE(HttpStatus.CONFLICT, "GROUP_LEADER_NOT_REMOVABLE",
+            "그룹장은 구성원에서 뺄 수 없습니다. 그룹장을 먼저 바꿔 주세요."),
     /** 기본 메시지는 그룹 수정(ATT-27)용. 그룹 삭제(ATT-28)는 메시지를 바꿔 던진다. */
     GROUP_IN_USE(HttpStatus.CONFLICT, "GROUP_IN_USE", "이미 출결이 있어 바꿀 수 없습니다."),
     SEASON_NOT_ACTIVE(HttpStatus.CONFLICT, "SEASON_NOT_ACTIVE", "진행 중인 반기에서만 입력할 수 있습니다."),

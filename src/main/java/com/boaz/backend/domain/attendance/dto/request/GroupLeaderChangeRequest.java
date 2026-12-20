@@ -12,7 +12,7 @@ public class GroupLeaderChangeRequest extends BaseRequest {
 
     @NotNull(message = "enrollment_id는 필수입니다.")
     @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
-    @Schema(description = "새 그룹장 등록 id", example = "201")
+    @Schema(description = "새 그룹장 등록 id. 이 그룹 구성원이어야 함", example = "201")
     private Long enrollmentId;
 
     @NotNull(message = "version은 필수입니다.")

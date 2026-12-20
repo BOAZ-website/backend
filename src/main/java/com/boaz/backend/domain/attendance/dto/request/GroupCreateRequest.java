@@ -51,15 +51,16 @@ public class GroupCreateRequest extends BaseRequest {
 
     @NotNull(message = "leader_enrollment_id는 필수입니다.")
     @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
-    @Schema(description = "그룹장 등록 id. 구성원이 아니어도 됨", example = "204")
+    @Schema(description = "그룹장 등록 id. member_enrollment_ids 중 하나여야 함", example = "204")
     private Long leaderEnrollmentId;
 
+    @NotNull(message = "member_enrollment_ids는 필수입니다.")
     @JsonDeserialize(contentUsing = AttendanceRequestValueDeserializer.class)
-    @Schema(description = "구성원 등록 id. STUDY는 그룹장을 포함한 서로 다른 등록이 2명 이상. ADV 팀은 생략·[] 가능. 중복 불가",
-            nullable = true, example = "[203, 204]")
+    @Schema(description = "구성원 등록 id. 그룹장을 반드시 포함. STUDY는 서로 다른 등록이 2명 이상, ADV 팀은 그룹장 1명 이상. "
+            + "중복 불가", example = "[203, 204]")
     private List<@NotNull(message = "member_enrollment_ids에 null 항목을 넣을 수 없습니다.") Long> memberEnrollmentIds;
 
-    /** 생략·null이면 빈 목록. */
+    /** 생략·null이면 빈 목록. 컨트롤러는 {@code @Valid}로 null을 먼저 막고, 서비스는 빈 목록이면 그룹장이 없어 400으로 본다. */
     public List<Long> memberEnrollmentIdsOrEmpty() {
         return memberEnrollmentIds == null ? List.of() : memberEnrollmentIds;
     }

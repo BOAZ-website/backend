@@ -1,6 +1,7 @@
 package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
+import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
@@ -38,14 +39,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** 그룹 구성원 배정·해제(ATT-29·30). 실제 MySQL에서 소속 UNIQUE·FK와 함께 확인한다. */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({JpaConfig.class, GroupMembershipService.class, GroupWriteGuard.class, GroupAssembler.class,
-        SeasonWriteGuard.class, MutableClock.Config.class})
+@Import({JpaConfig.class, GroupMembershipService.class, GroupLeaderService.class, GroupWriteGuard.class,
+        GroupAssembler.class, SeasonWriteGuard.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("그룹 구성원 배정·해제")
 class GroupMembershipServiceTest extends TestcontainersBase {
 
     @Autowired TestEntityManager em;
     @Autowired GroupMembershipService service;
+    @Autowired GroupLeaderService leaderService;
 
     private AttendanceFixtures fx;
     private ActivitySeason season;
@@ -335,6 +337,56 @@ class GroupMembershipServiceTest extends TestcontainersBase {
             fx.addMember(adv, member);
 
             assertError(() -> service.release(adv.getId(), request(member.getId(), 0L)), ErrorCode.SEASON_ARCHIVED);
+        }
+
+        @Test
+        @DisplayName("TC-011 [예외] 해제 대상이 이 그룹의 현재 그룹장이면 409 GROUP_LEADER_NOT_REMOVABLE(version 409 뒤). 소속과 "
+                + "version은 그대로다")
+        void currentLeader() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment leader = enroll("박지훈", 27, Track.ENGINEERING);
+            fx.addMember(adv, leader);
+            fx.assignLeader(adv, leader);
+
+            assertError(() -> service.release(adv.getId(), request(leader.getId(), 1L)),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            assertError(() -> service.release(adv.getId(), request(leader.getId(), 0L)),
+                    ErrorCode.GROUP_LEADER_NOT_REMOVABLE, "그룹장은 구성원에서 뺄 수 없습니다. 그룹장을 먼저 바꿔 주세요.");
+
+            em.clear();
+            assertThat(em.find(ActivityGroup.class, adv.getId()).getVersion()).isZero();
+            assertThat(((Number) em.getEntityManager()
+                    .createNativeQuery("SELECT COUNT(*) FROM group_membership WHERE group_id = :id")
+                    .setParameter("id", adv.getId()).getSingleResult()).intValue()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("TC-012 그룹장을 바꾼 뒤(ATT-31)에는 이전 그룹장을 해제할 수 있다. 다른 그룹의 그룹장인 것은 이 그룹 해제를 "
+                + "막지 않는다")
+        void previousLeaderAfterChange() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment previous = enroll("박지훈", 27, Track.ENGINEERING);
+            MemberEnrollment next = enroll("이서연", 27, Track.ENGINEERING);
+            fx.addMember(adv, previous);
+            fx.addMember(adv, next);
+            fx.assignLeader(adv, previous);
+            ActivityGroup study = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "스터디 A");
+            fx.addMember(study, next);
+            fx.addMember(study, previous);
+            fx.assignLeader(study, next);
+
+            GroupLeaderChangeRequest change = new GroupLeaderChangeRequest();
+            ReflectionTestUtils.setField(change, "enrollmentId", next.getId());
+            ReflectionTestUtils.setField(change, "version", 0L);
+            leaderService.change(adv.getId(), change);
+            GroupMembershipResponse response = service.release(adv.getId(), request(previous.getId(), 1L));
+            GroupMembershipResponse studyResponse = service.release(study.getId(), request(previous.getId(), 0L));
+
+            assertThat(response.members()).extracting(GroupDetailResponse.Member::enrollmentId)
+                    .containsExactly(next.getId());
+            assertThat(response.version()).isEqualTo(2L);
+            assertThat(studyResponse.members()).extracting(GroupDetailResponse.Member::enrollmentId)
+                    .containsExactly(next.getId());
         }
     }
 }
