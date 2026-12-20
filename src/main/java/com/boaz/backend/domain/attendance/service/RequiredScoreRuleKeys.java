@@ -31,7 +31,7 @@ public final class RequiredScoreRuleKeys {
     private static Map<Scope, List<String>> byScope() {
         Map<Scope, List<String>> keys = new EnumMap<>(Scope.class);
         keys.put(Scope.SESSION, List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE", "APPROVED_ABSENCE",
-                "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE"));
+                "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE", "FIRST_JOIN_BONUS"));
         keys.put(Scope.EVENT_GENERAL, List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE", "APPROVED_ABSENCE",
                 "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE"));
         keys.put(Scope.EVENT_NEWBIE, List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE", "APPROVED_ABSENCE",
