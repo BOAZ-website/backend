@@ -72,6 +72,7 @@ public class GroupMembershipService {
         if (!enrollment.getActivitySeasonId().equals(group.getActivitySeasonId())) {
             throw new CustomException(ErrorCode.ENROLLMENT_SEASON_MISMATCH);
         }
+        checkAssignable(kind, enrollment);
         if (kind == ActivityGroup.Kind.MENMEN) {
             checkTrack(group.getTrack(), enrollment, member);
         }
@@ -125,6 +126,22 @@ public class GroupMembershipService {
         }
         groupWriteGuard.bumpVersion(group);
         return groupAssembler.toMemberships(group);
+    }
+
+    /**
+     * 배정 자격. 멘멘에는 {@code menmen_joined=false}인 등록을, ADV 팀에는 {@code season_role}이 ADV가 아닌 등록을 넣지
+     * 못한다(400). 그룹장도 구성원이라 함께 본다. 소속된 뒤 값을 바꾸는 반대 방향(ATT-21)은 409 {@code ENROLLMENT_IN_USE}로
+     * 막는다. 잠근 등록의 값으로 판정하므로 ATT-21 수정과 겹쳐도 등록 잠금 순서대로 처리된다(출결 담당 결정 2026-12-20).
+     */
+    static void checkAssignable(ActivityGroup.Kind kind, MemberEnrollment enrollment) {
+        boolean assignable = switch (kind) {
+            case MENMEN -> !Boolean.FALSE.equals(enrollment.getMenmenJoined());
+            case ADV_TEAM -> enrollment.getSeasonRole() == MemberEnrollment.SeasonRole.ADV;
+            case GENERAL -> true;
+        };
+        if (!assignable) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
     }
 
     /** 멘멘 구성원은 본래 부문이나 병행 부문 중 하나가 그룹 부문과 같아야 한다. 삭제된 회원의 등록은 찾을 수 없는 것으로 본다. */

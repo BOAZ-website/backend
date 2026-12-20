@@ -75,7 +75,8 @@ public class GroupController {
 
     @Operation(summary = "그룹 생성 (ATT-26)",
             description = "그룹·구성원·그룹장을 한 번에 만든다. 종료 반기는 409, 준비 반기는 허용. ADV 팀·멘멘은 한 회원이 반기에 "
-                    + "같은 유형 그룹 하나에만 속한다. 응답은 만든 그룹의 상세(ATT-25와 같은 필드)다.")
+                    + "같은 유형 그룹 하나에만 속한다. 멘멘에 menmen_joined=false 등록, ADV 팀에 season_role이 ADV가 아닌 등록이 "
+                    + "있으면 그룹장이어도 400 INVALID_INPUT_VALUE. 응답은 만든 그룹의 상세(ATT-25와 같은 필드)다.")
     @PreAuthorize(GROUP_WRITE)
     @PostMapping("/seasons/{seasonId}/groups")
     public ResponseEntity<ApiResponse<GroupDetailResponse>> createGroup(
@@ -113,7 +114,8 @@ public class GroupController {
 
     @Operation(summary = "그룹 구성원 배정 (ATT-29)",
             description = "한 명을 배정하고 version을 1 올린다. ADV 팀·멘멘은 반기에 같은 유형 그룹 하나만 속할 수 있다"
-                    + "(409 DUPLICATE_GROUP_MEMBERSHIP, message에 회원 이름). 응답은 배정 뒤 구성원 목록과 새 version이다.")
+                    + "(409 DUPLICATE_GROUP_MEMBERSHIP, message에 회원 이름). 멘멘에 menmen_joined=false 등록, ADV 팀에 "
+                    + "season_role이 ADV가 아닌 등록은 400 INVALID_INPUT_VALUE. 응답은 배정 뒤 구성원 목록과 새 version이다.")
     @PreAuthorize(GROUP_WRITE)
     @PostMapping("/groups/{groupId}/memberships")
     public ResponseEntity<ApiResponse<GroupMembershipResponse>> assignMember(

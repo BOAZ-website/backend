@@ -137,6 +137,15 @@ class GroupCommandServiceTest extends TestcontainersBase {
                 .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(code);
     }
 
+    /** 멘멘에 참여하지 않는 신입(BASE) 등록. */
+    private MemberEnrollment notJoined(String name, Track track) {
+        Member member = fx.member(name, null, 28, track, Member.Status.ACTIVE);
+        return em.persistFlushFind(MemberEnrollment.builder()
+                .memberId(member.getId()).activitySeasonId(season.getId())
+                .seasonRole(SeasonRole.BASE).menmenJoined(false)
+                .build());
+    }
+
     private int count(String table, Long groupId) {
         return ((Number) em.getEntityManager()
                 .createNativeQuery("SELECT COUNT(*) FROM " + table + " WHERE group_id = :id")
@@ -385,7 +394,7 @@ class GroupCommandServiceTest extends TestcontainersBase {
         void duplicateMembership() {
             MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
             MemberEnrollment member = fx.enroll(fx.member("김민수", "98", 28, Track.ENGINEERING, Member.Status.ACTIVE),
-                    season, SeasonRole.BASE, null);
+                    season, SeasonRole.ADV, null);
             MemberEnrollment later = enroll("최유진", Track.ENGINEERING);
             MemberEnrollment leader3 = enroll("정하늘", Track.ENGINEERING);
             MemberEnrollment leader2 = enroll("한지민", Track.ENGINEERING);
@@ -474,6 +483,42 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertThat(count("group_membership", created.id())).isEqualTo(1);
             assertThat(queryService.getGroups(season.getId(), new GroupQueryService.Filter(null, null, null)))
                     .singleElement().satisfies(g -> assertThat(g.memberCount()).isEqualTo(1));
+        }
+
+        @Test
+        @DisplayName("TC-030 [예외] 배정 자격: 멘멘에 menmen_joined=false 등록, ADV 팀에 season_role이 ADV가 아닌 등록(BASE·"
+                + "COMPLETED)이 있으면 그룹장이어도 400 INVALID_INPUT_VALUE(멘멘 부문 불일치보다 먼저). 일반 스터디는 막지 않는다")
+        void assignable() {
+            MemberEnrollment adv = enroll("박지훈", Track.ENGINEERING);
+            MemberEnrollment base = fx.enroll(fx.member("김민수", null, 28, Track.ENGINEERING, Member.Status.ACTIVE),
+                    season, SeasonRole.BASE, null);
+            MemberEnrollment completed = fx.enroll(fx.member("최유진", null, 25, Track.ENGINEERING,
+                    Member.Status.ACTIVE), season, SeasonRole.COMPLETED, null);
+            MemberEnrollment notJoined = notJoined("이서연", Track.ENGINEERING);
+            MemberEnrollment notJoinedOther = notJoined("정하늘", Track.ANALYSIS);
+            Long s = season.getId();
+
+            assertError(() -> service.create(s, adv("ADV 1팀", adv.getId(), base.getId())),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.create(s, adv("ADV 1팀", adv.getId(), completed.getId())),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.create(s, adv("ADV 1팀", base.getId(), adv.getId())),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.create(s, adv("ADV 1팀", completed.getId())), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.create(s, menmen("멘멘", Track.ENGINEERING, adv.getId(), notJoined.getId())),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.create(s, menmen("멘멘", Track.ENGINEERING, notJoined.getId(), adv.getId())),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.create(s, menmen("멘멘", Track.ENGINEERING, adv.getId(),
+                    notJoinedOther.getId())), ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(((Number) em.getEntityManager().createNativeQuery("SELECT COUNT(*) FROM activity_group")
+                    .getSingleResult()).intValue()).isZero();
+
+            assertThat(service.create(s, general("스터디 A", base.getId(), completed.getId(), notJoined.getId()))
+                    .memberCount()).isEqualTo(3);
+            assertThat(service.create(s, menmen("멘멘", Track.ENGINEERING, adv.getId(), base.getId())).memberCount())
+                    .isEqualTo(2);
+            assertThat(service.create(s, adv("ADV 1팀", adv.getId())).memberCount()).isEqualTo(1);
         }
 
         @Test

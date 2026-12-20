@@ -100,6 +100,9 @@ public class GroupCommandService {
                 .collect(Collectors.toMap(MemberEnrollment::getId, Function.identity()));
 
         checkEnrollments(seasonId, enrollmentIds, enrollments);
+        for (Long id : enrollmentIds) {
+            GroupMembershipService.checkAssignable(kind, enrollments.get(id));
+        }
         Member leader = members.get(leaderMemberId);
         if (leader == null) {
             throw new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND);

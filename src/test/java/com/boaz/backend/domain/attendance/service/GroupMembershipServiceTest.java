@@ -69,6 +69,14 @@ class GroupMembershipServiceTest extends TestcontainersBase {
         return fx.enroll(fx.member(name, null, term, track, Member.Status.ACTIVE), target, SeasonRole.ADV, parallel);
     }
 
+    private MemberEnrollment enroll(String name, Track track, SeasonRole role, boolean menmenJoined) {
+        Member member = fx.member(name, null, 28, track, Member.Status.ACTIVE);
+        return em.persistFlushFind(MemberEnrollment.builder()
+                .memberId(member.getId()).activitySeasonId(season.getId())
+                .seasonRole(role).menmenJoined(menmenJoined)
+                .build());
+    }
+
     private static GroupMembershipRequest request(Long enrollmentId, Long version) {
         GroupMembershipRequest request = new GroupMembershipRequest();
         ReflectionTestUtils.setField(request, "enrollmentId", enrollmentId);
@@ -247,6 +255,41 @@ class GroupMembershipServiceTest extends TestcontainersBase {
 
             assertError(() -> service.assign(adv.getId(), request(member.getId(), 0L)), ErrorCode.SEASON_ARCHIVED);
             assertError(() -> service.assign(adv.getId(), request(member.getId(), 5L)), ErrorCode.SEASON_ARCHIVED);
+        }
+
+        @Test
+        @DisplayName("TC-019 [예외] 배정 자격: 멘멘에 menmen_joined=false 등록, ADV 팀에 season_role이 ADV가 아닌 등록(BASE·"
+                + "COMPLETED) → 400 INVALID_INPUT_VALUE(다른 반기 400 뒤, 멘멘 부문 불일치·이 그룹 구성원 409보다 먼저). "
+                + "version은 그대로다. 일반 스터디는 막지 않는다")
+        void assignable() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup menmen = vacationMenmen("멘멘", Track.ENGINEERING);
+            ActivityGroup general = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "스터디 A");
+            MemberEnrollment base = enroll("김민수", Track.ENGINEERING, SeasonRole.BASE, true);
+            MemberEnrollment completed = enroll("최유진", Track.ENGINEERING, SeasonRole.COMPLETED, false);
+            MemberEnrollment notJoined = enroll("이서연", Track.ENGINEERING, SeasonRole.BASE, false);
+            MemberEnrollment notJoinedOther = enroll("정하늘", Track.ANALYSIS, SeasonRole.ADV, false);
+            ActivitySeason other = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+            MemberEnrollment otherBase = fx.enroll(fx.member("한지민", null, 28, Track.ENGINEERING,
+                    Member.Status.ACTIVE), other, SeasonRole.BASE, null);
+            fx.addMember(menmen, notJoined);
+
+            assertError(() -> service.assign(adv.getId(), request(base.getId(), 0L)), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.assign(adv.getId(), request(completed.getId(), 0L)),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.assign(adv.getId(), request(otherBase.getId(), 0L)),
+                    ErrorCode.ENROLLMENT_SEASON_MISMATCH);
+            assertError(() -> service.assign(menmen.getId(), request(notJoinedOther.getId(), 0L)),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.assign(menmen.getId(), request(notJoined.getId(), 0L)),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            em.clear();
+            assertThat(em.find(ActivityGroup.class, adv.getId()).getVersion()).isZero();
+            assertThat(em.find(ActivityGroup.class, menmen.getId()).getVersion()).isZero();
+
+            assertThat(service.assign(menmen.getId(), request(base.getId(), 0L)).memberCount()).isEqualTo(2);
+            assertThat(service.assign(general.getId(), request(notJoined.getId(), 0L)).memberCount()).isEqualTo(1);
+            assertThat(service.assign(general.getId(), request(completed.getId(), 1L)).memberCount()).isEqualTo(2);
         }
     }
 

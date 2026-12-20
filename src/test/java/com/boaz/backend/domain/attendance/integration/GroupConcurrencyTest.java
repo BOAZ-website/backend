@@ -898,7 +898,7 @@ class GroupConcurrencyTest extends TestcontainersBase {
 
     @Test
     @DisplayName("ATT-21 TC-015 멘멘 배정과 menmen_joined=false 수정이 같은 등록에 오면 등록 잠금 순서대로 처리한다. 배정이 먼저면 "
-            + "수정은 소속을 보고 ENROLLMENT_IN_USE, 수정이 먼저면 배정은 성공한다(배정 조건에 menmen_joined 없음)")
+            + "수정은 소속을 보고 ENROLLMENT_IN_USE, 수정이 먼저면 배정은 바뀐 값을 보고 400 INVALID_INPUT_VALUE")
     void menmenAssignAndLeave() throws Exception {
         Long groupId = groupService.create(seasonId, menmen("멘멘 A", enroll("그룹장A"), enroll("구성원0"))).id();
         Long first = enroll("구성원1");
@@ -918,15 +918,16 @@ class GroupConcurrencyTest extends TestcontainersBase {
 
         assertThat(assignFirst.get(0).error()).isNull();
         assertThat(assignFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
-        assertThat(updateFirst).extracting(Outcome::error).containsOnlyNulls();
-        assertThat(membersOf(groupId)).contains(first, second);
+        assertThat(updateFirst.get(0).error()).isNull();
+        assertThat(updateFirst.get(1).code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(membersOf(groupId)).contains(first).doesNotContain(second);
         assertThat(count("SELECT COUNT(*) FROM member_enrollment WHERE id = ? AND menmen_joined = FALSE", second))
                 .isEqualTo(1);
     }
 
     @Test
     @DisplayName("ATT-21 TC-016 ADV 팀 배정과 구분 변경(ADV→BASE)이 같은 등록에 오면 등록 잠금 순서대로 처리한다. 배정이 먼저면 "
-            + "수정은 ENROLLMENT_IN_USE, 수정이 먼저면 배정은 성공한다(배정 조건에 season_role 없음)")
+            + "수정은 ENROLLMENT_IN_USE, 수정이 먼저면 배정은 바뀐 값을 보고 400 INVALID_INPUT_VALUE")
     void advAssignAndRoleChange() throws Exception {
         Long leader = enroll("그룹장A");
         Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", leader)).id();
@@ -947,13 +948,14 @@ class GroupConcurrencyTest extends TestcontainersBase {
 
         assertThat(assignFirst.get(0).error()).isNull();
         assertThat(assignFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
-        assertThat(updateFirst).extracting(Outcome::error).containsOnlyNulls();
-        assertThat(membersOf(groupId)).containsExactly(leader, first, second);
+        assertThat(updateFirst.get(0).error()).isNull();
+        assertThat(updateFirst.get(1).code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(membersOf(groupId)).containsExactly(leader, first);
     }
 
     @Test
     @DisplayName("ATT-21 TC-017 새 ADV 팀 생성(구성원 e)과 e의 구분 변경이 동시에 오면 등록 잠금 순서대로 처리한다. 생성이 먼저 "
-            + "커밋하면 수정은 새 팀 소속을 보고 ENROLLMENT_IN_USE, 수정이 먼저면 생성은 성공한다")
+            + "커밋하면 수정은 새 팀 소속을 보고 ENROLLMENT_IN_USE, 수정이 먼저면 생성은 바뀐 값을 보고 400 INVALID_INPUT_VALUE")
     void createAndRoleChange() throws Exception {
         Long first = enroll("구성원1");
         Long second = enroll("구성원2");
@@ -974,9 +976,11 @@ class GroupConcurrencyTest extends TestcontainersBase {
 
         assertThat(createFirst.get(0).error()).isNull();
         assertThat(createFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
-        assertThat(updateFirst).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(updateFirst.get(0).error()).isNull();
+        assertThat(updateFirst.get(1).code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         assertThat(count("SELECT COUNT(*) FROM group_membership WHERE enrollment_id IN (?, ?)", first, second))
-                .isEqualTo(2);
+                .isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM activity_group WHERE name = ?", "ADV 2팀")).isZero();
     }
 
     @Test
