@@ -22,6 +22,10 @@ import java.util.List;
  * 휴강 변경(ATT-09)은 {@link #lockNotArchivedForUpdate}, 활성화(ATT-05)는 {@link #lockAllForUpdate}, 삭제(ATT-83)는
  * {@link #lockDraftForDelete}.
  *
+ * <p><b>호출 조건.</b> 같은 트랜잭션에서 반기 엔티티({@link ActivitySeason})를 읽기 전에 부른다. 이미 읽어 둔 엔티티가
+ * 영속성 컨텍스트에 있으면 잠금 조회도 그 객체를 그대로 돌려줘서, 그사이 종료({@code ARCHIVED})된 반기를 통과시킬 수
+ * 있다. 반기를 먼저 읽어야 하는 호출이 생기면 잠근 뒤 다시 읽도록 바꾼다.
+ *
  * <p><b>잠금 순서.</b> 교착 상태를 막기 위해 한 트랜잭션에서 여러 행을 잠글 때는 아래 순서를 지킨다.
  * 반기를 이 클래스로 먼저 잠그고, 그다음 필요한 것만 순서대로 잠근다.
  * <ol>
