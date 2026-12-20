@@ -300,4 +300,29 @@ class AttendanceSchemaTest extends TestcontainersBase {
                 .isInstanceOf(PersistenceException.class)
                 .rootCause().hasMessageContaining("fk_group_membership_group");
     }
+
+    @Test
+    @DisplayName("TC-018 그룹 이름 UNIQUE에 부문(track_key = IFNULL(track, ''))이 들어간다: 다른 부문 ADV 팀은 같은 이름을 "
+            + "쓰고, 같은 부문이나 부문 없는 일반 스터디끼리는 uk_activity_group_live_name 위반")
+    void liveNameUniqueIncludesTrack() {
+        ActivityGroup engineering = fx.advTeam(season, "1팀");
+        ActivityGroup analysis = em.persistFlushFind(ActivityGroup.builder()
+                .activitySeasonId(season.getId()).groupType(ActivityGroup.GroupType.ADV_TEAM)
+                .name("1팀").track(Track.ANALYSIS)
+                .build());
+        ActivityGroup study = fx.generalStudy(semester, "SQL 스터디");
+
+        assertThat(nativeValue("SELECT track_key FROM activity_group WHERE id = " + engineering.getId()))
+                .isEqualTo("ENGINEERING");
+        assertThat(nativeValue("SELECT track_key FROM activity_group WHERE id = " + analysis.getId()))
+                .isEqualTo("ANALYSIS");
+        assertThat(nativeValue("SELECT track_key FROM activity_group WHERE id = " + study.getId())).isEqualTo("");
+        assertThatThrownBy(() -> fx.advTeam(season, "1팀"))
+                .isInstanceOf(PersistenceException.class)
+                .rootCause().hasMessageContaining("uk_activity_group_live_name");
+        em.clear();
+        assertThatThrownBy(() -> fx.generalStudy(semester, "SQL 스터디"))
+                .isInstanceOf(PersistenceException.class)
+                .rootCause().hasMessageContaining("uk_activity_group_live_name");
+    }
 }

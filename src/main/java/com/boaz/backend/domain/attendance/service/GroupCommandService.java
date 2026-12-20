@@ -47,6 +47,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class GroupCommandService {
 
+    /** 이름 UNIQUE. V2.5.17에서 부문(track_key)을 넣어 다시 만들었지만 이름은 같다. 위반이면 409 DUPLICATE_GROUP_NAME이다. */
     static final String UK_LIVE_NAME = "uk_activity_group_live_name";
     static final String IN_USE_ON_DELETE = "이미 출결이 있어 삭제할 수 없습니다.";
 

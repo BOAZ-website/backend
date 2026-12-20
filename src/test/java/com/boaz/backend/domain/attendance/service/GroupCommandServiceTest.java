@@ -475,6 +475,38 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertThat(queryService.getGroups(season.getId(), new GroupQueryService.Filter(null, null, null)))
                     .singleElement().satisfies(g -> assertThat(g.memberCount()).isEqualTo(1));
         }
+
+        @Test
+        @DisplayName("TC-027 [예외] 이름 중복은 같은 반기·종류·기간·부문 안에서만 본다. 다른 부문 멘멘·ADV 팀은 같은 이름을 쓰고, "
+                + "같은 부문은 409 DUPLICATE_GROUP_NAME, 부문 없는 일반 스터디끼리도 409")
+        void duplicateNameByTrack() {
+            MemberEnrollment analysisLeader = enroll("박지훈", Track.ANALYSIS);
+            MemberEnrollment analysisMember = enroll("이서연", Track.ANALYSIS);
+            MemberEnrollment engLeader = enroll("정하늘", Track.ENGINEERING);
+            MemberEnrollment engMember = enroll("최유진", Track.ENGINEERING);
+            MemberEnrollment engOther = enroll("한지민", Track.ENGINEERING);
+            MemberEnrollment engOther2 = enroll("김민수", Track.ENGINEERING);
+
+            service.create(season.getId(), menmen("1조", Track.ANALYSIS, analysisLeader.getId(),
+                    analysisMember.getId()));
+            assertThat(service.create(season.getId(), menmen("1조", Track.ENGINEERING, engLeader.getId(),
+                    engMember.getId())).track()).isEqualTo(Track.ENGINEERING);
+            assertError(() -> service.create(season.getId(), menmen("1조", Track.ENGINEERING, engOther.getId(),
+                    engOther2.getId())), ErrorCode.DUPLICATE_GROUP_NAME);
+            em.clear(); // 제약 위반으로 끝난 요청이 남긴 영속성 컨텍스트. 실제 요청은 롤백돼 남지 않는다.
+
+            service.create(season.getId(), request(GroupType.ADV_TEAM, null, null, Track.ANALYSIS, "1팀", null,
+                    analysisLeader.getId(), analysisLeader.getId()));
+            assertThat(service.create(season.getId(), adv("1팀", engLeader.getId())).track())
+                    .isEqualTo(Track.ENGINEERING);
+            assertError(() -> service.create(season.getId(), adv("1팀", engOther.getId())),
+                    ErrorCode.DUPLICATE_GROUP_NAME);
+            em.clear();
+
+            service.create(season.getId(), general("스터디", engLeader.getId(), engMember.getId()));
+            assertError(() -> service.create(season.getId(), general("스터디", engOther.getId(), engOther2.getId())),
+                    ErrorCode.DUPLICATE_GROUP_NAME);
+        }
     }
 
     @Nested
@@ -556,7 +588,10 @@ class GroupCommandServiceTest extends TestcontainersBase {
         @DisplayName("TC-005 [예외] 그룹 출석부에 공식 출결이 있으면 부문 변경은 409 GROUP_IN_USE(같은 이름 충돌보다 먼저), "
                 + "이름만 바꾸거나 같은 부문을 보내면 허용")
         void trackInUse() {
-            fx.advTeam(season, "ADV 2팀");
+            // 이름 중복은 부문 안에서만 보므로, 바꾸려는 부문(분석)에 같은 이름 그룹을 둔다.
+            ActivityGroup analysis = fx.advTeam(season, "ADV 2팀");
+            em.getEntityManager().createNativeQuery("UPDATE activity_group SET track = 'ANALYSIS' WHERE id = :id")
+                    .setParameter("id", analysis.getId()).executeUpdate();
             ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
             MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
             fx.assignLeader(adv, leader);
@@ -573,7 +608,7 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-006 [예외] 같은 반기·종류·기간의 다른 살아 있는 그룹 이름 → 409 DUPLICATE_GROUP_NAME")
+        @DisplayName("TC-006 [예외] 같은 반기·종류·기간·부문의 다른 살아 있는 그룹 이름 → 409 DUPLICATE_GROUP_NAME")
         void duplicateName() {
             fx.advTeam(season, "ADV 1팀");
             ActivityGroup second = fx.advTeam(season, "ADV 2팀");
@@ -626,6 +661,27 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertThat(moved.track()).isEqualTo(Track.ENGINEERING);
             assertThat(moved.members()).extracting(GroupDetailResponse.Member::enrollmentId)
                     .containsExactly(leader.getId(), member.getId());
+        }
+
+        @Test
+        @DisplayName("TC-016 [예외] 이름·부문을 바꿀 때도 이름 중복은 같은 부문 안에서만 본다. 다른 부문의 같은 이름으로는 바꿀 수 "
+                + "있고, 같은 이름 그룹이 있는 부문으로 옮기거나 같은 부문에서 그 이름으로 바꾸면 409 DUPLICATE_GROUP_NAME")
+        void duplicateNameByTrack() {
+            fx.advTeam(season, "1팀");
+            ActivityGroup second = fx.advTeam(season, "2팀");
+            ActivityGroup third = fx.advTeam(season, "3팀");
+
+            GroupDetailResponse moved = service.update(second.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("name", "1팀", "track", Track.ANALYSIS)));
+            assertThat(moved.name()).isEqualTo("1팀");
+            assertThat(moved.track()).isEqualTo(Track.ANALYSIS);
+
+            assertError(() -> service.update(second.getId(),
+                    GroupCommandServiceTest.update(1L, Map.of("track", Track.ENGINEERING))),
+                    ErrorCode.DUPLICATE_GROUP_NAME);
+            em.clear(); // 제약 위반으로 끝난 요청이 남긴 영속성 컨텍스트. 실제 요청은 롤백돼 남지 않는다.
+            assertError(() -> service.update(third.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("name", "1팀"))), ErrorCode.DUPLICATE_GROUP_NAME);
         }
     }
 

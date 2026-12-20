@@ -94,7 +94,7 @@ class GroupLocalSchemaTest {
 
         // 스키마 이름을 잘못 읽어 양쪽이 모두 비는 경우를 막는다.
         assertThat(migrated.get("activity_group")).contains(
-                "uk_activity_group_live_name(activity_season_id,group_type,period_key,live_name)");
+                "uk_activity_group_live_name(activity_season_id,group_type,period_key,track_key,live_name)");
         assertThat(migrated.get("group_membership")).contains("ix_group_membership_group(group_id,activity_season_id)");
         assertThat(hibernate).isEqualTo(migrated);
     }
