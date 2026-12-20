@@ -29,6 +29,16 @@ public interface SeasonWeekRepository extends JpaRepository<SeasonWeek, Long> {
     @Query("SELECT w FROM SeasonWeek w WHERE w.activitySeasonId = :seasonId ORDER BY w.weekNo")
     List<SeasonWeek> findBySeasonForUpdate(@Param("seasonId") Long seasonId);
 
+    /**
+     * BASE 출결 입력(ATT-38)이 반기를 공유 잠금한 뒤 대상 주차를 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 휴강
+     * 여부를 읽는다. 앞서 주차의 반기 id를 일반 읽기로 읽어 스냅숏이 그때로 고정되므로, 일반 읽기로 다시 보면 반기 잠금을
+     * 기다리는 사이 커밋된 휴강 변경(ATT-09)을 놓친다. 이 엔티티를 앞서 영속성 컨텍스트에 올리지 않아야 잠금 읽기 값이
+     * 그대로 돌아온다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT w FROM SeasonWeek w WHERE w.id = :id")
+    Optional<SeasonWeek> findByIdForShare(@Param("id") Long id);
+
     /** 반기 삭제(ATT-83). {@code SeasonCommandService#delete}가 반기를 배타 잠금한 뒤에만 부른다. */
     @Modifying
     @Query(value = "DELETE FROM season_week WHERE activity_season_id = :seasonId", nativeQuery = true)

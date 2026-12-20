@@ -161,8 +161,8 @@ public class BaseSheetQueryService {
         return row.enrollment().getParallelTrack() == track;
     }
 
-    /** 명단 인원 기준. 명단에 없는 등록의 기록(예: 부문을 바꾼 회원)은 세지 않는다. */
-    private static BaseSheetResponse.Summary summary(Map<Long, AttendanceRecord> records, List<RosterRow> roster) {
+    /** 명단 인원 기준. 명단에 없는 등록의 기록(예: 부문을 바꾼 회원)은 세지 않는다. BASE 입력(ATT-38) 응답도 쓴다. */
+    static BaseSheetResponse.Summary summary(Map<Long, AttendanceRecord> records, List<RosterRow> roster) {
         Map<AttendanceRecord.Status, Long> counts = roster.stream()
                 .map(row -> records.get(row.enrollment().getId())).filter(Objects::nonNull)
                 .collect(Collectors.groupingBy(AttendanceRecord::getStatus, Collectors.counting()));

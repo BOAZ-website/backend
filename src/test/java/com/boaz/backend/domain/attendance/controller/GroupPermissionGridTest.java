@@ -1,6 +1,7 @@
 package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.attendance.service.BaseRecordCommandService;
 import com.boaz.backend.domain.attendance.service.BaseSheetQueryService;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
 import com.boaz.backend.domain.attendance.service.GroupLeaderService;
@@ -71,6 +72,7 @@ class GroupPermissionGridTest {
     @MockitoBean GroupMembershipService groupMembershipService;
     @MockitoBean GroupLeaderService groupLeaderService;
     @MockitoBean BaseSheetQueryService baseSheetQueryService;
+    @MockitoBean BaseRecordCommandService baseRecordCommandService;
 
     private record Subject(String label, Admin.Role role, Admin.TeamName team) {
 
@@ -119,20 +121,24 @@ class GroupPermissionGridTest {
             new Endpoint("ATT-31 PUT /groups/{id}/leader", () -> put(BASE + "/groups/20/leader")
                     .contentType(MediaType.APPLICATION_JSON).content("{\"enrollment_id\": 203, \"version\": 0}")),
             new Endpoint("ATT-37 GET /base/sheet", () -> get(BASE + "/base/sheet")
-                    .param("season_id", "1").param("track", "ENGINEERING"))
+                    .param("season_id", "1").param("track", "ENGINEERING")),
+            new Endpoint("ATT-38 PUT /base/records", () -> put(BASE + "/base/records")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"week_id\": 101, \"track\": \"ENGINEERING\", "
+                            + "\"cells\": [{\"enrollment_id\": 201, \"status\": \"PRESENT\", \"record_id\": null, "
+                            + "\"version\": null}]}"))
     );
 
     /** O = 2층 통과, X = 403. */
     private static final String[] GRID = {
-            //                       24    25    26    27    28    29    30    31    37
-            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O",
-            "(SUPER,대표진)            O     O     X     X     X     X     X     X     O",
-            "(SUPER,차기대표진)         O     O     X     X     X     X     X     X     O",
-            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X",
-            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O",
-            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X",
-            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X",
-            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X",
+            //                       24    25    26    27    28    29    30    31    37    38
+            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O     O",
+            "(SUPER,대표진)            O     O     X     X     X     X     X     X     O     X",
+            "(SUPER,차기대표진)         O     O     X     X     X     X     X     X     O     X",
+            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X     X",
+            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O     O",
+            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X     X",
+            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X     X",
+            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X     X",
     };
 
     static Stream<Arguments> grid() {
@@ -165,7 +171,7 @@ class GroupPermissionGridTest {
 
     private void verifyNoServiceCalls() {
         verifyNoInteractions(groupQueryService, groupCommandService, groupMembershipService, groupLeaderService,
-                baseSheetQueryService);
+                baseSheetQueryService, baseRecordCommandService);
     }
 
     @ParameterizedTest(name = "{0}, {1}: {2}")
@@ -185,7 +191,7 @@ class GroupPermissionGridTest {
 
     @Test
     @DisplayName("TC-002 권한 하나만 가진 계정: 그룹 관리는 그룹 조회·쓰기만, ADV 조회·스터디 조회는 그룹 조회만, "
-            + "BASE 조회는 출석부 조회만 통과한다. BASE 입력만 가진 계정은 출석부 조회도 거부한다(저장 API는 아직 없음)")
+            + "BASE 조회는 출석부 조회만, BASE 입력은 출결 입력만 통과한다(입력 권한만으로 출석부 조회는 못 함)")
     void singlePermission() throws Exception {
         Admin admin = AuthFixtures.admin(1L, Admin.Role.TEAM, Admin.TeamName.운영지원팀);
         UsernamePasswordAuthenticationToken groupWrite =
@@ -203,12 +209,13 @@ class GroupPermissionGridTest {
             boolean isGroupRead = endpoint.label().matches("ATT-(24|25) .*");
             boolean isGroup = endpoint.label().matches("ATT-(2[4-9]|3[01]) .*");
             boolean isSheet = endpoint.label().startsWith("ATT-37");
+            boolean isRecords = endpoint.label().startsWith("ATT-38");
             assertThat(outcomeOf(endpoint, groupWrite)).as("그룹 관리 %s", endpoint).isEqualTo(expected(isGroup));
             assertThat(outcomeOf(endpoint, advRead)).as("ADV 조회 %s", endpoint).isEqualTo(expected(isGroupRead));
             assertThat(outcomeOf(endpoint, studyRead)).as("스터디 조회 %s", endpoint)
                     .isEqualTo(expected(isGroupRead));
             assertThat(outcomeOf(endpoint, baseRead)).as("BASE 조회 %s", endpoint).isEqualTo(expected(isSheet));
-            assertThat(outcomeOf(endpoint, baseWrite)).as("BASE 입력 %s", endpoint).isEqualTo(expected(false));
+            assertThat(outcomeOf(endpoint, baseWrite)).as("BASE 입력 %s", endpoint).isEqualTo(expected(isRecords));
         }
     }
 

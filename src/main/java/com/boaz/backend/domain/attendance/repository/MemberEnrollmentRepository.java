@@ -162,6 +162,24 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
             + " FROM member_enrollment WHERE id IN (:ids) ORDER BY id FOR SHARE", nativeQuery = true)
     List<LockedEnrollment> lockForShareByIdIn(@Param("ids") Collection<Long> ids);
 
+    /**
+     * BASE 출결 입력(ATT-38)이 셀의 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 그 부문 BASE 명단인지 가릴 값을
+     * 읽는다. 명단 수정(ATT-21)의 구분·병행 부문 변경, 취소(ATT-22)는 등록을 배타 잠금하므로 그 앞뒤로 줄 선다. 기본 키
+     * 오름차순으로 잠그고, REPEATABLE READ라 있는 id만 넘긴다({@link #findExistingIds}). 회원 행은 잠그지 않는다.
+     */
+    @Query(value = "SELECT id, activity_season_id AS activitySeasonId, member_id AS memberId,"
+            + " season_role AS seasonRole, parallel_track AS parallelTrack, deleted_at IS NOT NULL AS cancelledFlag"
+            + " FROM member_enrollment WHERE id IN (:ids) ORDER BY id FOR SHARE", nativeQuery = true)
+    List<LockedRosterEnrollment> lockRosterForShareByIdIn(@Param("ids") Collection<Long> ids);
+
+    interface LockedRosterEnrollment extends LockedEnrollment {
+        Long getMemberId();
+
+        String getSeasonRole();
+
+        String getParallelTrack();
+    }
+
     interface LockedEnrollment {
         Long getId();
 

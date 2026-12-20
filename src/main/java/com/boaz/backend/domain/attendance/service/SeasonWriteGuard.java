@@ -30,7 +30,9 @@ import java.util.List;
  * 반기를 이 클래스로 먼저 잠그고, 그다음 필요한 것만 순서대로 잠근다.
  * <ol>
  *     <li>{@code activity_season}(여러 행이면 id 오름차순)</li>
- *     <li>{@code season_week}(배타 잠금은 반기를 배타 잠금한 요청만. 공유 잠금은 반기를 공유 잠금한 뒤 허용)</li>
+ *     <li>{@code season_week}(배타 잠금은 반기를 배타 잠금한 요청만. 공유 잠금은 반기를 공유 잠금한 뒤 허용. BASE 출결
+ *     입력(ATT-38)은 반기 공유 잠금 뒤 대상 주차를 공유 잠금해 휴강 여부를 잠금 읽기로 본다. 일반 읽기는 반기 잠금 전에
+ *     고정된 스냅숏을 봐서 그사이 커밋된 휴강 변경(ATT-09)을 놓친다)</li>
  *     <li>{@code activity_group}</li>
  *     <li>{@code member}</li>
  *     <li>{@code member_enrollment}</li>
