@@ -104,7 +104,11 @@ public enum ErrorCode {
     FUTURE_DATE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "FUTURE_DATE_NOT_ALLOWED", "미래 날짜는 입력할 수 없습니다."),
     INVALID_FILE_TYPE(HttpStatus.BAD_REQUEST, "INVALID_FILE_TYPE", "허용되지 않는 이미지 파일 형식입니다. (jpg, jpeg, png, webp)"),
     FILE_SIZE_EXCEEDED(HttpStatus.BAD_REQUEST, "FILE_SIZE_EXCEEDED", "이미지 파일 크기는 5MB를 초과할 수 없습니다."),
-    S3_DELETE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "S3_DELETE_FAILED", "파일 삭제 중 오류가 발생했습니다.");
+    S3_DELETE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "S3_DELETE_FAILED", "파일 삭제 중 오류가 발생했습니다."),
+
+    // Attendance
+    SEASON_NOT_FOUND(HttpStatus.NOT_FOUND, "SEASON_NOT_FOUND", "반기를 찾을 수 없습니다."),
+    SEASON_ARCHIVED(HttpStatus.CONFLICT, "SEASON_ARCHIVED", "종료된 반기는 수정할 수 없습니다.");
 
 
     private final HttpStatus httpStatus;

@@ -1,0 +1,464 @@
+package com.boaz.backend.domain.attendance.integration;
+
+import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
+import com.boaz.backend.domain.attendance.service.AttendanceRecordService;
+import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Cell;
+import com.boaz.backend.domain.attendance.service.AttendanceRecordService.CellResult;
+import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Result;
+import com.boaz.backend.domain.attendance.service.AttendanceRecordService.WriteContext;
+import com.boaz.backend.domain.attendance.service.AttendanceSessionService;
+import com.boaz.backend.domain.member.entity.Member;
+import com.boaz.backend.global.common.enums.Track;
+import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.support.TestcontainersBase;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mockingDetails;
+
+/**
+ * 출결-02(#280) 같은 칸·같은 출석부를 동시에 쓰는 경우. 실제로 커밋하는 두 트랜잭션으로 본다.
+ *
+ * <p><b>타이밍에 기대지 않는다.</b> 먼저 시작한 요청을 칸을 잠근 직후 멈춰 두고, 나중 요청이 그 잠금을 기다리는 것을
+ * 확인한 뒤 이어 간다. TC 번호는 {@code AttendanceRecordSchemaTest}에 이어 매긴다.
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@DisplayName("출결 기록·출석부 동시 쓰기")
+class AttendanceRecordConcurrencyTest extends TestcontainersBase {
+
+    @Autowired AttendanceRecordService recordService;
+    @Autowired AttendanceSessionService sessionService;
+    @Autowired EntityManager em;
+    @Autowired TransactionTemplate tx;
+    @Autowired JdbcTemplate jdbc;
+    @MockitoSpyBean AttendanceRecordRepository recordRepository;
+    @MockitoSpyBean AttendanceSessionRepository sessionRepository;
+
+    private Long seasonId;
+    private Long memberId;
+    private Long enrollmentId;
+    private Long otherMemberId;
+    private Long otherEnrollmentId;
+    private Long thirdMemberId;
+    private Long thirdEnrollmentId;
+    private Long adminId;
+
+    @BeforeEach
+    void setUp() {
+        tx.executeWithoutResult(status -> {
+            LocalDate start = LocalDate.of(2031, 7, 7);
+            ActivitySeason season = ActivitySeason.builder()
+                    .name("31-2").baseTerm(90).advTerm(89).baseStartOn(start).advStartOn(start)
+                    .vacationStudyStartOn(start).semesterStudyStartOn(start.plusMonths(2))
+                    .year(2031).half(ActivitySeason.Half.H2).status(ActivitySeason.Status.ACTIVE)
+                    .build();
+            em.persist(season);
+            Member member = Member.builder()
+                    .term(90).track(Track.ENGINEERING).name("동시성").status(Member.Status.ACTIVE).build();
+            em.persist(member);
+            MemberEnrollment enrollment = MemberEnrollment.builder()
+                    .memberId(member.getId()).activitySeasonId(season.getId())
+                    .seasonRole(MemberEnrollment.SeasonRole.BASE).menmenJoined(true).build();
+            em.persist(enrollment);
+            Member otherMember = Member.builder()
+                    .term(90).track(Track.ENGINEERING).name("다른칸").status(Member.Status.ACTIVE).build();
+            em.persist(otherMember);
+            MemberEnrollment otherEnrollment = MemberEnrollment.builder()
+                    .memberId(otherMember.getId()).activitySeasonId(season.getId())
+                    .seasonRole(MemberEnrollment.SeasonRole.BASE).menmenJoined(true).build();
+            em.persist(otherEnrollment);
+            Member thirdMember = Member.builder()
+                    .term(90).track(Track.ENGINEERING).name("세번째칸").status(Member.Status.ACTIVE).build();
+            em.persist(thirdMember);
+            MemberEnrollment thirdEnrollment = MemberEnrollment.builder()
+                    .memberId(thirdMember.getId()).activitySeasonId(season.getId())
+                    .seasonRole(MemberEnrollment.SeasonRole.BASE).menmenJoined(true).build();
+            em.persist(thirdEnrollment);
+            Admin admin = Admin.builder()
+                    .username("att_conc_" + member.getId()).password("{noop}pw").role(Admin.Role.TEAM)
+                    .name("운영").track(Track.ENGINEERING).term(90).teamName(Admin.TeamName.운영지원팀)
+                    .memberId(member.getId()).build();
+            em.persist(admin);
+            seasonId = season.getId();
+            memberId = member.getId();
+            enrollmentId = enrollment.getId();
+            otherMemberId = otherMember.getId();
+            otherEnrollmentId = otherEnrollment.getId();
+            thirdMemberId = thirdMember.getId();
+            thirdEnrollmentId = thirdEnrollment.getId();
+            adminId = admin.getId();
+        });
+    }
+
+    @AfterEach
+    void tearDown() {
+        // 이 테스트는 커밋을 실제로 내므로 만든 행을 직접 지운다(FK 역순).
+        jdbc.update("DELETE h FROM attendance_record_history h JOIN attendance_session s ON s.id = h.session_id"
+                + " WHERE s.activity_season_id = ?", seasonId);
+        jdbc.update("DELETE r FROM attendance_record r JOIN attendance_session s ON s.id = r.session_id"
+                + " WHERE s.activity_season_id = ?", seasonId);
+        jdbc.update("DELETE FROM attendance_session WHERE activity_season_id = ?", seasonId);
+        jdbc.update("DELETE FROM admin WHERE id = ?", adminId);
+        jdbc.update("DELETE FROM member_enrollment WHERE id IN (?, ?, ?)",
+                enrollmentId, otherEnrollmentId, thirdEnrollmentId);
+        jdbc.update("DELETE FROM member WHERE id IN (?, ?, ?)", memberId, otherMemberId, thirdMemberId);
+        jdbc.update("DELETE FROM activity_season WHERE id = ?", seasonId);
+    }
+
+    private AttendanceSession baseSession(int weekId) {
+        return sessionService.getOrCreate(
+                AttendanceSession.base(seasonId, (long) weekId, Track.ENGINEERING, LocalDate.of(2031, 7, 12)));
+    }
+
+    private CellResult writeOne(AttendanceSession session, Status status, Long version, String reason) {
+        return recordService.write(session, WriteContext.direct(adminId),
+                List.of(Cell.ofEnrollment(enrollmentId, status, recordIdOf(session, enrollmentId, version), version,
+                        reason))).get(0);
+    }
+
+    /** 조회 때 받은 {@code record_id}. 화면이 version을 보낼 때는 그 칸에 지금 저장된 기록의 id를 같이 보낸다. */
+    private Long recordIdOf(AttendanceSession session, Long enrollment, Long version) {
+        if (version == null) {
+            return null;
+        }
+        return jdbc.queryForObject("SELECT id FROM attendance_record WHERE session_id = ? AND enrollment_id = ?",
+                Long.class, session.getId(), enrollment);
+    }
+
+    private Result writeCell(AttendanceSession session, Status status, Long version, String reason) {
+        return writeOne(session, status, version, reason).result();
+    }
+
+    private String storedStatus(AttendanceSession session, Long enrollment) {
+        return jdbc.queryForObject("SELECT status FROM attendance_record WHERE session_id = ? AND enrollment_id = ?",
+                String.class, session.getId(), enrollment);
+    }
+
+    /** 첫 호출만 실제 메서드를 부른 뒤 {@code reached}를 알리고 {@code proceed}까지 멈춘다. 잠금은 쥔 채로 멈춘다. */
+    private static Answer<?> pauseFirstCall(Object spy, CountDownLatch reached, CountDownLatch proceed) {
+        Answer<?> real = mockingDetails(spy).getMockCreationSettings().getDefaultAnswer();
+        AtomicBoolean first = new AtomicBoolean(true);
+        return inv -> {
+            Object value = real.answer(inv);
+            if (first.compareAndSet(true, false)) {
+                reached.countDown();
+                assertThat(proceed.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            return value;
+        };
+    }
+
+    /** 첫 호출만 실제 메서드를 부르기 전에 {@code reached}를 알리고 {@code proceed}까지 멈춘다. */
+    private static Answer<?> pauseBeforeFirstCall(Object spy, CountDownLatch reached, CountDownLatch proceed) {
+        Answer<?> real = mockingDetails(spy).getMockCreationSettings().getDefaultAnswer();
+        AtomicBoolean first = new AtomicBoolean(true);
+        return inv -> {
+            if (first.compareAndSet(true, false)) {
+                reached.countDown();
+                assertThat(proceed.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            return real.answer(inv);
+        };
+    }
+
+    /**
+     * 다른 트랜잭션의 행 잠금을 기다리는 트랜잭션이 생길 때까지 기다린다. {@code INNODB_TRX}는 PROCESS 권한이 있어야
+     * 보여서, 컨테이너의 root 계정(비밀번호는 테스트 계정과 같다)으로 따로 연결해 본다.
+     */
+    private static void awaitLockWait() throws SQLException, InterruptedException {
+        try (Connection root = DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
+             Statement statement = root.createStatement()) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (System.nanoTime() < deadline) {
+                try (ResultSet rs = statement.executeQuery(
+                        "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'")) {
+                    rs.next();
+                    if (rs.getInt(1) > 0) {
+                        return;
+                    }
+                }
+                Thread.sleep(20);
+            }
+        }
+        throw new AssertionError("나중 요청이 잠금을 기다리지 않았다");
+    }
+
+    @Test
+    @DisplayName("TC-027 [예외] 같은 트랜잭션에서 기록을 먼저 읽어 둔 사이 다른 요청이 그 칸을 고침 → 그 칸만 CONFLICT와 최신 기록, 다른 칸은 저장")
+    void conflictOnlyOnChangedCell() {
+        AttendanceSession session = baseSession(1);
+        assertThat(writeCell(session, Status.LATE, null, null)).isEqualTo(Result.CREATED);
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        List<CellResult> results;
+        try {
+            results = tx.execute(status -> {
+                // 호출하는 쪽이 화면을 그리려고 기록을 먼저 읽었다. 이 읽기로 트랜잭션 스냅숏이 생기고 엔티티가 남는다.
+                AttendanceRecord read = recordRepository.findBySessionIdAndEnrollmentId(session.getId(), enrollmentId)
+                        .orElseThrow();
+                assertThat(read.getVersion()).isZero();
+                try {
+                    // 그사이 다른 운영진이 같은 칸을 고치고 커밋한다.
+                    assertThat(pool.submit(() -> writeCell(session, Status.UNEXCUSED_LATE, 0L, "다른 운영진의 정정"))
+                            .get(20, TimeUnit.SECONDS)).isEqualTo(Result.UPDATED);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                return recordService.write(session, WriteContext.direct(adminId), List.of(
+                        Cell.ofEnrollment(enrollmentId, Status.PRESENT, recordIdOf(session, enrollmentId, 0L), 0L,
+                                "먼저 화면을 연 운영진의 정정"),
+                        Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null, null)));
+            });
+        } finally {
+            pool.shutdownNow();
+        }
+
+        CellResult changed = results.get(0);
+        assertThat(changed.result()).isEqualTo(Result.CONFLICT);
+        assertThat(changed.errorCode()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(changed.record().getStatus()).as("최신 기록").isEqualTo(Status.UNEXCUSED_LATE);
+        assertThat(changed.record().getVersion()).isEqualTo(1L);
+        assertThat(results.get(1).result()).as("다른 칸은 저장").isEqualTo(Result.CREATED);
+
+        assertThat(storedStatus(session, enrollmentId)).isEqualTo("UNEXCUSED_LATE");
+        assertThat(storedStatus(session, otherEnrollmentId)).isEqualTo("PRESENT");
+        assertThat(jdbc.queryForList("SELECT action FROM attendance_record_history WHERE session_id = ?"
+                + " AND enrollment_id = ? ORDER BY id", String.class, session.getId(), otherEnrollmentId))
+                .as("저장한 칸의 이력도 커밋된다").containsExactly("CREATE");
+        assertThat(jdbc.queryForList("SELECT reason FROM attendance_record_history WHERE session_id = ?"
+                + " AND enrollment_id = ? AND action = 'UPDATE'", String.class, session.getId(), enrollmentId))
+                .as("충돌한 칸은 이력을 남기지 않는다").containsExactly("다른 운영진의 정정");
+    }
+
+    @Test
+    @DisplayName("TC-028 같은 출석부를 동시에 만듦 → 중복 키 예외 없이 한 행만 남고 두 요청이 같은 출석부를 받는다")
+    void concurrentSessionCreate() throws Exception {
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        doAnswer(pauseFirstCall(sessionRepository, reached, proceed))
+                .when(sessionRepository).findBySessionKey(any());
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<AttendanceSession> slow = pool.submit(() -> baseSession(2));
+            assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
+
+            AttendanceSession fast = baseSession(2);
+            proceed.countDown();
+
+            assertThat(slow.get(20, TimeUnit.SECONDS).getId()).isEqualTo(fast.getId());
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_session WHERE activity_season_id = ?",
+                Long.class, seasonId)).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("TC-029 [예외] 같은 칸을 같은 version으로 동시에 정정 → 나중 요청은 먼저 요청을 기다렸다가 CONFLICT와 최신 기록, 409로 실패하지 않음")
+    void concurrentCorrection() throws Exception {
+        AttendanceSession session = baseSession(1);
+        assertThat(writeCell(session, Status.LATE, null, null)).isEqualTo(Result.CREATED);
+
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        doAnswer(pauseFirstCall(recordRepository, reached, proceed))
+                .when(recordRepository).lockForUpdateByEnrollment(anyLong(), anyLong());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<CellResult> first = pool.submit(() -> writeOne(session, Status.PRESENT, 0L, "먼저 시작한 정정"));
+            assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<CellResult> second = pool.submit(
+                    () -> writeOne(session, Status.UNEXCUSED_LATE, 0L, "나중에 시작한 정정"));
+            awaitLockWait();
+            proceed.countDown();
+
+            assertThat(first.get(20, TimeUnit.SECONDS).result()).isEqualTo(Result.UPDATED);
+            CellResult late = second.get(20, TimeUnit.SECONDS);
+            assertThat(late.result()).isEqualTo(Result.CONFLICT);
+            assertThat(late.record().getStatus()).isEqualTo(Status.PRESENT);
+            assertThat(late.record().getVersion()).isEqualTo(1L);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(storedStatus(session, enrollmentId)).isEqualTo("PRESENT");
+        assertThat(jdbc.queryForList("SELECT reason FROM attendance_record_history WHERE session_id = ?"
+                + " AND action = 'UPDATE'", String.class, session.getId()))
+                .containsExactly("먼저 시작한 정정");
+    }
+
+    @Test
+    @DisplayName("TC-030 [예외] 기록이 없던 같은 칸을 동시에 최초 입력 → 나중 요청은 기다렸다가 CONFLICT와 먼저 들어간 기록, 행은 하나")
+    void concurrentFirstInput() throws Exception {
+        AttendanceSession session = baseSession(1);
+
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        doAnswer(pauseFirstCall(recordRepository, reached, proceed))
+                .when(recordRepository).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<CellResult> first = pool.submit(() -> writeOne(session, Status.PRESENT, null, null));
+            assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<CellResult> second = pool.submit(() -> writeOne(session, Status.LATE, null, null));
+            awaitLockWait();
+            proceed.countDown();
+
+            assertThat(first.get(20, TimeUnit.SECONDS).result()).isEqualTo(Result.CREATED);
+            CellResult late = second.get(20, TimeUnit.SECONDS);
+            assertThat(late.result()).isEqualTo(Result.CONFLICT);
+            assertThat(late.record().getStatus()).isEqualTo(Status.PRESENT);
+            assertThat(late.record().getVersion()).isZero();
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record WHERE session_id = ?",
+                Long.class, session.getId())).isEqualTo(1L);
+        assertThat(jdbc.queryForList("SELECT action FROM attendance_record_history WHERE session_id = ?",
+                String.class, session.getId())).containsExactly("CREATE");
+    }
+
+    @Test
+    @DisplayName("TC-033 [예외] 같은 트랜잭션에서 빈 칸을 먼저 읽어 둔 사이 다른 요청이 그 칸에 최초 입력 → CONFLICT와 그 요청의 기록")
+    void conflictOnFirstInputAfterStaleRead() {
+        AttendanceSession session = baseSession(1);
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        CellResult result;
+        try {
+            result = tx.execute(status -> {
+                // 빈 칸을 먼저 읽어 트랜잭션 스냅숏이 생겼다. 이 스냅숏에는 뒤에 들어올 기록이 없다.
+                assertThat(recordRepository.findBySessionIdAndEnrollmentId(session.getId(), enrollmentId)).isEmpty();
+                try {
+                    assertThat(pool.submit(() -> writeCell(session, Status.LATE, null, null))
+                            .get(20, TimeUnit.SECONDS)).isEqualTo(Result.CREATED);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                return writeOne(session, Status.PRESENT, null, null);
+            });
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(result.result()).isEqualTo(Result.CONFLICT);
+        assertThat(result.record().getStatus()).isEqualTo(Status.LATE);
+        assertThat(result.record().getVersion()).isZero();
+        assertThat(storedStatus(session, enrollmentId)).isEqualTo("LATE");
+    }
+
+    @Test
+    @DisplayName("TC-034 [예외] 빈 칸 미기록과 새 칸 입력이 섞인 저장 둘이 같은 출석부에 동시에 옴 → 교착 상태 없이 둘 다 저장")
+    void concurrentGridSavesWithEmptyCells() throws Exception {
+        AttendanceSession session = baseSession(1);
+        // 화면 전체를 저장하는 요청처럼, 비어 있는 칸(미기록 그대로)과 새로 입력한 칸을 함께 보낸다.
+        List<Cell> first = List.of(
+                Cell.ofEnrollment(enrollmentId, null, null, null, null),
+                Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null, null));
+        List<Cell> second = List.of(
+                Cell.ofEnrollment(enrollmentId, null, null, null, null),
+                Cell.ofEnrollment(thirdEnrollmentId, Status.LATE, null, null, null));
+
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        // 먼저 시작한 요청을 새 칸을 넣기 직전에 멈춘다. 빈 칸은 쓰는 칸을 다 처리한 뒤에 확인한다.
+        doAnswer(pauseBeforeFirstCall(recordRepository, reached, proceed))
+                .when(recordRepository).insertIfAbsent(any(), any(), any(), any(), any(), any(), any(), any());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<List<CellResult>> slow = pool.submit(
+                    () -> recordService.write(session, WriteContext.direct(adminId), first));
+            assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<List<CellResult>> fast = pool.submit(
+                    () -> recordService.write(session, WriteContext.direct(adminId), second));
+
+            assertThat(fast.get(10, TimeUnit.SECONDS)).extracting(CellResult::result)
+                    .as("먼저 시작한 요청을 기다리지 않는다").containsExactly(Result.UNCHANGED, Result.CREATED);
+            proceed.countDown();
+            assertThat(slow.get(20, TimeUnit.SECONDS)).extracting(CellResult::result)
+                    .containsExactly(Result.UNCHANGED, Result.CREATED);
+        } finally {
+            proceed.countDown();
+            pool.shutdownNow();
+        }
+
+        assertThat(storedStatus(session, otherEnrollmentId)).isEqualTo("PRESENT");
+        assertThat(storedStatus(session, thirdEnrollmentId)).isEqualTo("LATE");
+    }
+
+    @Test
+    @DisplayName("TC-037 [예외] 같은 트랜잭션에서 빈 칸을 먼저 읽어 둔 사이 다른 요청이 그 칸에 입력, 이쪽은 미기록 그대로(version·status 모두 null) → CONFLICT와 최신 기록")
+    void conflictOnEmptyCellAfterStaleRead() {
+        AttendanceSession session = baseSession(1);
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        List<CellResult> results;
+        try {
+            results = tx.execute(status -> {
+                // 빈 칸을 먼저 읽어 트랜잭션 스냅숏이 생겼다. 이 스냅숏에는 뒤에 들어올 기록이 없다.
+                assertThat(recordRepository.findBySessionIdAndEnrollmentId(session.getId(), enrollmentId)).isEmpty();
+                try {
+                    assertThat(pool.submit(() -> writeCell(session, Status.LATE, null, null))
+                            .get(20, TimeUnit.SECONDS)).isEqualTo(Result.CREATED);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                return recordService.write(session, WriteContext.direct(adminId), List.of(
+                        Cell.ofEnrollment(enrollmentId, null, null, null, null),
+                        Cell.ofEnrollment(otherEnrollmentId, Status.PRESENT, null, null, null)));
+            });
+        } finally {
+            pool.shutdownNow();
+        }
+
+        CellResult empty = results.get(0);
+        assertThat(empty.result()).isEqualTo(Result.CONFLICT);
+        assertThat(empty.errorCode()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(empty.record().getStatus()).as("최신 기록").isEqualTo(Status.LATE);
+        assertThat(empty.record().getVersion()).isZero();
+        assertThat(results.get(1).result()).as("다른 칸은 저장").isEqualTo(Result.CREATED);
+        assertThat(storedStatus(session, otherEnrollmentId)).isEqualTo("PRESENT");
+    }
+}
