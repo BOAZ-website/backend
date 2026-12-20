@@ -431,6 +431,7 @@ INSERT INTO score_rule (rule_set_id, scope, rule_key, points) VALUES
     (1, 'SESSION', 'REMOTE', 0.00),
     (1, 'SESSION', 'UNEXCUSED_LATE', 0.00),
     (1, 'SESSION', 'UNEXCUSED_ABSENCE', 0.00),
+    (1, 'SESSION', 'FIRST_JOIN_BONUS', 0.00),
     (1, 'EVENT_GENERAL', 'PRESENT', 0.00),
     (1, 'EVENT_GENERAL', 'LATE', 0.00),
     (1, 'EVENT_GENERAL', 'EARLY_LEAVE', 0.00),

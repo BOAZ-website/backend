@@ -78,7 +78,7 @@ http://localhost:8080/swagger-ui.html
 ```bash
 git config core.hooksPath .githooks
 ```
-> - 예: `feat: 로그인 API 구현 (#12)` — 허용 type: `feat` `fix` `docs` `style` `refactor` `test` `chore`
+> - 예: `feat: 로그인 API 구현 (#12)` — 허용 type: `feat` `fix` `docs` `style` `refactor` `test` `chore` `ci` `build` `perf` `revert`
 > - 부득이한 경우에만 `git commit --no-verify` 로 건너뛸 수 있습니다.
 
 <br>

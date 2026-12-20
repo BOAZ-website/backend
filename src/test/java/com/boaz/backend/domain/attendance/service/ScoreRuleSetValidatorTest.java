@@ -53,7 +53,7 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
 
         /** 명세 ATT-12 required_rule_keys 예시를 그대로 옮긴 기대값. 상수에서 만들지 않아야 키 누락·순서·오타를 잡는다. */
         private static final List<String> SESSION_KEYS = List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE",
-                "APPROVED_ABSENCE", "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE");
+                "APPROVED_ABSENCE", "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE", "FIRST_JOIN_BONUS");
         private static final List<String> EVENT_KEYS = List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE",
                 "APPROVED_ABSENCE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE");
         private static final List<String> NEWBIE_EXTRA_KEYS = List.of("EXCUSED", "FORCE_MAJEURE", "FIRST_ONLY",
@@ -62,7 +62,7 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
                 "STUDY_NONE_COMPLETED", "STUDY_LEADER", "STUDY_CHINBA_PRESENT");
 
         @Test
-        @DisplayName("TC-013 필수 키는 범위 순서(SESSION → … → STUDY) → 범위 안 키 순서로 39개이고, 명세 ATT-12 예시와 같다. "
+        @DisplayName("TC-013 필수 키는 범위 순서(SESSION → … → STUDY) → 범위 안 키 순서로 40개이고, 명세 ATT-12 예시와 같다. "
                 + "STUDY는 친바 키를 포함해 6개")
         void requiredKeys() {
             List<RuleKey> expected = new ArrayList<>();
@@ -73,7 +73,7 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
             EVENT_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_CHECK, key)));
             STUDY_KEYS.forEach(key -> expected.add(new RuleKey(Scope.STUDY, key)));
 
-            assertThat(RequiredScoreRuleKeys.ALL).hasSize(39).containsExactlyElementsOf(expected);
+            assertThat(RequiredScoreRuleKeys.ALL).hasSize(40).containsExactlyElementsOf(expected);
         }
     }
 
@@ -121,11 +121,11 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-018 [예외] 규칙 행이 하나도 없는 버전 → 필수 키 39개가 모두 빠짐")
+        @DisplayName("TC-018 [예외] 규칙 행이 하나도 없는 버전 → 필수 키 40개가 모두 빠짐")
         void empty() {
             assertThatThrownBy(() -> validator.requireComplete(fx.ruleSetId()))
                     .isInstanceOfSatisfying(CustomException.class, e -> assertThat(
-                            (List<?>) ((Map<?, ?>) e.getData()).get("missing_rule_keys")).hasSize(39));
+                            (List<?>) ((Map<?, ?>) e.getData()).get("missing_rule_keys")).hasSize(40));
         }
     }
 }
