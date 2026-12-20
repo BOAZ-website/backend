@@ -47,12 +47,15 @@ import java.util.stream.IntStream;
  *         만들면 새 기록의 {@code version}도 0이라, {@code record_id}까지 봐야 예전 화면의 요청을 가려낸다</li>
  *     <li>같은 값: 저장값과 같음(기록 없음에 미기록 요청 포함) → {@link Result#UNCHANGED}. 사유를 보지 않는다.
  *         무엇을 같은 값으로 보는지는 {@link CellValue#sameAs}에 있다</li>
- *     <li>사유: 기존 기록을 정정·삭제하는데 사유가 없거나, 공백·특수기호·이모지를 뺀 글자가 5자 미만 → {@link Result#INVALID}</li>
+ *     <li>사유: 기존 기록을 정정·삭제하는데 사유가 없거나, 공백·특수기호·이모지를 뺀 글자가 5자 미만 → {@link Result#INVALID}.
+ *         정정 승인({@link ReasonPolicy#REQUIRED_ON_STATUS_CHANGE})은 상태가 바뀌거나 지울 때만 본다</li>
  *     <li>저장 → {@link Result#CREATED}·{@link Result#UPDATED}·{@link Result#DELETED}</li>
  * </ol>
  *
  * <p><b>최초 입력과 정정.</b> 기록이 없는 칸에 처음 넣으면 사유를 받지 않고, 요청에 와도 저장하지 않는다. 기존 기록의
- * 상태를 바꾸거나 지우면(미기록) 사유가 필수다({@link ReasonPolicy#REQUIRED_ON_CORRECTION}).
+ * 상태를 바꾸거나 지우면(미기록) 사유가 필수다({@link ReasonPolicy#REQUIRED_ON_CORRECTION}). 이미 공식 인정된 회차의
+ * HOST 정정 제출을 승인할 때(ATT-46)는 상태가 바뀌거나 지워지는 칸에만 운영지원팀 사유가 필수다
+ * ({@link ReasonPolicy#REQUIRED_ON_STATUS_CHANGE}).
  *
  * <p><b>동시 수정.</b> 충돌한 칸만 {@link Result#CONFLICT}(최신 기록 포함)로 돌려주고 나머지 칸은 저장한다.
  * <ul>
@@ -103,7 +106,12 @@ public class AttendanceRecordService {
         /** 행사 직접 입력(ATT-59). 사유 선택. 오면 정정·삭제 이력에 남긴다. */
         OPTIONAL,
         /** 제출 승인 반영. 사유를 받지 않고 이력의 사유는 NULL이다. */
-        NONE
+        NONE,
+        /**
+         * 이미 공식 인정된 회차의 정정 제출 승인(ATT-46). 기존 기록의 상태를 바꾸거나 지우면 운영지원팀 사유 필수.
+         * 상태가 같고 입력 경로·제출자만 바뀌면 사유를 보지 않고 이력의 사유도 NULL이다.
+         */
+        REQUIRED_ON_STATUS_CHANGE
     }
 
     /**
@@ -132,6 +140,16 @@ public class AttendanceRecordService {
         /** 리더 제출 승인 반영. 기록에는 제출한 리더를, 이력에는 승인한 계정을 남긴다. */
         public static WriteContext submission(Long approverAdminId, Long submitterAdminId) {
             return new WriteContext(Source.SUBMISSION, ReasonPolicy.NONE, approverAdminId, submitterAdminId);
+        }
+
+        /**
+         * 이미 공식 인정된 회차의 정정 제출 승인(ATT-46). 결석을 출석으로 바꾸는 것처럼 기존 기록의 상태가 바뀌는 칸에는
+         * 승인하는 운영지원팀의 사유를 셀마다 넣어 보낸다. 사유가 없는 칸은 {@link Result#INVALID}로 돌아오므로, 요청 전체를
+         * 거부해야 하는 호출하는 쪽은 결과에 INVALID가 있으면 예외를 던져 롤백한다.
+         */
+        public static WriteContext submissionCorrection(Long approverAdminId, Long submitterAdminId) {
+            return new WriteContext(Source.SUBMISSION, ReasonPolicy.REQUIRED_ON_STATUS_CHANGE, approverAdminId,
+                    submitterAdminId);
         }
     }
 
@@ -302,12 +320,12 @@ public class AttendanceRecordService {
         }
 
         // ④ 정정·삭제 사유
-        if (context.reasonPolicy() == ReasonPolicy.REQUIRED_ON_CORRECTION && !hasEnoughReason(cell.reason())) {
+        if (requiresReason(context, existing, cell) && !hasEnoughReason(cell.reason())) {
             return CellResult.of(cell, Result.INVALID, existing);
         }
 
         // ⑤ 저장
-        String reason = correctionReason(context, cell.reason());
+        String reason = correctionReason(context, existing, cell);
         if (cell.status() == null) {
             delete(existing, context, reason);
             return CellResult.of(cell, Result.DELETED, null);
@@ -341,8 +359,25 @@ public class AttendanceRecordService {
         return reason.codePoints().filter(Character::isLetterOrDigit).count() >= REASON_MIN_MEANINGFUL_LENGTH;
     }
 
-    private static String correctionReason(WriteContext context, String reason) {
+    private static boolean requiresReason(WriteContext context, AttendanceRecord existing, Cell cell) {
+        return switch (context.reasonPolicy()) {
+            case REQUIRED_ON_CORRECTION -> true;
+            case REQUIRED_ON_STATUS_CHANGE -> changesStatus(existing, cell);
+            case OPTIONAL, NONE -> false;
+        };
+    }
+
+    /** 기존 기록을 지우거나 다른 상태로 바꾸는지. */
+    private static boolean changesStatus(AttendanceRecord existing, Cell cell) {
+        return cell.status() == null || cell.status() != existing.getStatus();
+    }
+
+    private static String correctionReason(WriteContext context, AttendanceRecord existing, Cell cell) {
+        String reason = cell.reason();
         if (context.reasonPolicy() == ReasonPolicy.NONE || reason == null || reason.isBlank()) {
+            return null;
+        }
+        if (context.reasonPolicy() == ReasonPolicy.REQUIRED_ON_STATUS_CHANGE && !changesStatus(existing, cell)) {
             return null;
         }
         return reason.strip();

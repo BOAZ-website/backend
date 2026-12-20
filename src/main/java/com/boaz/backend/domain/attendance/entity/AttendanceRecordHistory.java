@@ -15,7 +15,8 @@ import java.time.LocalDateTime;
  * 고치거나 지우지 않는다({@link Immutable}).
  *
  * <p>FK가 없어 원본 기록이 지워져도 남는다. 기록 값은 {@link #beforeJson}·{@link #afterJson}에 JSON 문자열로 남긴다.
- * {@link #reason}은 기존 기록을 정정·삭제할 때 받은 사유이고, 최초 입력·제출 승인 반영에서는 NULL이다.
+ * {@link #reason}은 기존 기록을 정정·삭제할 때 받은 사유이고, 최초 입력·제출 승인 반영에서는 NULL이다. 단, 이미 공식 인정된
+ * 회차의 정정 제출을 승인해 기존 기록의 상태가 바뀌면 승인한 운영지원팀의 사유를 남긴다.
  */
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
