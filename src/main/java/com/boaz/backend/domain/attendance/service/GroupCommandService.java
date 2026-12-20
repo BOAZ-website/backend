@@ -123,7 +123,9 @@ public class GroupCommandService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupDetailResponse update(Long groupId, GroupUpdateRequest request) {
-        if (isExplicitNull(request.getName()) || isExplicitNull(request.getTrack())) {
+        // 부문 ALL은 요청 enum에 있지만 그룹 부문이 아니다(ATT-27 필드 표). 그대로 두면 DB CHECK 위반이 500이 된다.
+        if (isExplicitNull(request.getName()) || isExplicitNull(request.getTrack())
+                || request.getTrack().isPresent() && request.getTrack().get() == Track.ALL) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         ActivityGroup group = groupWriteGuard.lock(groupId, request.getVersion());
@@ -187,7 +189,8 @@ public class GroupCommandService {
         boolean periodFieldsOk = kind.isStudy()
                 ? request.getSeasonPeriodId() != null && request.getPlannedSessions() != null
                 : request.getSeasonPeriodId() == null && request.getPlannedSessions() == null;
-        boolean trackOk = kind.requiresTrack() == (request.getTrack() != null);
+        // 부문 ALL은 요청 enum에 있지만 그룹 부문이 아니다(ATT-26 필드 표는 세 부문만). DB CHECK 위반 500을 막는다.
+        boolean trackOk = kind.requiresTrack() == (request.getTrack() != null) && request.getTrack() != Track.ALL;
         if (!periodFieldsOk || !trackOk) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }

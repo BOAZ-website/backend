@@ -477,6 +477,24 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
+        @DisplayName("TC-029 [예외] ADV 팀·멘멘의 track=ALL → 반기 조회 전에 400 INVALID_INPUT_VALUE(DB CHECK 위반 500이 아님)")
+        void trackAll() {
+            MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
+            MemberEnrollment member = enroll("이서연", Track.ENGINEERING);
+            Long l = leader.getId();
+
+            List<GroupCreateRequest> bad = List.of(
+                    request(GroupType.ADV_TEAM, null, null, Track.ALL, "ADV", null, l, l),
+                    request(GroupType.STUDY, StudyKind.MENMEN, vacation(), Track.ALL, "멘멘", 7, l, l, member.getId()));
+            for (GroupCreateRequest request : bad) {
+                assertError(() -> service.create(999_999L, request), ErrorCode.INVALID_INPUT_VALUE);
+                assertError(() -> service.create(season.getId(), request), ErrorCode.INVALID_INPUT_VALUE);
+            }
+            assertThat(((Number) em.getEntityManager().createNativeQuery("SELECT COUNT(*) FROM activity_group")
+                    .getSingleResult()).intValue()).isZero();
+        }
+
+        @Test
         @DisplayName("TC-027 [예외] 이름 중복은 같은 반기·종류·기간·부문 안에서만 본다. 다른 부문 멘멘·ADV 팀은 같은 이름을 쓰고, "
                 + "같은 부문은 409 DUPLICATE_GROUP_NAME, 부문 없는 일반 스터디끼리도 409")
         void duplicateNameByTrack() {
@@ -661,6 +679,23 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertThat(moved.track()).isEqualTo(Track.ENGINEERING);
             assertThat(moved.members()).extracting(GroupDetailResponse.Member::enrollmentId)
                     .containsExactly(leader.getId(), member.getId());
+        }
+
+        @Test
+        @DisplayName("TC-017 [예외] track=ALL → 400 INVALID_INPUT_VALUE(없는 그룹 404·version 409보다 먼저). 그룹은 그대로다")
+        void trackAll() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+
+            assertError(() -> service.update(adv.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ALL))), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.update(adv.getId(),
+                    GroupCommandServiceTest.update(5L, Map.of("track", Track.ALL))), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.update(999_999L,
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ALL))), ErrorCode.INVALID_INPUT_VALUE);
+
+            ActivityGroup reloaded = reload(adv);
+            assertThat(reloaded.getTrack()).isEqualTo(Track.ENGINEERING);
+            assertThat(reloaded.getVersion()).isZero();
         }
 
         @Test
