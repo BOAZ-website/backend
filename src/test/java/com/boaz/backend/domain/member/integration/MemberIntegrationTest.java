@@ -2,6 +2,9 @@ package com.boaz.backend.domain.member.integration;
 
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.repository.AdminRepository;
+import com.boaz.backend.domain.attendance.AttendanceFixtures;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.domain.member.entity.Member.Status;
 import com.boaz.backend.domain.member.repository.MemberRepository;
@@ -14,6 +17,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.AutoConfigureTestEntityManager;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
@@ -36,9 +41,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 다른 테스트 데이터와 섞이지 않도록 기수는 90번대를 쓴다. MEM-06은 기수 필터가 없어서 1, 2기를 써서 목록 앞에 오게 한다.
+ * 출결 데이터({@link AttendanceFixtures})의 반기는 다른 테스트와 겹치지 않게 2090년대를 쓴다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@AutoConfigureTestEntityManager
 @Transactional
 @ActiveProfiles("test")
 @DisplayName("동아리원 통합 테스트")
@@ -49,6 +56,7 @@ class MemberIntegrationTest extends TestcontainersBase {
     @Autowired AdminRepository adminRepository;
     @Autowired JwtProvider jwtProvider;
     @Autowired EntityManager em;
+    @Autowired TestEntityManager tem;
 
     private static final String BASE = "/api/v1/admin/members";
 
@@ -87,6 +95,19 @@ class MemberIntegrationTest extends TestcontainersBase {
 
     private MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder builder, String body) {
         return builder.contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private AttendanceFixtures attendance() {
+        em.flush();
+        return new AttendanceFixtures(tem);
+    }
+
+    /** ACTIVE 반기에 등록하고 병행 부문을 넣는다. 등록 API가 없어 병행 부문은 SQL로 넣는다. */
+    private MemberEnrollment enrollWithParallelTrack(Member member, ActivitySeason season, Track parallelTrack) {
+        MemberEnrollment enrollment = attendance().enroll(member, season);
+        em.createNativeQuery("UPDATE member_enrollment SET parallel_track = ?1 WHERE id = ?2")
+                .setParameter(1, parallelTrack.name()).setParameter(2, enrollment.getId()).executeUpdate();
+        return enrollment;
     }
 
     private Member reload(Member member) {
@@ -130,6 +151,27 @@ class MemberIntegrationTest extends TestcontainersBase {
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
         }
+
+        @Test
+        @DisplayName("TC-015 parallel_track은 ACTIVE 반기 등록의 병행 부문이고, 다른 반기에만 등록했거나 병행하지 않으면 null")
+        void parallelTrack() throws Exception {
+            Member parallel = saveMember("가", 91, Track.ANALYSIS, Status.ACTIVE);
+            Member archivedOnly = saveMember("나", 91, Track.ANALYSIS, Status.ACTIVE);
+            Member notParallel = saveMember("다", 91, Track.ANALYSIS, Status.ACTIVE);
+            ActivitySeason active = attendance().season(2090, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
+            ActivitySeason archived = attendance().season(2090, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            enrollWithParallelTrack(parallel, active, Track.ENGINEERING);
+            enrollWithParallelTrack(archivedOnly, archived, Track.ENGINEERING);
+            attendance().enroll(notParallel, active);
+
+            perform(get(BASE).param("status", "ACTIVE").param("term", "91"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[*].member_id").value(contains(
+                            parallel.getId().intValue(), archivedOnly.getId().intValue(), notParallel.getId().intValue())))
+                    .andExpect(jsonPath("$.data[0].parallel_track").value("ENGINEERING"))
+                    .andExpect(jsonPath("$.data[1].parallel_track").isEmpty())
+                    .andExpect(jsonPath("$.data[2].parallel_track").isEmpty());
+        }
     }
 
     @Nested
@@ -147,6 +189,18 @@ class MemberIntegrationTest extends TestcontainersBase {
             perform(get(BASE + "/" + active.getId()), planner)
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.member_id").value(active.getId()));
+        }
+
+        @Test
+        @DisplayName("TC-007 parallel_track은 ACTIVE 반기 등록의 병행 부문이다")
+        void parallelTrack() throws Exception {
+            Member member = saveMember("가", 91, Track.ANALYSIS, Status.ACTIVE);
+            ActivitySeason season = attendance().season(2090, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
+            enrollWithParallelTrack(member, season, Track.VISUALIZATION);
+
+            perform(get(BASE + "/" + member.getId()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.parallel_track").value("VISUALIZATION"));
         }
     }
 
@@ -180,6 +234,19 @@ class MemberIntegrationTest extends TestcontainersBase {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.current_page").value(5))
                     .andExpect(jsonPath("$.data.members").isEmpty());
+        }
+
+        @Test
+        @DisplayName("TC-009 parallel_track은 ACTIVE 반기 등록의 병행 부문이다")
+        void parallelTrack() throws Exception {
+            Member member = saveMember("탈퇴", 1, Track.ANALYSIS, Status.WITHDRAWN);
+            ActivitySeason season = attendance().season(2090, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
+            enrollWithParallelTrack(member, season, Track.ENGINEERING);
+
+            perform(get(BASE + "/withdrawn"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.members[?(@.member_id == " + member.getId() + ")].parallel_track")
+                            .value(contains("ENGINEERING")));
         }
     }
 
@@ -272,6 +339,46 @@ class MemberIntegrationTest extends TestcontainersBase {
             assertThat(reloadedDeleted.getName()).isEqualTo("관리자");
             assertThat(reloadedDeleted.getTrack()).isEqualTo(Track.ANALYSIS);
         }
+
+        @Test
+        @DisplayName("TC-029 [예외] 진행 중·시작 전 그룹의 현재 그룹장을 탈퇴·제명으로 바꾸면 활성 계정보다 먼저 409 MEMBER_IS_GROUP_LEADER")
+        void currentGroupLeader() throws Exception {
+            Member activeLeader = saveMember("가", 91, Track.ANALYSIS, Status.ACTIVE);
+            Member draftLeader = saveMember("나", 91, Track.ANALYSIS, Status.COMPLETED);
+            saveAdmin("it_host", Admin.Role.HOST, Admin.TeamName.그룹리더, activeLeader.getId());
+            AttendanceFixtures fx = attendance();
+            ActivitySeason active = fx.season(2090, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
+            ActivitySeason draft = fx.season(2091, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+            fx.assignLeader(fx.advTeam(active, "ADV 팀"), fx.enroll(activeLeader, active));
+            fx.assignLeader(fx.advTeam(draft, "다음 반기 ADV 팀"), fx.enroll(draftLeader, draft));
+
+            perform(json(patch(BASE + "/" + activeLeader.getId()), "{\"version\":0,\"status\":\"WITHDRAWN\"}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error_code").value("MEMBER_IS_GROUP_LEADER"));
+            perform(json(patch(BASE + "/" + draftLeader.getId()), "{\"version\":0,\"status\":\"EXPELLED\"}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error_code").value("MEMBER_IS_GROUP_LEADER"));
+            assertThat(reload(activeLeader).getStatus()).isEqualTo(Status.ACTIVE);
+        }
+
+        @Test
+        @DisplayName("TC-030 종료된 그룹(ARCHIVED 반기)의 그룹장은 리더 조건에서 빠져 탈퇴로 바꿀 수 있고, 활성 HOST가 남아 있으면 409 MEMBER_HAS_ACTIVE_ADMIN")
+        void endedGroupLeader() throws Exception {
+            Member member = saveMember("가", 91, Track.ANALYSIS, Status.COMPLETED);
+            Member withHost = saveMember("나", 91, Track.ANALYSIS, Status.COMPLETED);
+            saveAdmin("it_host", Admin.Role.HOST, Admin.TeamName.그룹리더, withHost.getId());
+            AttendanceFixtures fx = attendance();
+            ActivitySeason archived = fx.season(2090, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            fx.assignLeader(fx.advTeam(archived, "지난 반기 ADV 팀"), fx.enroll(member, archived));
+            fx.assignLeader(fx.advTeam(archived, "지난 반기 ADV 팀 2"), fx.enroll(withHost, archived));
+
+            perform(json(patch(BASE + "/" + member.getId()), "{\"version\":0,\"status\":\"WITHDRAWN\"}"))
+                    .andExpect(status().isOk());
+            perform(json(patch(BASE + "/" + withHost.getId()), "{\"version\":0,\"status\":\"WITHDRAWN\"}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error_code").value("MEMBER_HAS_ACTIVE_ADMIN"));
+            assertThat(reload(member).getStatus()).isEqualTo(Status.WITHDRAWN);
+        }
     }
 
     @Nested
@@ -294,6 +401,22 @@ class MemberIntegrationTest extends TestcontainersBase {
             perform(delete(BASE + "/" + referenced.getId()))
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.error_code").value("MEMBER_HAS_ADMIN_REFERENCES"));
+        }
+
+        @Test
+        @DisplayName("TC-010 [예외] 지난 반기라도 취소되지 않은 반기 등록이 있으면 409 MEMBER_HAS_ENROLLMENTS이고, 등록을 취소하면 삭제된다")
+        void liveEnrollment() throws Exception {
+            Member member = saveMember("가", 91, Track.ANALYSIS, Status.COMPLETED);
+            ActivitySeason archived = attendance().season(2090, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            MemberEnrollment enrollment = attendance().enroll(member, archived);
+
+            perform(delete(BASE + "/" + member.getId()))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error_code").value("MEMBER_HAS_ENROLLMENTS"));
+
+            em.createNativeQuery("UPDATE member_enrollment SET deleted_at = NOW() WHERE id = ?1")
+                    .setParameter(1, enrollment.getId()).executeUpdate();
+            perform(delete(BASE + "/" + member.getId())).andExpect(status().isOk());
         }
     }
 
