@@ -55,7 +55,8 @@ public class BaseAttendanceController {
     }
 
     @Operation(summary = "BASE 출결 입력 (ATT-38)",
-            description = "한 주차·부문의 바꾼 칸만 보낸다. 칸마다 조회한 record_id·version을 함께 보내고(새 칸은 둘 다 null) "
+            description = "한 주차·부문의 바꾼 칸만 보낸다. 칸마다 조회한 record_id·version을 함께 보내고(새 칸은 둘 다 null, "
+                    + "필드를 빼면 그 칸만 INVALID) "
                     + "충돌·검증 실패 칸만 빼고 저장한다. 칸 결과는 HTTP 200 안의 results(CREATED, UPDATED, DELETED, "
                     + "UNCHANGED, CONFLICT, INVALID)로 준다. 기존 기록을 바꾸거나 지우면 reason 필수. 요청 전체 오류: "
                     + "track=ALL 400 INVALID_TRACK_SELECTION, cells 없음·같은 등록 중복 400, 주차 없음 404 WEEK_NOT_FOUND, "

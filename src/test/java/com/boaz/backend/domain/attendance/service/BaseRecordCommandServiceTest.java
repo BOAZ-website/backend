@@ -128,8 +128,8 @@ class BaseRecordCommandServiceTest extends TestcontainersBase {
         BaseRecordsRequest.Cell cell = new BaseRecordsRequest.Cell();
         ReflectionTestUtils.setField(cell, "enrollmentId", enrollmentId);
         ReflectionTestUtils.setField(cell, "status", JsonNullable.of(status));
-        ReflectionTestUtils.setField(cell, "recordId", recordId);
-        ReflectionTestUtils.setField(cell, "version", version);
+        ReflectionTestUtils.setField(cell, "recordId", JsonNullable.of(recordId));
+        ReflectionTestUtils.setField(cell, "version", JsonNullable.of(version));
         ReflectionTestUtils.setField(cell, "reason", reason);
         return cell;
     }
@@ -139,8 +139,14 @@ class BaseRecordCommandServiceTest extends TestcontainersBase {
     }
 
     private static BaseRecordsRequest.Cell withoutStatus(MemberEnrollment enrollment) {
-        BaseRecordsRequest.Cell cell = create(enrollment, Status.PRESENT);
-        ReflectionTestUtils.setField(cell, "status", JsonNullable.undefined());
+        return without(create(enrollment, Status.PRESENT), "status");
+    }
+
+    /** 요청 JSON에서 그 필드를 뺀 셀(역직렬화하면 {@code JsonNullable.undefined()}). */
+    private static BaseRecordsRequest.Cell without(BaseRecordsRequest.Cell cell, String... fields) {
+        for (String field : fields) {
+            ReflectionTestUtils.setField(cell, field, JsonNullable.undefined());
+        }
         return cell;
     }
 
@@ -404,5 +410,59 @@ class BaseRecordCommandServiceTest extends TestcontainersBase {
 
         assertError(() -> service.save(request, adminId), ErrorCode.CONCURRENT_REQUEST_CONFLICT);
         assertThat(sessionCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("TC-021 record_id·version 필드를 둘 다 빼면 새 칸으로 보지 않고 그 칸만 INVALID(INVALID_INPUT_VALUE)다. "
+            + "기록이 없던 칸도 만들지 않고, 기록이 있던 칸도 바꾸지 않는다. 다른 칸은 저장한다")
+    void missingRecordIdAndVersion() {
+        MemberEnrollment jihun = base("박지훈", Track.ENGINEERING, null);
+        MemberEnrollment seoyeon = base("이서연", Track.ENGINEERING, null);
+        Long weekId = week(2).getId();
+        BaseSheetResponse.Record saved = only(save(request(weekId, Track.ENGINEERING, create(seoyeon, Status.LATE))))
+                .record();
+
+        BaseRecordsResponse response = save(request(weekId, Track.ENGINEERING,
+                without(create(minsu, Status.PRESENT), "recordId", "version"),
+                without(cell(seoyeon.getId(), Status.PRESENT, null, null, REASON), "recordId", "version"),
+                create(jihun, Status.PRESENT)));
+
+        assertThat(response.results()).extracting(BaseRecordsResponse.Result::result)
+                .containsExactly(Result.INVALID, Result.INVALID, Result.CREATED);
+        assertThat(response.results().get(0).errorCode()).isEqualTo("INVALID_INPUT_VALUE");
+        assertThat(response.results().get(0).record()).isNull();
+        assertThat(response.results().get(1).errorCode()).isEqualTo("INVALID_INPUT_VALUE");
+        assertThat(count("SELECT COUNT(*) FROM attendance_record WHERE enrollment_id = ?", minsu.getId())).isZero();
+        assertThat(count("SELECT COUNT(*) FROM attendance_record WHERE id = ? AND status = 'LATE' AND version = ?",
+                saved.recordId(), saved.version())).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("TC-022 record_id·version 중 하나만 빼도 그 칸만 INVALID(INVALID_INPUT_VALUE)다. 남은 하나가 null이어도, "
+            + "기존 기록과 맞는 값이어도 같다")
+    void missingRecordIdOrVersion() {
+        MemberEnrollment jihun = base("박지훈", Track.ENGINEERING, null);
+        MemberEnrollment seoyeon = base("이서연", Track.ENGINEERING, null);
+        MemberEnrollment hana = base("정하나", Track.ENGINEERING, null);
+        Long weekId = week(2).getId();
+        BaseSheetResponse.Record late = only(save(request(weekId, Track.ENGINEERING, create(seoyeon, Status.LATE))))
+                .record();
+        BaseSheetResponse.Record hanaLate = only(save(request(weekId, Track.ENGINEERING, create(hana, Status.LATE))))
+                .record();
+
+        BaseRecordsResponse response = save(request(weekId, Track.ENGINEERING,
+                without(create(minsu, Status.PRESENT), "recordId"),
+                without(create(jihun, Status.PRESENT), "version"),
+                without(cell(seoyeon.getId(), Status.PRESENT, late.recordId(), late.version(), REASON), "version"),
+                without(cell(hana.getId(), Status.PRESENT, hanaLate.recordId(), hanaLate.version(), REASON),
+                        "recordId")));
+
+        assertThat(response.results()).extracting(BaseRecordsResponse.Result::result).containsOnly(Result.INVALID);
+        assertThat(response.results()).extracting(BaseRecordsResponse.Result::errorCode)
+                .containsOnly("INVALID_INPUT_VALUE");
+        assertThat(count("SELECT COUNT(*) FROM attendance_record WHERE enrollment_id IN (?, ?)", minsu.getId(),
+                jihun.getId())).isZero();
+        assertThat(count("SELECT COUNT(*) FROM attendance_record WHERE id IN (?, ?) AND status = 'LATE'"
+                + " AND version = 0", late.recordId(), hanaLate.recordId())).isEqualTo(2);
     }
 }

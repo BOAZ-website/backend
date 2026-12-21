@@ -213,8 +213,8 @@ class BaseAttendanceControllerTest {
         }
 
         @Test
-        @DisplayName("TC-012 status 누락은 서비스로 넘겨 셀 INVALID로 판정하게 하고(undefined), status·record_id·version의 null은 "
-                + "null로, 생략한 record_id·version도 null로 넘긴다. 빈 cells는 서비스가 400으로 거부한다. 요청 계정 id를 넘긴다")
+        @DisplayName("TC-012 status·record_id·version 누락은 400이 아니라 서비스로 넘겨 셀 INVALID로 판정하게 하고(undefined), "
+                + "세 필드의 null은 null로 넘긴다(누락과 구분). 빈 cells는 서비스가 400으로 거부한다. 요청 계정 id를 넘긴다")
         void binding() throws Exception {
             when(baseRecordCommandService.save(any(), eq(7L))).thenReturn(null);
 
@@ -223,7 +223,9 @@ class BaseAttendanceControllerTest {
                                     + "{\"enrollment_id\": 201, \"reason\": \"지각 사유 증빙\"},"
                                     + "{\"enrollment_id\": 202, \"status\": null, \"record_id\": 602, \"version\": 0},"
                                     + "{\"enrollment_id\": 203, \"status\": \"LATE\", \"record_id\": null, "
-                                    + "\"version\": null}]}"))
+                                    + "\"version\": null},"
+                                    + "{\"enrollment_id\": 204, \"status\": \"LATE\", \"version\": null},"
+                                    + "{\"enrollment_id\": 205, \"status\": \"LATE\", \"record_id\": 605}]}"))
                     .andExpect(status().isOk());
 
             ArgumentCaptor<BaseRecordsRequest> captor = ArgumentCaptor.forClass(BaseRecordsRequest.class);
@@ -233,13 +235,19 @@ class BaseAttendanceControllerTest {
             assertThat(request.getTrack()).isEqualTo(Track.ENGINEERING);
             List<BaseRecordsRequest.Cell> cells = request.getCells();
             assertThat(cells.get(0).getStatus()).isEqualTo(JsonNullable.undefined());
-            assertThat(cells.get(0).getRecordId()).isNull();
-            assertThat(cells.get(0).getVersion()).isNull();
+            assertThat(cells.get(0).getRecordId()).isEqualTo(JsonNullable.undefined());
+            assertThat(cells.get(0).getVersion()).isEqualTo(JsonNullable.undefined());
             assertThat(cells.get(0).getReason()).isEqualTo("지각 사유 증빙");
             assertThat(cells.get(1).getStatus()).isEqualTo(JsonNullable.of(null));
-            assertThat(cells.get(1).getRecordId()).isEqualTo(602L);
-            assertThat(cells.get(1).getVersion()).isZero();
+            assertThat(cells.get(1).getRecordId()).isEqualTo(JsonNullable.of(602L));
+            assertThat(cells.get(1).getVersion()).isEqualTo(JsonNullable.of(0L));
             assertThat(cells.get(2).getStatus()).isEqualTo(JsonNullable.of(AttendanceRecord.Status.LATE));
+            assertThat(cells.get(2).getRecordId()).isEqualTo(JsonNullable.of(null));
+            assertThat(cells.get(2).getVersion()).isEqualTo(JsonNullable.of(null));
+            assertThat(cells.get(3).getRecordId()).isEqualTo(JsonNullable.undefined());
+            assertThat(cells.get(3).getVersion()).isEqualTo(JsonNullable.of(null));
+            assertThat(cells.get(4).getRecordId()).isEqualTo(JsonNullable.of(605L));
+            assertThat(cells.get(4).getVersion()).isEqualTo(JsonNullable.undefined());
 
             mockMvc.perform(put(RECORDS).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"week_id\": 101, \"track\": \"ENGINEERING\", \"cells\": []}"))

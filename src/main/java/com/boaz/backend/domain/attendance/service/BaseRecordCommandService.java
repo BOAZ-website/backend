@@ -155,16 +155,18 @@ public class BaseRecordCommandService {
     }
 
     /**
-     * 명단 밖 등록과 {@code status}를 뺀 셀은 기록 쓰기 서비스에 넘기지 않고 {@code INVALID}로 둔다(셀 판정 1단계). 나머지는
-     * 한 번에 넘기고, 결과를 요청 순서로 합친다.
+     * 명단 밖 등록과 {@code status}·{@code record_id}·{@code version} 중 하나라도 필드를 뺀 셀은 기록 쓰기 서비스에 넘기지
+     * 않고 {@code INVALID}로 둔다(셀 판정 1단계). 필드를 뺀 칸을 새 칸으로 보면 다른 화면이 저장한 기록을 덮어쓸 수 있다.
+     * 나머지는 한 번에 넘기고, 결과를 요청 순서로 합친다.
      */
     private List<BaseRecordsResponse.Result> write(AttendanceSession session, Long adminId, Set<Long> roster,
                                                    List<BaseRecordsRequest.Cell> cells) {
         List<Cell> passed = new ArrayList<>();
         for (BaseRecordsRequest.Cell cell : cells) {
-            if (roster.contains(cell.getEnrollmentId()) && cell.getStatus().isPresent()) {
-                passed.add(Cell.ofEnrollment(cell.getEnrollmentId(), cell.getStatus().get(), cell.getRecordId(),
-                        cell.getVersion(), cell.getReason()));
+            if (roster.contains(cell.getEnrollmentId()) && cell.getStatus().isPresent()
+                    && cell.getRecordId().isPresent() && cell.getVersion().isPresent()) {
+                passed.add(Cell.ofEnrollment(cell.getEnrollmentId(), cell.getStatus().get(), cell.getRecordId().get(),
+                        cell.getVersion().get(), cell.getReason()));
             }
         }
         Map<Long, CellResult> written = passed.isEmpty() ? Map.of()

@@ -239,6 +239,8 @@ class BaseRecordConcurrencyTest extends TestcontainersBase {
             BaseRecordsRequest.Cell cell = new BaseRecordsRequest.Cell();
             ReflectionTestUtils.setField(cell, "enrollmentId", enrollmentId);
             ReflectionTestUtils.setField(cell, "status", JsonNullable.of(status));
+            ReflectionTestUtils.setField(cell, "recordId", JsonNullable.of(null));
+            ReflectionTestUtils.setField(cell, "version", JsonNullable.of(null));
             BaseRecordsRequest request = new BaseRecordsRequest();
             ReflectionTestUtils.setField(request, "weekId", weekId(weekNo));
             ReflectionTestUtils.setField(request, "track", Track.ENGINEERING);

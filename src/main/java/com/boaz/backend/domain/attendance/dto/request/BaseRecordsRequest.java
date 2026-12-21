@@ -14,7 +14,9 @@ import java.util.List;
 
 /**
  * BASE 출결 입력(ATT-38). 바꾼 칸만 보낸다. 빈 {@code cells}와 같은 등록의 중복은 서비스가 400으로 거부한다. 셀의
- * {@code status} 누락, 허용되지 않은 상태, 사유 길이 같은 셀 검증은 400이 아니라 그 셀만 {@code INVALID}다.
+ * {@code status}·{@code record_id}·{@code version} 누락, 허용되지 않은 상태, 사유 길이 같은 셀 검증은 400이 아니라 그
+ * 셀만 {@code INVALID}다. 세 필드는 필수(null 허용)라, 필드를 뺀 것과 {@code null}을 보낸 것을 구분하려고
+ * {@link JsonNullable}로 받는다.
  */
 @Getter
 public class BaseRecordsRequest extends BaseRequest {
@@ -52,12 +54,13 @@ public class BaseRecordsRequest extends BaseRequest {
         private String reason;
 
         @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
-        @Schema(description = "조회한 기록 id. 새 칸은 null. version과 둘 다 null이거나 둘 다 값이 있어야 함",
-                nullable = true, example = "601")
-        private Long recordId;
+        @Schema(description = "조회한 기록 id. 새 칸은 null. version과 둘 다 null이거나 둘 다 값이 있어야 함. "
+                + "필드를 빼면 그 셀만 INVALID", nullable = true, example = "601")
+        private JsonNullable<Long> recordId = JsonNullable.undefined();
 
         @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
-        @Schema(description = "조회한 기록 version. 새 칸은 null", nullable = true, example = "1")
-        private Long version;
+        @Schema(description = "조회한 기록 version. 새 칸은 null. 필드를 빼면 그 셀만 INVALID", nullable = true,
+                example = "1")
+        private JsonNullable<Long> version = JsonNullable.undefined();
     }
 }
