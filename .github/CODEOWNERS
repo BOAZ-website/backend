@@ -4,3 +4,4 @@
 
 # 의존성 선언 변경(Dependabot 업데이트 PR 포함)은 백엔드 팀 리뷰 자동 요청(engineering-playbook conventions/repos.md "보안 설정")
 /build.gradle @BOAZ-website/2nd-backend
+/gradle/wrapper/ @BOAZ-website/2nd-backend
