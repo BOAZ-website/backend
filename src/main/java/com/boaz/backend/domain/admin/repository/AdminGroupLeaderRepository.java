@@ -4,9 +4,11 @@ import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -65,4 +67,20 @@ public interface AdminGroupLeaderRepository extends JpaRepository<AdminGroupLead
             """)
     List<ActivityGroup> findCurrentGroupsByAdminIdAndSeasonStatus(@Param("adminId") Long adminId,
                                                                   @Param("seasonStatus") ActivitySeason.Status seasonStatus);
+
+    /**
+     * 반기 등록이 그룹장 이력(현재·과거)에 있는지 잠금 읽기로 본다(ATT-22). 행이 없으면 그 범위에 갭 잠금이 걸려 확인한
+     * 뒤 커밋할 때까지 이 등록을 그룹장으로 넣지 못한다. 호출하는 쪽은 반기 등록 행을 먼저 잠근다(전역 잠금 순서).
+     */
+    @Query(value = "SELECT id FROM admin_group_leader WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
+            nativeQuery = true)
+    List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
+
+    /**
+     * 반기 삭제(ATT-83). 그룹의 현재·해임 그룹장 행을 모두 지운다. 이 표에는 반기로 시작하는 인덱스가 없어
+     * {@code activity_season_id} 조건으로 지우면 표 전체를 훑으며 다른 반기 행까지 잠그므로, 그룹 id로 지운다.
+     */
+    @Modifying
+    @Query(value = "DELETE FROM admin_group_leader WHERE group_id IN (:groupIds)", nativeQuery = true)
+    int deleteByGroupIdIn(@Param("groupIds") Collection<Long> groupIds);
 }

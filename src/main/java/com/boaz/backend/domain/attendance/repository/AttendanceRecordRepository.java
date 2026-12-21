@@ -12,6 +12,11 @@ import java.util.Optional;
 
 public interface AttendanceRecordRepository extends JpaRepository<AttendanceRecord, Long> {
 
+    /** 휴강 변경(ATT-09)의 영향 건수. 그 주차 출석부들의 출결 기록 수. */
+    @Query("SELECT COUNT(r) FROM AttendanceRecord r WHERE r.sessionId IN"
+            + " (SELECT s.id FROM AttendanceSession s WHERE s.weekId = :weekId)")
+    long countByWeekId(@Param("weekId") Long weekId);
+
     Optional<AttendanceRecord> findBySessionIdAndEnrollmentId(Long sessionId, Long enrollmentId);
 
     Optional<AttendanceRecord> findBySessionIdAndGuestId(Long sessionId, Long guestId);
@@ -75,4 +80,12 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
                        @Param("source") String source,
                        @Param("recordedBy") Long recordedBy,
                        @Param("updatedAt") LocalDateTime updatedAt);
+
+    /**
+     * 반기 등록에 출결 기록이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 행이 없으면 그 범위에 갭 잠금이
+     * 걸려 확인한 뒤 커밋할 때까지 이 등록의 기록을 넣지 못한다. 호출하는 쪽은 반기 등록 행을 먼저 잠근다(전역 잠금 순서).
+     */
+    @Query(value = "SELECT id FROM attendance_record WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
+            nativeQuery = true)
+    List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
 }

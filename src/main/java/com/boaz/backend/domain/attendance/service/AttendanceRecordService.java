@@ -9,6 +9,8 @@ import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordHistoryRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository.LockedRecord;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.LockedEnrollment;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -40,8 +42,10 @@ import java.util.stream.IntStream;
  *
  * <p><b>셀 판정 순서</b>(ATT-38). 앞 단계에 걸리면 뒤 단계는 보지 않는다.
  * <ol>
- *     <li>형식: 활동에 허용되지 않은 상태, 행사가 아닌데 {@code modifier}, 사유 200자 초과, {@code record_id}와
- *         {@code version} 중 하나만 옴 → {@link Result#INVALID}</li>
+ *     <li>형식·명단: 활동에 허용되지 않은 상태, 행사가 아닌데 {@code modifier}, 사유 200자 초과, {@code record_id}와
+ *         {@code version} 중 하나만 옴, 명단에 없는 등록(없음·취소됨·다른 반기) → {@link Result#INVALID}.
+ *         명단 판정은 기록이 없던 칸에 미기록 요청에도 한다. 화면 전체를 저장하면 취소된 회원의 칸은 손대지 않았어도
+ *         {@code INVALID}다</li>
  *     <li>버전: 저장된 기록의 {@code record_id}·{@code version}과 요청 값이 다름 → {@link Result#CONFLICT}.
  *         요청이 {@code null}(새 셀)인데 기록이 있거나, 값을 보냈는데 기록이 없는 경우도 포함한다. 기록을 지우고 다시
  *         만들면 새 기록의 {@code version}도 0이라, {@code record_id}까지 봐야 예전 화면의 요청을 가려낸다</li>
@@ -72,8 +76,16 @@ import java.util.stream.IntStream;
  *         그래도 교착 상태나 잠금 대기 시간 초과가 나면 요청 전체를 409 {@code OPTIMISTIC_LOCK_CONFLICT}로 실패시킨다</li>
  * </ul>
  *
- * <p>호출하는 쪽이 할 일: 권한, 주차·그룹·회차 정합성, 셀의 회원이 그 출석부 명단에 있는지 확인한다.
- * 명단에 없는 셀은 이 서비스에 넘기지 말고 {@link Result#INVALID}로 처리한다.
+ * <p><b>반기 등록 잠금.</b> 반기 행 공유 잠금 다음, 기록을 잠그거나 넣기 전에 회원 셀의 반기 등록을 id 오름차순으로
+ * 공유 잠금({@code FOR SHARE})하고, 같은 잠금 읽기로 취소되지 않았는지와 이 출석부의 반기 등록인지 다시 본다. 그래서
+ * 등록 취소(ATT-22)가 먼저 커밋되면 그 셀은 {@link Result#INVALID}이고, 기록 쓰기가 먼저면 취소가 이 트랜잭션을 기다린
+ * 뒤 기록을 보고 409 {@code ENROLLMENT_IN_USE}로 거부된다. 호출하는 쪽이 명단을 일반 읽기로 먼저 확인했어도 그 사이의
+ * 취소를 놓치지 않는다. 공유 잠금이라 같은 등록의 기록 쓰기끼리는 서로 막지 않는다. 없는 등록 id는 잠금 없는 읽기로
+ * 걸러 잠그지 않는다(갭 잠금 방지, {@link MemberEnrollmentRepository#findExistingIds}).
+ *
+ * <p>호출하는 쪽이 할 일: 권한, 주차·그룹·회차 정합성, 셀의 회원이 그 출석부에 맞는 구분·그룹의 명단인지 확인한다.
+ * 그런 셀은 이 서비스에 넘기지 말고 {@link Result#INVALID}로 처리한다. 등록이 살아 있고 이 반기 것인지는 이 서비스가
+ * 잠금 읽기로 다시 확인한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -92,6 +104,7 @@ public class AttendanceRecordService {
 
     private final AttendanceRecordRepository attendanceRecordRepository;
     private final AttendanceRecordHistoryRepository attendanceRecordHistoryRepository;
+    private final MemberEnrollmentRepository enrollmentRepository;
     private final SeasonWriteGuard seasonWriteGuard;
     private final EntityManager entityManager;
 
@@ -259,15 +272,16 @@ public class AttendanceRecordService {
                 .mapToInt(Integer::intValue)
                 .toArray();
         try {
+            Set<Long> roster = lockRoster(session, cells);
             // 쓰는 셀을 먼저, 기록이 없던 칸에 미기록 요청은 마지막에 처리한다(클래스 설명 "동시 수정").
             for (int i : order) {
                 if (!cells.get(i).isEmptyToEmpty()) {
-                    results[i] = writeCell(session, context, cells.get(i));
+                    results[i] = writeCell(session, context, roster, cells.get(i));
                 }
             }
             for (int i : order) {
                 if (cells.get(i).isEmptyToEmpty()) {
-                    results[i] = writeCell(session, context, cells.get(i));
+                    results[i] = writeCell(session, context, roster, cells.get(i));
                 }
             }
         } catch (PessimisticLockingFailureException e) {
@@ -289,9 +303,37 @@ public class AttendanceRecordService {
         }
     }
 
-    private CellResult writeCell(AttendanceSession session, WriteContext context, Cell cell) {
-        // ① 형식
-        if (!isValidFormat(session, cell)) {
+    /**
+     * 셀의 반기 등록을 공유 잠금하고, 이 출석부의 반기에 속하며 취소되지 않은 등록 id를 돌려준다(클래스 설명 "반기 등록
+     * 잠금"). 외부 참가자 셀은 대상이 아니다. 없는 id는 잠그지 않고 결과에서 빠지므로 그 셀은 명단에 없는 등록이다.
+     */
+    private Set<Long> lockRoster(AttendanceSession session, List<Cell> cells) {
+        List<Long> requested = cells.stream()
+                .map(Cell::enrollmentId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .toList();
+        if (requested.isEmpty()) {
+            return Set.of();
+        }
+        List<Long> existing = enrollmentRepository.findExistingIds(requested);
+        if (existing.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> roster = new HashSet<>();
+        for (LockedEnrollment enrollment : enrollmentRepository.lockForShareByIdIn(existing)) {
+            if (!enrollment.isCancelled() && session.getActivitySeasonId().equals(enrollment.getActivitySeasonId())) {
+                roster.add(enrollment.getId());
+            }
+        }
+        return roster;
+    }
+
+    private CellResult writeCell(AttendanceSession session, WriteContext context, Set<Long> roster, Cell cell) {
+        // ① 형식·명단
+        if (!isValidFormat(session, cell)
+                || (cell.enrollmentId() != null && !roster.contains(cell.enrollmentId()))) {
             return CellResult.of(cell, Result.INVALID, null);
         }
 

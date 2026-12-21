@@ -22,8 +22,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -66,6 +69,21 @@ class GlobalExceptionHandlerTest {
                             "Deadlock found when trying to get lock; try restarting transaction", "40001", 1213));
         }
 
+        @GetMapping("/test/custom")
+        String custom() {
+            throw new CustomException(ErrorCode.SEASON_NOT_DRAFT);
+        }
+
+        @GetMapping("/test/custom-message")
+        String customMessage() {
+            throw CustomException.withMessage(ErrorCode.SEASON_NOT_DRAFT, "예정 상태의 반기만 활성화할 수 있습니다.");
+        }
+
+        @GetMapping("/test/custom-data")
+        String customData() {
+            throw CustomException.withData(ErrorCode.DUPLICATE_ENROLLMENT, Map.of("member_ids", List.of(2L, 5L)));
+        }
+
         @GetMapping("/test/boom")
         String boom() {
             throw new IllegalStateException("boom");
@@ -105,6 +123,44 @@ class GlobalExceptionHandlerTest {
             }
         });
         return sb.toString();
+    }
+
+    @Test
+    @DisplayName("CustomException(에러 코드)은 기본 메시지와 data: null. 기존 동작 그대로다")
+    void custom_exception_default() throws Exception {
+        mockMvc.perform(get("/test/custom"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.errorCode").value("SEASON_NOT_DRAFT"))
+                .andExpect(jsonPath("$.message").value(ErrorCode.SEASON_NOT_DRAFT.getMessage()))
+                .andExpect(jsonPath("$.data").value(nullValue()));
+
+        assertThat(new CustomException(ErrorCode.SEASON_NOT_DRAFT))
+                .hasMessage(ErrorCode.SEASON_NOT_DRAFT.getMessage())
+                .extracting(CustomException::getData).isNull();
+    }
+
+    @Test
+    @DisplayName("CustomException.withMessage는 에러 코드는 그대로 두고 응답 메시지만 바꾼다")
+    void custom_exception_with_message() throws Exception {
+        mockMvc.perform(get("/test/custom-message"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("SEASON_NOT_DRAFT"))
+                .andExpect(jsonPath("$.message").value("예정 상태의 반기만 활성화할 수 있습니다."))
+                .andExpect(jsonPath("$.data").value(nullValue()));
+
+        assertThat(onlyEvent().getFormattedMessage()).contains("예정 상태의 반기만 활성화할 수 있습니다.");
+    }
+
+    @Test
+    @DisplayName("CustomException.withData는 기본 메시지와 함께 실패 응답 data를 채운다")
+    void custom_exception_with_data() throws Exception {
+        mockMvc.perform(get("/test/custom-data"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("DUPLICATE_ENROLLMENT"))
+                .andExpect(jsonPath("$.message").value(ErrorCode.DUPLICATE_ENROLLMENT.getMessage()))
+                .andExpect(jsonPath("$.data.member_ids[0]").value(2))
+                .andExpect(jsonPath("$.data.member_ids[1]").value(5));
     }
 
     @Test

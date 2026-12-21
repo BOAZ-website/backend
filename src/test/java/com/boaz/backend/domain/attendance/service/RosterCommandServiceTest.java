@@ -1,0 +1,507 @@
+package com.boaz.backend.domain.attendance.service;
+
+import com.boaz.backend.domain.attendance.AttendanceFixtures;
+import com.boaz.backend.domain.attendance.dto.request.EnrollmentCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
+import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
+import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
+import com.boaz.backend.domain.member.entity.Member;
+import com.boaz.backend.global.common.enums.Track;
+import com.boaz.backend.global.config.JpaConfig;
+import com.boaz.backend.global.exception.CustomException;
+import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.support.MutableClock;
+import com.boaz.backend.support.TestcontainersBase;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.openapitools.jackson.nullable.JsonNullable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+
+/** 반기 명단 쓰기(ATT-19·21·22). 실제 MySQL에 저장해 확인한다. 동시 요청은 {@code RosterConcurrencyTest}가 본다. */
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Import({JpaConfig.class, RosterCommandService.class, RosterAssembler.class, SeasonWriteGuard.class,
+        MutableClock.Config.class})
+@ActiveProfiles("test")
+@DisplayName("반기 명단 쓰기")
+class RosterCommandServiceTest extends TestcontainersBase {
+
+    @Autowired TestEntityManager em;
+    @Autowired RosterCommandService service;
+    @Autowired MutableClock clock;
+
+    private AttendanceFixtures fx;
+    private ActivitySeason season;
+
+    @BeforeEach
+    void setUp() {
+        fx = new AttendanceFixtures(em);
+        season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
+        clock.setToday(LocalDate.of(2026, 7, 29));
+    }
+
+    private Member member(String name, Track track, Member.Status status) {
+        return fx.member(name, null, 27, track, status);
+    }
+
+    private MemberEnrollment reload(Long enrollmentId) {
+        em.clear();
+        return em.find(MemberEnrollment.class, enrollmentId);
+    }
+
+    private long countEnrollments() {
+        em.clear();
+        return em.getEntityManager()
+                .createQuery("SELECT COUNT(e) FROM MemberEnrollment e WHERE e.activitySeasonId = :s", Long.class)
+                .setParameter("s", season.getId()).getSingleResult();
+    }
+
+    private static EnrollmentCreateRequest.Item item(Long memberId, SeasonRole role) {
+        return item(memberId, role, null, null, null);
+    }
+
+    private static EnrollmentCreateRequest.Item item(Long memberId, SeasonRole role, Boolean menmenJoined,
+                                                     Track parallelTrack, String note) {
+        EnrollmentCreateRequest.Item item = new EnrollmentCreateRequest.Item();
+        ReflectionTestUtils.setField(item, "memberId", memberId);
+        ReflectionTestUtils.setField(item, "seasonRole", role);
+        ReflectionTestUtils.setField(item, "menmenJoined", menmenJoined);
+        ReflectionTestUtils.setField(item, "parallelTrack", parallelTrack);
+        ReflectionTestUtils.setField(item, "note", note);
+        return item;
+    }
+
+    private static EnrollmentCreateRequest create(EnrollmentCreateRequest.Item... items) {
+        EnrollmentCreateRequest request = new EnrollmentCreateRequest();
+        ReflectionTestUtils.setField(request, "enrollments", Arrays.asList(items));
+        return request;
+    }
+
+    private static Map<String, List<Long>> memberIds(Long... ids) {
+        return Map.of("member_ids", List.of(ids));
+    }
+
+    @Nested
+    @DisplayName("ATT-19 반기 명단 추가")
+    class Add {
+
+        @Test
+        @DisplayName("TC-001 새 회원을 등록한다. 응답은 요청 순서, menmen_joined 생략은 true, version 0, is_rejoined=false")
+        void addNew() {
+            Member yujin = member("최유진", Track.ENGINEERING, Member.Status.COMPLETED);
+            Member jihun = member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE);
+
+            EnrollmentCreateResponse response = service.addEnrollments(season.getId(), create(
+                    item(jihun.getId(), SeasonRole.ADV, false, Track.ENGINEERING, "병행"),
+                    item(yujin.getId(), SeasonRole.COMPLETED)));
+
+            assertThat(response.enrollments())
+                    .extracting(i -> i.enrollment().memberId(), i -> i.enrollment().seasonRole(),
+                            i -> i.enrollment().menmenJoined(), i -> i.enrollment().parallelTrack(),
+                            i -> i.enrollment().isParallelCompleted(), i -> i.enrollment().note(),
+                            i -> i.enrollment().version(), EnrollmentCreateResponse.Item::isRejoined)
+                    .containsExactly(
+                            tuple(jihun.getId(), SeasonRole.ADV, false, Track.ENGINEERING, false, "병행", 0L, false),
+                            tuple(yujin.getId(), SeasonRole.COMPLETED, true, null, null, null, 0L, false));
+            assertThat(response.enrollments().get(1).enrollment())
+                    .extracting(RosterResponse.Enrollment::name, RosterResponse.Enrollment::memberStatus,
+                            RosterResponse.Enrollment::groups, RosterResponse.Enrollment::isCancelled)
+                    .containsExactly("최유진", Member.Status.COMPLETED, List.of(), false);
+            assertThat(countEnrollments()).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("TC-002 취소한 등록이 있으면 같은 행을 되살려 요청 값으로 덮어쓴다. version +1, is_rejoined=true")
+        void rejoin() {
+            Member jihun = member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE);
+            MemberEnrollment old = fx.enroll(jihun, season, SeasonRole.BASE, Track.VISUALIZATION);
+            fx.cancel(old);
+            long cancelledVersion = reload(old.getId()).getVersion();
+
+            EnrollmentCreateResponse response = service.addEnrollments(season.getId(),
+                    create(item(jihun.getId(), SeasonRole.COMPLETED, null, null, "다시 참여")));
+
+            EnrollmentCreateResponse.Item result = response.enrollments().get(0);
+            assertThat(result.isRejoined()).isTrue();
+            assertThat(result.enrollment().enrollmentId()).isEqualTo(old.getId());
+            assertThat(result.enrollment().version()).isEqualTo(cancelledVersion + 1);
+            MemberEnrollment saved = reload(old.getId());
+            assertThat(saved.getDeletedAt()).isNull();
+            assertThat(saved)
+                    .extracting(MemberEnrollment::getSeasonRole, MemberEnrollment::getMenmenJoined,
+                            MemberEnrollment::getParallelTrack, MemberEnrollment::getNote)
+                    .containsExactly(SeasonRole.COMPLETED, true, null, "다시 참여");
+            assertThat(countEnrollments()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("TC-003 수료·미수료 회원도 등록할 수 있고 DRAFT 반기에도 등록할 수 있다")
+        void statusesAndDraft() {
+            ActivitySeason draft = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+            Member completed = member("수료", Track.ANALYSIS, Member.Status.COMPLETED);
+            Member notCompleted = member("미수료", Track.ANALYSIS, Member.Status.NOT_COMPLETED);
+
+            EnrollmentCreateResponse response = service.addEnrollments(draft.getId(), create(
+                    item(completed.getId(), SeasonRole.COMPLETED), item(notCompleted.getId(), SeasonRole.COMPLETED)));
+
+            assertThat(response.enrollments()).hasSize(2);
+        }
+
+        @Test
+        @DisplayName("TC-004 [예외] 같은 member_id가 두 번 → 400 INVALID_INPUT_VALUE")
+        void duplicateInRequest() {
+            Member jihun = member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE);
+
+            assertThatThrownBy(() -> service.addEnrollments(season.getId(), create(
+                    item(jihun.getId(), SeasonRole.BASE), item(jihun.getId(), SeasonRole.ADV))))
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        }
+
+        @Test
+        @DisplayName("TC-005 [예외] 없거나 삭제된 회원 → 404 MEMBER_NOT_FOUND, data.member_ids에 걸린 id 오름차순. 아무도 등록하지 않는다")
+        void memberNotFound() {
+            Member ok = member("정상", Track.ANALYSIS, Member.Status.ACTIVE);
+            Member deleted = member("삭제", Track.ANALYSIS, Member.Status.ACTIVE);
+            em.getEntityManager().createNativeQuery("UPDATE member SET deleted_at = NOW(6) WHERE id = " + deleted.getId())
+                    .executeUpdate();
+            em.clear();
+            long missing = deleted.getId() + 1000;
+
+            assertThatThrownBy(() -> service.addEnrollments(season.getId(), create(
+                    item(missing, SeasonRole.BASE), item(ok.getId(), SeasonRole.BASE),
+                    item(deleted.getId(), SeasonRole.BASE))))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MEMBER_NOT_FOUND);
+                        assertThat(e.getData()).isEqualTo(memberIds(deleted.getId(), missing));
+                    });
+            assertThat(countEnrollments()).isZero();
+        }
+
+        @Test
+        @DisplayName("TC-006 [예외] 회원 검사 순서: MEMBER_NOT_FOUND → MEMBER_WITHDRAWN → MEMBER_EXPELLED → DUPLICATE_ENROLLMENT")
+        void checkOrder() {
+            Member withdrawn = member("탈퇴", Track.ANALYSIS, Member.Status.WITHDRAWN);
+            Member expelled = member("제명", Track.ANALYSIS, Member.Status.EXPELLED);
+            Member enrolled = member("등록됨", Track.ANALYSIS, Member.Status.ACTIVE);
+            fx.enroll(enrolled, season, SeasonRole.BASE, null);
+            long missing = enrolled.getId() + 1000;
+
+            assertThatThrownBy(() -> service.addEnrollments(season.getId(), create(item(enrolled.getId(),
+                    SeasonRole.BASE), item(expelled.getId(), SeasonRole.BASE), item(withdrawn.getId(),
+                    SeasonRole.BASE), item(missing, SeasonRole.BASE))))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MEMBER_NOT_FOUND);
+                        assertThat(e.getData()).isEqualTo(memberIds(missing));
+                    });
+            assertThatThrownBy(() -> service.addEnrollments(season.getId(), create(item(enrolled.getId(),
+                    SeasonRole.BASE), item(expelled.getId(), SeasonRole.BASE), item(withdrawn.getId(),
+                    SeasonRole.BASE))))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MEMBER_WITHDRAWN);
+                        assertThat(e.getData()).isEqualTo(memberIds(withdrawn.getId()));
+                    });
+            assertThatThrownBy(() -> service.addEnrollments(season.getId(), create(item(enrolled.getId(),
+                    SeasonRole.BASE), item(expelled.getId(), SeasonRole.BASE))))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.MEMBER_EXPELLED);
+                        assertThat(e.getData()).isEqualTo(memberIds(expelled.getId()));
+                    });
+        }
+
+        @Test
+        @DisplayName("TC-007 [예외] 살아 있는 등록이 있음 → 409 DUPLICATE_ENROLLMENT, data.member_ids. 다른 회원도 등록하지 않는다")
+        void duplicateEnrollment() {
+            Member enrolled = member("등록됨", Track.ANALYSIS, Member.Status.ACTIVE);
+            Member fresh = member("새 회원", Track.ANALYSIS, Member.Status.ACTIVE);
+            fx.enroll(enrolled, season, SeasonRole.BASE, null);
+
+            assertThatThrownBy(() -> service.addEnrollments(season.getId(), create(
+                    item(fresh.getId(), SeasonRole.BASE), item(enrolled.getId(), SeasonRole.BASE))))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_ENROLLMENT);
+                        assertThat(e.getData()).isEqualTo(memberIds(enrolled.getId()));
+                    });
+            assertThat(countEnrollments()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("TC-008 [예외] COMPLETED에 parallel_track, 본래 부문과 같은 parallel_track, ALL → 400 INVALID_INPUT_VALUE")
+        void parallelTrack() {
+            Member jihun = member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE);
+
+            for (EnrollmentCreateRequest.Item invalid : List.of(
+                    item(jihun.getId(), SeasonRole.COMPLETED, null, Track.ENGINEERING, null),
+                    item(jihun.getId(), SeasonRole.BASE, null, Track.ANALYSIS, null),
+                    item(jihun.getId(), SeasonRole.ADV, null, Track.ALL, null))) {
+                assertThatThrownBy(() -> service.addEnrollments(season.getId(), create(invalid)))
+                        .extracting(e -> ((CustomException) e).getErrorCode())
+                        .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            }
+            assertThat(countEnrollments()).isZero();
+        }
+
+        @Test
+        @DisplayName("TC-009 [예외] ARCHIVED 반기 → 409 SEASON_ARCHIVED, 없는 반기 → 404 SEASON_NOT_FOUND")
+        void season() {
+            ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            Member jihun = member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE);
+
+            assertThatThrownBy(() -> service.addEnrollments(archived.getId(),
+                    create(item(jihun.getId(), SeasonRole.BASE))))
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.SEASON_ARCHIVED);
+            assertThatThrownBy(() -> service.addEnrollments(archived.getId() + 1000,
+                    create(item(jihun.getId(), SeasonRole.BASE))))
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.SEASON_NOT_FOUND);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-21 반기 등록 수정")
+    class Update {
+
+        private Member jihun;
+        private MemberEnrollment enrollment;
+
+        @BeforeEach
+        void enrolled() {
+            jihun = member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE);
+            enrollment = fx.enroll(jihun, season, SeasonRole.BASE, Track.ENGINEERING);
+        }
+
+        private EnrollmentUpdateRequest update(long version) {
+            EnrollmentUpdateRequest request = new EnrollmentUpdateRequest();
+            ReflectionTestUtils.setField(request, "version", version);
+            return request;
+        }
+
+        private ErrorCode errorOf(EnrollmentUpdateRequest request) {
+            try {
+                service.updateEnrollment(enrollment.getId(), request);
+                return null;
+            } catch (CustomException e) {
+                return e.getErrorCode();
+            }
+        }
+
+        @Test
+        @DisplayName("TC-001 보낸 필드만 바꾸고 생략한 필드는 유지한다. version +1")
+        void partialUpdate() {
+            EnrollmentUpdateRequest request = update(0);
+            ReflectionTestUtils.setField(request, "note", JsonNullable.of("스터디장으로만 참여"));
+
+            RosterResponse.Enrollment response = service.updateEnrollment(enrollment.getId(), request);
+
+            assertThat(response)
+                    .extracting(RosterResponse.Enrollment::seasonRole, RosterResponse.Enrollment::menmenJoined,
+                            RosterResponse.Enrollment::parallelTrack, RosterResponse.Enrollment::note,
+                            RosterResponse.Enrollment::version, RosterResponse.Enrollment::isCancelled)
+                    .containsExactly(SeasonRole.BASE, true, Track.ENGINEERING, "스터디장으로만 참여", 1L, false);
+            assertThat(reload(enrollment.getId()).getVersion()).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("TC-002 parallel_track·note에 null을 보내면 지운다. 기록이 없으면 구분을 바꿀 수 있다")
+        void clearAndChangeRole() {
+            EnrollmentUpdateRequest request = update(0);
+            ReflectionTestUtils.setField(request, "seasonRole", JsonNullable.of(SeasonRole.COMPLETED));
+            ReflectionTestUtils.setField(request, "menmenJoined", JsonNullable.of(false));
+            ReflectionTestUtils.setField(request, "parallelTrack", JsonNullable.of(null));
+            ReflectionTestUtils.setField(request, "note", JsonNullable.of(null));
+
+            service.updateEnrollment(enrollment.getId(), request);
+
+            assertThat(reload(enrollment.getId()))
+                    .extracting(MemberEnrollment::getSeasonRole, MemberEnrollment::getMenmenJoined,
+                            MemberEnrollment::getParallelTrack, MemberEnrollment::getNote)
+                    .containsExactly(SeasonRole.COMPLETED, false, null, null);
+        }
+
+        @Test
+        @DisplayName("TC-003 [예외] version이 현재 값과 다름 → 409 OPTIMISTIC_LOCK_CONFLICT")
+        void versionMismatch() {
+            assertThat(errorOf(update(1))).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+
+        @Test
+        @DisplayName("TC-004 [예외] 없거나 취소된 등록 → 404 ENROLLMENT_NOT_FOUND")
+        void notFound() {
+            assertThatThrownBy(() -> service.updateEnrollment(enrollment.getId() + 1000, update(0)))
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ENROLLMENT_NOT_FOUND);
+            fx.cancel(enrollment);
+            assertThat(errorOf(update(1))).isEqualTo(ErrorCode.ENROLLMENT_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-005 [예외] ARCHIVED 반기의 등록 → 409 SEASON_ARCHIVED")
+        void archived() {
+            ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            enrollment = fx.enroll(member("과거", Track.ANALYSIS, Member.Status.COMPLETED), archived,
+                    SeasonRole.BASE, null);
+
+            assertThat(errorOf(update(0))).isEqualTo(ErrorCode.SEASON_ARCHIVED);
+        }
+
+        @Test
+        @DisplayName("TC-006 [예외] season_role·menmen_joined에 null → 400 INVALID_INPUT_VALUE")
+        void explicitNull() {
+            EnrollmentUpdateRequest role = update(0);
+            ReflectionTestUtils.setField(role, "seasonRole", JsonNullable.of(null));
+            EnrollmentUpdateRequest menmen = update(0);
+            ReflectionTestUtils.setField(menmen, "menmenJoined", JsonNullable.of(null));
+
+            assertThat(errorOf(role)).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(errorOf(menmen)).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        }
+
+        @Test
+        @DisplayName("TC-007 [예외] 출결 기록이 있으면 구분 변경 → 409 ENROLLMENT_IN_USE. 구분을 그대로 두는 수정은 된다")
+        void inUse() {
+            AttendanceRecord record = fx.record(season, enrollment);
+            assertThat(record.getEnrollmentId()).isEqualTo(enrollment.getId());
+
+            EnrollmentUpdateRequest changeRole = update(0);
+            ReflectionTestUtils.setField(changeRole, "seasonRole", JsonNullable.of(SeasonRole.ADV));
+            assertThatThrownBy(() -> service.updateEnrollment(enrollment.getId(), changeRole))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+                        assertThat(e.getMessage()).isEqualTo("출결 기록이나 그룹 소속이 있어 바꿀 수 없습니다.");
+                    });
+
+            EnrollmentUpdateRequest sameRole = update(0);
+            ReflectionTestUtils.setField(sameRole, "seasonRole", JsonNullable.of(SeasonRole.BASE));
+            ReflectionTestUtils.setField(sameRole, "note", JsonNullable.of("비고"));
+            assertThat(errorOf(sameRole)).isNull();
+        }
+
+        @Test
+        @DisplayName("TC-008 [예외] 본래 부문과 같은 parallel_track, parallel_track을 남긴 채 COMPLETED로 변경 → 400")
+        void parallelTrack() {
+            EnrollmentUpdateRequest sameTrack = update(0);
+            ReflectionTestUtils.setField(sameTrack, "parallelTrack", JsonNullable.of(Track.ANALYSIS));
+            EnrollmentUpdateRequest completed = update(0);
+            ReflectionTestUtils.setField(completed, "seasonRole", JsonNullable.of(SeasonRole.COMPLETED));
+
+            assertThat(errorOf(sameTrack)).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(errorOf(completed)).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-22 반기 등록 취소")
+    class Cancel {
+
+        private MemberEnrollment enrollment;
+
+        @BeforeEach
+        void enrolled() {
+            enrollment = fx.enroll(member("윤가람", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.BASE, null);
+        }
+
+        private ErrorCode errorOf(long version) {
+            try {
+                service.cancelEnrollment(enrollment.getId(), version);
+                return null;
+            } catch (CustomException e) {
+                return e.getErrorCode();
+            }
+        }
+
+        @Test
+        @DisplayName("TC-001 취소하면 행은 남기고 deleted_at을 오늘 시각으로 채운다. version +1")
+        void cancel() {
+            service.cancelEnrollment(enrollment.getId(), 0L);
+
+            MemberEnrollment saved = reload(enrollment.getId());
+            assertThat(saved.getDeletedAt()).isEqualTo(LocalDate.of(2026, 7, 29).atTime(12, 0));
+            assertThat(saved.getVersion()).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("TC-002 [예외] version이 현재 값과 다름 → 409 OPTIMISTIC_LOCK_CONFLICT")
+        void versionMismatch() {
+            assertThat(errorOf(3L)).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+
+        @Test
+        @DisplayName("TC-003 [예외] 없거나 이미 취소된 등록 → 404 ENROLLMENT_NOT_FOUND")
+        void notFound() {
+            fx.cancel(enrollment);
+
+            assertThat(errorOf(1L)).isEqualTo(ErrorCode.ENROLLMENT_NOT_FOUND);
+            assertThatThrownBy(() -> service.cancelEnrollment(enrollment.getId() + 1000, 0L))
+                    .extracting(e -> ((CustomException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ENROLLMENT_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-004 [예외] 출결 기록이 있음 → 409 ENROLLMENT_IN_USE, 취소용 메시지")
+        void recordInUse() {
+            fx.record(season, enrollment);
+
+            assertThatThrownBy(() -> service.cancelEnrollment(enrollment.getId(), 0L))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+                        assertThat(e.getMessage()).isEqualTo("출결 기록이나 그룹장 이력이 있어 취소할 수 없습니다.");
+                    });
+        }
+
+        @Test
+        @DisplayName("TC-005 [예외] 과거 그룹장 이력만 있어도 → 409 ENROLLMENT_IN_USE")
+        void leaderHistory() {
+            MemberEnrollment next = fx.enroll(member("다음 그룹장", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, null);
+            fx.changeLeader(fx.assignLeader(fx.advTeam(season, "ADV A"), enrollment), next);
+
+            assertThat(errorOf(0L)).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        }
+
+        @Test
+        @DisplayName("TC-006 [예외] ARCHIVED 반기의 등록 → 409 SEASON_ARCHIVED")
+        void archived() {
+            ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            enrollment = fx.enroll(member("과거", Track.ANALYSIS, Member.Status.COMPLETED), archived,
+                    SeasonRole.BASE, null);
+
+            assertThat(errorOf(0L)).isEqualTo(ErrorCode.SEASON_ARCHIVED);
+        }
+
+        @Test
+        @DisplayName("TC-007 취소한 등록은 ATT-19로 다시 등록하면 같은 행을 쓴다")
+        void rejoinAfterCancel() {
+            service.cancelEnrollment(enrollment.getId(), 0L);
+            em.clear();
+
+            EnrollmentCreateResponse response = service.addEnrollments(season.getId(), create(
+                    item(enrollment.getMemberId(), SeasonRole.BASE)));
+
+            assertThat(response.enrollments().get(0).enrollment().enrollmentId()).isEqualTo(enrollment.getId());
+            assertThat(response.enrollments().get(0).isRejoined()).isTrue();
+        }
+    }
+}

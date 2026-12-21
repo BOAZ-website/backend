@@ -41,6 +41,7 @@ class DefaultPermissionsTest {
                     ATTENDANCE_STUDY_READ, ATTENDANCE_STUDY_WRITE,
                     ATTENDANCE_EVENT_READ, ATTENDANCE_EVENT_WRITE,
                     ATTENDANCE_SCORE_READ, ATTENDANCE_SCORE_WRITE,
+                    SEASON_CONFIG_WRITE, ATTENDANCE_ROSTER_WRITE,
                     ATTENDANCE_ADV_ENTRY_READ, ATTENDANCE_ADV_ENTRY_WRITE,
                     ATTENDANCE_STUDY_ENTRY_READ, ATTENDANCE_STUDY_ENTRY_WRITE,
                     HOST_ACCOUNT_READ, HOST_ACCOUNT_WRITE,
@@ -120,6 +121,7 @@ class DefaultPermissionsTest {
                     ATTENDANCE_STUDY_READ, ATTENDANCE_STUDY_WRITE,
                     ATTENDANCE_EVENT_READ, ATTENDANCE_EVENT_WRITE,
                     ATTENDANCE_SCORE_READ, ATTENDANCE_SCORE_WRITE,
+                    SEASON_CONFIG_WRITE, ATTENDANCE_ROSTER_WRITE,
                     ATTENDANCE_ADV_ENTRY_READ, ATTENDANCE_ADV_ENTRY_WRITE,
                     ATTENDANCE_STUDY_ENTRY_READ, ATTENDANCE_STUDY_ENTRY_WRITE,
                     HOST_ACCOUNT_READ, HOST_ACCOUNT_WRITE,
@@ -148,6 +150,27 @@ class DefaultPermissionsTest {
                     boolean expected = role == Role.MASTER && teamName == TeamName.서비스운영팀;
                     assertThat(DefaultPermissions.of(role, teamName).contains(ADMIN_PERMISSION_WRITE))
                             .as("(%s, %s)", role, teamName)
+                            .isEqualTo(expected);
+                }
+            }
+        }
+    }
+
+    @Nested
+    @DisplayName("출결-03 반기 설정·명단 권한")
+    class SeasonPermissions {
+
+        @Test
+        @DisplayName("TC-018 반기 설정(SEASON_CONFIG_WRITE)·반기 명단(ATTENDANCE_ROSTER_WRITE)은 MASTER와 운영지원팀만 기본으로 갖는다")
+        void onlyMasterAndOperationSupportHaveSeasonPermissions() {
+            for (Role role : Role.values()) {
+                for (TeamName teamName : TeamName.values()) {
+                    boolean expected = role == Role.MASTER && teamName == TeamName.서비스운영팀
+                            || role == Role.TEAM && teamName == TeamName.운영지원팀;
+                    Set<Permission> actual = DefaultPermissions.of(role, teamName);
+                    assertThat(actual.contains(SEASON_CONFIG_WRITE)).as("(%s, %s) 반기 설정", role, teamName)
+                            .isEqualTo(expected);
+                    assertThat(actual.contains(ATTENDANCE_ROSTER_WRITE)).as("(%s, %s) 반기 명단", role, teamName)
                             .isEqualTo(expected);
                 }
             }

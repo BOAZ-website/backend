@@ -18,6 +18,8 @@ TRUNCATE review;
 TRUNCATE subscription;
 TRUNCATE admin_permission_override;
 TRUNCATE admin_group_leader;
+TRUNCATE score_rule;
+TRUNCATE score_rule_set;
 
 -- 외래 키 체크 재활성화
 SET FOREIGN_KEY_CHECKS = 1;
@@ -413,3 +415,51 @@ INSERT INTO review (name, track, term, content, image_url, created_at, updated_a
 ('강파이프', 'ENGINEERING', 15, 'Airflow로 데이터 파이프라인을 구축하고 AWS에 배포하는 경험이 정말 값졌습니다. ENGINEERING 트랙을 통해 백엔드와 데이터를 연결하는 시야가 넓어졌어요.', 'https://example.com/images/review7.jpg', NOW(), NOW()),
 ('윤클라우드', 'ENGINEERING', 16, 'Kafka와 Spark로 실시간 데이터 처리를 경험한 것이 가장 기억에 남습니다. 실제 서비스에 가까운 환경에서 실습할 수 있어서 좋았어요.', 'https://example.com/images/review8.jpg', NOW(), NOW()),
 ('오엠엘', 'ENGINEERING', 17, 'MLOps 파이프라인을 직접 구축해보며 모델 배포의 전 과정을 이해할 수 있었습니다. 취업 준비에도 큰 도움이 된 경험이었어요.', null, NOW(), NOW());
+
+-- score_rule_set·score_rule 임시 데이터 (반기 확정 #281)
+-- 반기 확정(ATT-03)에 쓸 기본 점수 규칙 버전. RequiredScoreRuleKeys(코드 상수)의 필수 키를 모두 넣는다.
+-- 점수 값은 출결 규정 합의 전 자리 표시값이다. 명세에 정해진 값은 STUDY_CHINBA_PRESENT 0.50점뿐이라 나머지는 0점으로 둔다.
+INSERT INTO score_rule_set (id, name, calc_version, unexcused_late_bundle_size, study_complete_max_absences, created_at, created_by)
+VALUES (1, '기본 규칙(로컬)', 1, 3, 2, NOW(), 1);
+
+INSERT INTO score_rule (rule_set_id, scope, rule_key, points) VALUES
+    (1, 'SESSION', 'PRESENT', 0.00),
+    (1, 'SESSION', 'LATE', 0.00),
+    (1, 'SESSION', 'EARLY_LEAVE', 0.00),
+    (1, 'SESSION', 'EXCUSED_ABSENCE', 0.00),
+    (1, 'SESSION', 'APPROVED_ABSENCE', 0.00),
+    (1, 'SESSION', 'REMOTE', 0.00),
+    (1, 'SESSION', 'UNEXCUSED_LATE', 0.00),
+    (1, 'SESSION', 'UNEXCUSED_ABSENCE', 0.00),
+    (1, 'SESSION', 'FIRST_JOIN_BONUS', 0.00),
+    (1, 'EVENT_GENERAL', 'PRESENT', 0.00),
+    (1, 'EVENT_GENERAL', 'LATE', 0.00),
+    (1, 'EVENT_GENERAL', 'EARLY_LEAVE', 0.00),
+    (1, 'EVENT_GENERAL', 'EXCUSED_ABSENCE', 0.00),
+    (1, 'EVENT_GENERAL', 'APPROVED_ABSENCE', 0.00),
+    (1, 'EVENT_GENERAL', 'UNEXCUSED_LATE', 0.00),
+    (1, 'EVENT_GENERAL', 'UNEXCUSED_ABSENCE', 0.00),
+    (1, 'EVENT_NEWBIE', 'PRESENT', 0.00),
+    (1, 'EVENT_NEWBIE', 'LATE', 0.00),
+    (1, 'EVENT_NEWBIE', 'EARLY_LEAVE', 0.00),
+    (1, 'EVENT_NEWBIE', 'EXCUSED_ABSENCE', 0.00),
+    (1, 'EVENT_NEWBIE', 'APPROVED_ABSENCE', 0.00),
+    (1, 'EVENT_NEWBIE', 'UNEXCUSED_LATE', 0.00),
+    (1, 'EVENT_NEWBIE', 'UNEXCUSED_ABSENCE', 0.00),
+    (1, 'EVENT_NEWBIE', 'EXCUSED', 0.00),
+    (1, 'EVENT_NEWBIE', 'FORCE_MAJEURE', 0.00),
+    (1, 'EVENT_NEWBIE', 'FIRST_ONLY', 0.00),
+    (1, 'EVENT_NEWBIE', 'SECOND_ONLY', 0.00),
+    (1, 'EVENT_CHECK', 'PRESENT', 0.00),
+    (1, 'EVENT_CHECK', 'LATE', 0.00),
+    (1, 'EVENT_CHECK', 'EARLY_LEAVE', 0.00),
+    (1, 'EVENT_CHECK', 'EXCUSED_ABSENCE', 0.00),
+    (1, 'EVENT_CHECK', 'APPROVED_ABSENCE', 0.00),
+    (1, 'EVENT_CHECK', 'UNEXCUSED_LATE', 0.00),
+    (1, 'EVENT_CHECK', 'UNEXCUSED_ABSENCE', 0.00),
+    (1, 'STUDY', 'STUDY_PERFECT', 0.00),
+    (1, 'STUDY', 'STUDY_COMPLETE', 0.00),
+    (1, 'STUDY', 'STUDY_FAIL', 0.00),
+    (1, 'STUDY', 'STUDY_NONE_COMPLETED', 0.00),
+    (1, 'STUDY', 'STUDY_LEADER', 0.00),
+    (1, 'STUDY', 'STUDY_CHINBA_PRESENT', 0.50);

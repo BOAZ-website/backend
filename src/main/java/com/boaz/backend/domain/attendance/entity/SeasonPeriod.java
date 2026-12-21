@@ -16,7 +16,11 @@ import java.time.LocalDate;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Entity
-@Table(name = "season_period")
+@Table(name = "season_period", uniqueConstraints = {
+        // local 프로필(ddl-auto: create)에도 마이그레이션과 같은 이름·컬럼 순서로 만든다.
+        @UniqueConstraint(name = "uk_season_period_season_type", columnNames = {"activity_season_id", "period_type"}),
+        @UniqueConstraint(name = "uk_season_period_id_season", columnNames = {"id", "activity_season_id"})
+})
 public class SeasonPeriod {
 
     public enum Type {
@@ -46,6 +50,12 @@ public class SeasonPeriod {
     public SeasonPeriod(Long activitySeasonId, Type periodType, LocalDate startDate, LocalDate endDate) {
         this.activitySeasonId = activitySeasonId;
         this.periodType = periodType;
+        this.startDate = startDate;
+        this.endDate = endDate;
+    }
+
+    /** 반기 수정(ATT-04). */
+    public void changeDates(LocalDate startDate, LocalDate endDate) {
         this.startDate = startDate;
         this.endDate = endDate;
     }
