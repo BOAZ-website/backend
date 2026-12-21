@@ -219,15 +219,16 @@ curl https://api.bigdataboaz.com/actuator/health
 
 ### 동결 기간
 
-시즌마다 시작일을 정하고, 시즌 종료(season-down) 완료 후 3일이 지나면 끝난다. season-down 뒤 3일은 단일 인스턴스로 돌아온 구성을 지켜보는 기간이다.
+기간의 기준은 engineering-playbook `process/release.md` "모집 시즌 전환과 겹칠 때"이고 여기서 다시 정하지 않는다. 2026-12-21 기준 규칙은 아래와 같다.
 
-| 시즌 | 시작 | 끝 |
-| --- | --- | --- |
-| 2026-12 모집 | 2026-12-07(예정) | season-down 완료 후 3일 |
+- backend(API) 배포 금지는 서류 모집 시작 2일 전부터 운영진의 서류 평가가 끝날 때까지다. 해제는 서류 평가 종료가 시즌 이슈에 기록된 뒤 시즌 판단자가 한다(playbook `process/recruiting-season.md` P7 REL-21)
+- 다른 대상의 해제 시점은 playbook 표를 따른다. 웹사이트(frontend)는 서류 모집 마감(P6 REL-22), 관리자 콘솔은 서류 평가 종료와 REL-18 기록 뒤, 인프라 apply는 서류 평가 종료 이후 product-infra `docs/records/decisions.md`의 착수일(28기: 2026-12-29)부터다
+- season-down(인프라 축소)은 서류 모집 마감 뒤 24시간 안에 하며, 배포 금지 해제와 연동하지 않는다. season-down을 마쳐도 서류 평가가 끝날 때까지는 배포하지 않는다
+- 시즌별 실제 날짜는 그 기수의 시즌 이슈(engineering-playbook)에 적는다
 
-2026-12 모집 일정이 확정되지 않아 시작일은 예정값이다. 일정이 확정되면 이 표를 고친다.
+`season-up.sh`는 2단계에서 운영 배포를 하므로 동결 시작일(서류 모집 시작 2일 전)보다 앞서 실행하고, 실행하는 동안은 `main` 머지를 멈춘다. 실행 날짜는 그 기수의 시즌 이슈에 적은 모집 시작일로 계산한다.
 
-`season-up.sh`는 2단계에서 운영 배포를 하므로 동결 시작 전(리크루팅 월 첫째 주)에 실행하고, 실행하는 동안은 `main` 머지를 멈춘다. EC2-B에 CodeDeploy 대상 태그(`app=boaz-api`)를 붙인 직후 CI 배포가 끼어들면, EC2-B가 CodeDeploy 에이전트 준비 전에 배포 대상에 들어가 실패가 가려질 수 있다.
+`season-down.sh`를 실행하는 동안에도 `main` 머지와 운영 배포를 멈춘다. 서류 평가가 끝나 배포 금지가 풀린 뒤라도 마찬가지다. season-down은 CloudFront를 EC2-A 직결로 바꾸고 EC2-B를 중지하므로, 이때 EC2-A 배포가 겹치면 운영 API가 5xx를 낼 수 있다. CD의 동시 실행 제한은 배포 job끼리만 막고 로컬 스크립트와의 겹침은 막지 못한다. EC2-B에 CodeDeploy 대상 태그(`app=boaz-api`)를 붙인 직후 CI 배포가 끼어들면, EC2-B가 CodeDeploy 에이전트 준비 전에 배포 대상에 들어가 실패가 가려질 수 있다. 그래서 스크립트를 시작하기 전에 Actions에서 진행 중이거나 `production` 승인을 기다리는 CD 실행이 없는지 확인하고, 있으면 끝나거나 취소된 뒤에 실행한다. Actions 실행을 취소해도 이미 시작된 CodeDeploy 배포는 계속될 수 있으므로, 취소했다면 CodeDeploy 콘솔(또는 `aws deploy list-deployments --include-only-statuses Created Queued InProgress`)에서 그 배포가 끝난 상태(Succeeded·Failed·Stopped)인지 확인한 뒤 실행한다.
 
 ### 동결 중 하지 않는 것
 
@@ -244,7 +245,10 @@ curl https://api.bigdataboaz.com/actuator/health
 4. `main` 머지 후 운영 배포 job이 `production` environment 승인을 기다린다. 필수 리뷰어(백엔드 리드, 인프라 담당) 중 배포를 실행한 사람(`main` PR을 머지한 사람)은 승인할 수 없으므로, 다른 리뷰어가 바로 승인할 수 있는지 머지 전에 확인한다
 5. 지원이 적은 새벽 시간대에 배포한다
 6. 배포 후 `curl https://api.bigdataboaz.com/actuator/health`로 확인한다. 서버가 2대일 때는 마지막으로 배포된 서버가 실패해도 배포 전체는 성공으로 표시되므로, 배포 job의 "서버별 배포 결과 확인" 단계가 서버별 상태를 조회해 하나라도 실패하면 job을 실패로 처리한다. 이 단계가 실패하면 로그에서 실패한 서버를 확인한다. CodeDeploy는 배포 순서를 보장하지 않으므로 마지막 서버가 EC2-A일 수도 있다. 결과는 1번 이슈에 기록한다
-7. 실패한 서버가 있으면 Target Group의 healthy 대수를 확인한다. 실패한 서버는 BeforeInstall 단계에서 멈춘 채 남고 ALB가 대상에서 걸러 내므로 1대로 운영된다. Actions → CI → Run workflow(브랜치 `main`)로 같은 커밋을 다시 배포하고, 또 실패하면 되돌림 PR을 머지한다
+7. 실패한 서버가 있으면 구성에 따라 복구 방법을 고른다
+   - season-down 전(ALB 있음, 서버 2대): Target Group의 healthy 대수를 확인한다. 실패한 서버는 ALB가 대상에서 걸러 내므로 1대로 운영된다
+   - season-down 뒤(ALB 없음, EC2-A 1대): 걸러 낼 ALB가 없어 API가 응답하지 않을 수 있다. `actuator/health`와 EC2-A의 앱 상태를 먼저 확인하고 인프라 담당에게 바로 알린다
+   - 두 경우 모두 먼저 `main` 머지를 멈추고, 실패한 배포의 커밋 SHA와 `main` HEAD가 같은지 확인한다. `Run workflow`는 실행 시점의 `main` HEAD를 배포하기 때문이다. 다르면 재배포하지 않고 인프라 담당과 상의한다. 같으면 머지를 멈춘 상태에서 Actions → CI → Run workflow(브랜치 `main`)로 같은 커밋을 다시 배포하고, 또 실패하면 되돌림 PR을 머지한다
 
 ### 동결 해제 후
 
