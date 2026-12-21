@@ -228,7 +228,7 @@ curl https://api.bigdataboaz.com/actuator/health
 
 `season-up.sh`는 2단계에서 운영 배포를 하므로 동결 시작일(서류 모집 시작 2일 전)보다 앞서 실행하고, 실행하는 동안은 `main` 머지를 멈춘다. 실행 날짜는 그 기수의 시즌 이슈에 적은 모집 시작일로 계산한다.
 
-`season-down.sh`를 실행하는 동안에도 `main` 머지와 운영 배포를 멈춘다. 서류 평가가 끝나 배포 금지가 풀린 뒤라도 마찬가지다. season-down은 CloudFront를 EC2-A 직결로 바꾸고 EC2-B를 중지하므로, 이때 EC2-A 배포가 겹치면 운영 API가 5xx를 낼 수 있다. CD의 동시 실행 제한은 배포 job끼리만 막고 로컬 스크립트와의 겹침은 막지 못한다. EC2-B에 CodeDeploy 대상 태그(`app=boaz-api`)를 붙인 직후 CI 배포가 끼어들면, EC2-B가 CodeDeploy 에이전트 준비 전에 배포 대상에 들어가 실패가 가려질 수 있다. 그래서 스크립트를 시작하기 전에 Actions에서 진행 중이거나 `production` 승인을 기다리는 CD 실행이 없는지 확인하고, 있으면 끝나거나 취소된 뒤에 실행한다.
+`season-down.sh`를 실행하는 동안에도 `main` 머지와 운영 배포를 멈춘다. 서류 평가가 끝나 배포 금지가 풀린 뒤라도 마찬가지다. season-down은 CloudFront를 EC2-A 직결로 바꾸고 EC2-B를 중지하므로, 이때 EC2-A 배포가 겹치면 운영 API가 5xx를 낼 수 있다. CD의 동시 실행 제한은 배포 job끼리만 막고 로컬 스크립트와의 겹침은 막지 못한다. EC2-B에 CodeDeploy 대상 태그(`app=boaz-api`)를 붙인 직후 CI 배포가 끼어들면, EC2-B가 CodeDeploy 에이전트 준비 전에 배포 대상에 들어가 실패가 가려질 수 있다. 그래서 스크립트를 시작하기 전에 Actions에서 진행 중이거나 `production` 승인을 기다리는 CD 실행이 없는지 확인하고, 있으면 끝나거나 취소된 뒤에 실행한다. Actions 실행을 취소해도 이미 시작된 CodeDeploy 배포는 계속될 수 있으므로, 취소했다면 CodeDeploy 콘솔(또는 `aws deploy list-deployments --include-only-statuses Created Queued InProgress`)에서 그 배포가 끝난 상태(Succeeded·Failed·Stopped)인지 확인한 뒤 실행한다.
 
 ### 동결 중 하지 않는 것
 
