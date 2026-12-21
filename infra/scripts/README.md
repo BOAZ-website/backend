@@ -221,7 +221,7 @@ curl https://api.bigdataboaz.com/actuator/health
 
 기간의 기준은 engineering-playbook `process/release.md` "모집 시즌 전환과 겹칠 때"이고 여기서 다시 정하지 않는다. 2026-12-21 기준 규칙은 아래와 같다.
 
-- 배포 금지는 서류 모집 시작 2일 전부터 운영진의 서류 평가가 끝날 때까지다
+- backend(API) 배포 금지는 서류 모집 시작 2일 전부터 운영진의 서류 평가가 끝날 때까지다. 인프라 apply와 관리자 콘솔도 같고, 웹사이트(frontend)만 서류 모집 마감 뒤에 풀린다
 - season-down(인프라 축소)은 서류 모집 마감 뒤 24시간 안에 하며, 배포 금지 해제와 연동하지 않는다. season-down을 마쳐도 서류 평가가 끝날 때까지는 배포하지 않는다
 - 시즌별 실제 날짜는 그 기수의 시즌 이슈(engineering-playbook)에 적는다
 
