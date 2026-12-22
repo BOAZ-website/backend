@@ -63,7 +63,7 @@ jobs:
 
       # PR에 현재 커버리지 수치를 댓글로 남김(조직 공통 액션). 정보 표시라 실패해도 CI를 실패시키지 않음. Codecov 처리를 기다리므로 잡 마지막에 둠
       - name: PR 커버리지 댓글
-        uses: BOAZ-website/.github/.github/actions/coverage-comment@cd8dfe08e06e6f58c4a4e2ff607dfc257b0d3274
+        uses: BOAZ-website/.github/.github/actions/coverage-comment@bad960f3d72269ac2affe1c7edf9cf38debb3541
         with:
           file: build/reports/jacoco/test/jacocoTestReport.xml
           app-private-key: ${{ secrets.COVERAGE_BOT_PRIVATE_KEY }} # coverage-reportbot 앱으로 댓글을 남김
