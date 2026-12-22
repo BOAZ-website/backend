@@ -12,6 +12,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
@@ -31,6 +34,7 @@ import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -254,6 +258,48 @@ class RecruitmentControllerTest {
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.error_code").value("RECRUITMENT_CLOSED"));
         }
+
+        @ParameterizedTest(name = "graduation_date={0}")
+        @ValueSource(strings = {"2026-00", "2026-13", "-03", "2026-2", "2026-02-01"})
+        @DisplayName("TC-039 졸업 예정 시점이 YYYY-MM 형식이 아님 → 400 INVALID_INPUT_VALUE (#289)")
+        void invalidGraduationDate(String graduationDate) throws Exception {
+            mockMvc.perform(post("/api/v1/recruitment/1/applications")
+                            .with(authentication(userAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(applicationJson(graduationDate)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"))
+                    .andExpect(jsonPath("$.message").value("졸업 예정 시점 형식이 올바르지 않습니다. (YYYY-MM)"));
+            verifyNoInteractions(recruitmentService);
+        }
+
+        @ParameterizedTest(name = "graduation_date=[{0}]")
+        @NullSource
+        @ValueSource(strings = {"", " "})
+        @DisplayName("TC-040 졸업 예정 시점 미입력 → 400 INVALID_INPUT_VALUE, 미입력 메시지 (#289)")
+        void blankGraduationDate(String graduationDate) throws Exception {
+            mockMvc.perform(post("/api/v1/recruitment/1/applications")
+                            .with(authentication(userAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(applicationJson(graduationDate)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"))
+                    .andExpect(jsonPath("$.message").value("졸업 예정 시점을 입력해주세요."));
+            verifyNoInteractions(recruitmentService);
+        }
+
+        @Test
+        @DisplayName("TC-041 answers에 null 항목 → 400 INVALID_INPUT_VALUE (#289)")
+        void nullAnswerItem() throws Exception {
+            mockMvc.perform(post("/api/v1/recruitment/1/applications")
+                            .with(authentication(userAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validApplicationJson().replace("\"answers\":[]", "\"answers\":[null]")))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"))
+                    .andExpect(jsonPath("$.message").value("answers에 null 항목을 넣을 수 없습니다."));
+            verifyNoInteractions(recruitmentService);
+        }
     }
 
     // ──────────────────────────────────────────────
@@ -374,6 +420,64 @@ class RecruitmentControllerTest {
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error_code").value("APPLICATION_ALREADY_SUBMITTED"));
         }
+
+        @ParameterizedTest(name = "graduation_date=[{0}]")
+        @ValueSource(strings = {"", "2026-00", "2026-13", "-03", "2026-2", "2026-02-01"})
+        @DisplayName("TC-019 졸업 예정 시점이 YYYY-MM 형식이 아님 → 400 INVALID_INPUT_VALUE (#289)")
+        void invalidGraduationDate(String graduationDate) throws Exception {
+            mockMvc.perform(put("/api/v1/recruitment/1/applications/draft")
+                            .with(authentication(userAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.createObjectNode()
+                                    .put("graduation_date", graduationDate).toString()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"))
+                    .andExpect(jsonPath("$.message").value("졸업 예정 시점 형식이 올바르지 않습니다. (YYYY-MM)"));
+            verifyNoInteractions(recruitmentService);
+        }
+
+        @ParameterizedTest(name = "graduation_date={0}")
+        @NullSource
+        @ValueSource(strings = {"2026-02", "2026-12"})
+        @DisplayName("TC-020 졸업 예정 시점이 null이거나 YYYY-MM 형식 → 200 (#289)")
+        void validGraduationDate(String graduationDate) throws Exception {
+            when(recruitmentService.saveDraft(eq(1L), eq(1L), any()))
+                    .thenReturn(DraftApplicationResponse.of(42L));
+
+            mockMvc.perform(put("/api/v1/recruitment/1/applications/draft")
+                            .with(authentication(userAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.createObjectNode()
+                                    .put("graduation_date", graduationDate).toString()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.applicant_id").value(42));
+        }
+
+        @ParameterizedTest(name = "answers=[{0}]")
+        @ValueSource(strings = {"{\"answer\":\"답변\"}", "{\"question_id\":1}"})
+        @DisplayName("TC-021 answers의 question_id 또는 answer 누락 → 400 INVALID_INPUT_VALUE (#289)")
+        void missingAnswerField(String answer) throws Exception {
+            mockMvc.perform(put("/api/v1/recruitment/1/applications/draft")
+                            .with(authentication(userAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"answers\":[" + answer + "]}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            verifyNoInteractions(recruitmentService);
+        }
+
+        @Test
+        @DisplayName("TC-022 answers에 null 항목 → 400 INVALID_INPUT_VALUE (#289)")
+        void nullAnswerItem() throws Exception {
+            mockMvc.perform(put("/api/v1/recruitment/1/applications/draft")
+                            .with(authentication(userAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"answers\":[null]}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"))
+                    .andExpect(jsonPath("$.message").value("answers에 null 항목을 넣을 수 없습니다."));
+            verifyNoInteractions(recruitmentService);
+        }
     }
 
     // ──────────────────────────────────────────────
@@ -421,6 +525,10 @@ class RecruitmentControllerTest {
     // ──────────────────────────────────────────────
 
     private String validApplicationJson() {
+        return applicationJson("2026-02");
+    }
+
+    private String applicationJson(String graduationDate) {
         return objectMapper.createObjectNode()
                 .put("track", "ENGINEERING")
                 .put("name", "홍길동")
@@ -431,7 +539,7 @@ class RecruitmentControllerTest {
                 .put("last_semester", 6)
                 .put("military_status", "COMPLETED_OR_EXEMPT")
                 .put("birth_date", "2000-01-01")
-                .put("graduation_date", "2026-02")
+                .put("graduation_date", graduationDate)
                 .put("grad_school_plan", false)
                 .set("answers", objectMapper.createArrayNode())
                 .toString();

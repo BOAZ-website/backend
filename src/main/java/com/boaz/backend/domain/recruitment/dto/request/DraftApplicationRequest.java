@@ -5,6 +5,8 @@ import com.boaz.backend.global.common.enums.Track;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import lombok.Getter;
 
 import java.util.List;
@@ -46,7 +48,8 @@ public class DraftApplicationRequest {
     @JsonProperty("birth_date")
     private String birthDate;
 
-    @Schema(description = "졸업 예정 시점", example = "2026-02")
+    @Schema(description = "졸업 예정 시점 (YYYY-MM). 연·월을 모두 고르기 전에는 보내지 않거나 null", example = "2026-02")
+    @Pattern(regexp = ApplicationRequest.GRADUATION_DATE_PATTERN, message = ApplicationRequest.GRADUATION_DATE_MESSAGE)
     @JsonProperty("graduation_date")
     private String graduationDate;
 
@@ -56,5 +59,5 @@ public class DraftApplicationRequest {
 
     @Schema(description = "답변 목록. null이면 기존 answers 유지, 빈 배열이면 전체 삭제")
     @Valid
-    private List<AnswerRequest> answers;
+    private List<@NotNull(message = "answers에 null 항목을 넣을 수 없습니다.") AnswerRequest> answers;
 }
