@@ -238,7 +238,8 @@ class GroupCommandServiceTest extends TestcontainersBase {
 
             for (Long periodId : List.of(otherPeriod, 999_999L)) {
                 assertError(() -> service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, periodId,
-                        null, "스터디", 12, leader.getId(), member.getId())), ErrorCode.INVALID_INPUT_VALUE);
+                        null, "스터디", 12, leader.getId(), leader.getId(), member.getId())),
+                        ErrorCode.INVALID_INPUT_VALUE);
             }
         }
 
