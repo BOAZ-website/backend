@@ -16,8 +16,10 @@ import java.util.List;
 /**
  * 그룹 리더 계정 조회(ADMIN-09, ADMIN-13) 전용 쿼리. 쓰기가 없는 조회 전용 리포지토리다.
  *
- * <p>진행 중 그룹의 현재 그룹장을 그룹장 → 반기 등록 → 동아리원 → 관리자 계정 순서로 찾는다. 현재 그룹장 조건은
- * MEM-03 관계 검사({@code MemberAttendanceRelationRepository.countNotEndedLeaderships})와 같다.
+ * <p>진행 중 그룹의 현재 그룹장을 그룹장 → 반기 등록 → 동아리원 → 관리자 계정 순서로 찾는다. 해임·등록 취소·그룹 삭제를
+ * 거르는 조건은 MEM-03 관계 검사({@code MemberAttendanceRelationRepository.countNotEndedLeaderships})와 같다. 진행 상태
+ * 조건은 다르다. MEM-03은 시작 전(DRAFT 반기) 그룹장까지 세는 {@link GroupProgressPolicy#NOT_ENDED_JPQL}을 쓰고,
+ * ADMIN-09·13은 진행 중 그룹으로 한정하는 {@link GroupProgressPolicy#IN_PROGRESS_JPQL}을 쓴다.
  * <ul>
  *   <li>해임되지 않은 그룹장({@code revoked_at IS NULL})</li>
  *   <li>취소되지 않은 반기 등록({@code member_enrollment.deleted_at IS NULL})</li>
