@@ -287,6 +287,19 @@ class RecruitmentControllerTest {
                     .andExpect(jsonPath("$.message").value("졸업 예정 시점을 입력해주세요."));
             verifyNoInteractions(recruitmentService);
         }
+
+        @Test
+        @DisplayName("TC-041 answers에 null 항목 → 400 INVALID_INPUT_VALUE (#289)")
+        void nullAnswerItem() throws Exception {
+            mockMvc.perform(post("/api/v1/recruitment/1/applications")
+                            .with(authentication(userAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validApplicationJson().replace("\"answers\":[]", "\"answers\":[null]")))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"))
+                    .andExpect(jsonPath("$.message").value("answers에 null 항목을 넣을 수 없습니다."));
+            verifyNoInteractions(recruitmentService);
+        }
     }
 
     // ──────────────────────────────────────────────
@@ -450,6 +463,19 @@ class RecruitmentControllerTest {
                             .content("{\"answers\":[" + answer + "]}"))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            verifyNoInteractions(recruitmentService);
+        }
+
+        @Test
+        @DisplayName("TC-022 answers에 null 항목 → 400 INVALID_INPUT_VALUE (#289)")
+        void nullAnswerItem() throws Exception {
+            mockMvc.perform(put("/api/v1/recruitment/1/applications/draft")
+                            .with(authentication(userAuth()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"answers\":[null]}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"))
+                    .andExpect(jsonPath("$.message").value("answers에 null 항목을 넣을 수 없습니다."));
             verifyNoInteractions(recruitmentService);
         }
     }

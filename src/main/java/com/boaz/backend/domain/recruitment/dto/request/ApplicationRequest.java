@@ -78,5 +78,5 @@ public class ApplicationRequest {
     @Schema(description = "지원서 답변 목록")
     @NotNull(message = "답변 목록을 입력해주세요.")
     @Valid
-    private List<AnswerRequest> answers;
+    private List<@NotNull(message = "answers에 null 항목을 넣을 수 없습니다.") AnswerRequest> answers;
 }
