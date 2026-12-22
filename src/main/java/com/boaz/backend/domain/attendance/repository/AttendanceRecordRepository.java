@@ -106,6 +106,25 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
                                                    @Param("track") String track);
 
     /**
+     * 팀들이 비대면({@code REMOTE} 기록이 한 명 이상)이었던 주차(ATT-41 {@code team_remote_count}). 지금은 팀원이 아닌
+     * 회원의 기록도 그 주차의 팀 활동이므로 센다.
+     */
+    @Query("""
+            SELECT DISTINCT s.groupId AS groupId, s.weekId AS weekId
+            FROM AttendanceRecord r
+            JOIN AttendanceSession s ON s.id = r.sessionId
+            WHERE s.groupId IN :groupIds
+              AND r.status = com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status.REMOTE
+            """)
+    List<TeamWeek> findRemoteTeamWeeks(@Param("groupIds") Collection<Long> groupIds);
+
+    interface TeamWeek {
+        Long getGroupId();
+
+        Long getWeekId();
+    }
+
+    /**
      * 그룹 출석부에 공식 출결 기록이 있는지 잠금 읽기로 본다(ATT-27 부문 변경, ATT-28 삭제). 출석부는 잠그지 않고 기록만
      * 잠근다. 출석부는 일반 읽기이므로 호출하는 쪽은 READ COMMITTED로 그룹 행을 먼저 배타 잠금한다. 그룹 출석부에 기록을
      * 쓰는 경로(ADV 직접 입력 ATT-42)도 그룹을 먼저 배타 잠금하므로 이 확인이 유효하다.

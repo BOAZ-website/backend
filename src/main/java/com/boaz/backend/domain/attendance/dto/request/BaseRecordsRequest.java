@@ -36,6 +36,7 @@ public class BaseRecordsRequest extends BaseRequest {
     @Schema(description = "바꾼 칸. 1개 이상, 같은 등록 중복 불가")
     private List<@NotNull(message = "cells에 null 항목을 넣을 수 없습니다.") Cell> cells;
 
+    /** 바꾼 칸 하나. ADV 입력(ATT-42)도 쓴다. */
     @Getter
     public static class Cell extends BaseRequest {
 
@@ -45,7 +46,7 @@ public class BaseRecordsRequest extends BaseRequest {
         private Long enrollmentId;
 
         @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
-        @Schema(description = "출결 상태(BASE 7종). null이면 미기록(기록 삭제). 필드를 빼면 그 셀만 INVALID",
+        @Schema(description = "출결 상태(BASE 7종, ADV 8종). null이면 미기록(기록 삭제). 필드를 빼면 그 셀만 INVALID",
                 nullable = true, example = "PRESENT")
         private JsonNullable<AttendanceRecord.Status> status = JsonNullable.undefined();
 

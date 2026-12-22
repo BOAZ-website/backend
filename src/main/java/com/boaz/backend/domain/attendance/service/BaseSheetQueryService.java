@@ -103,7 +103,8 @@ public class BaseSheetQueryService {
                     new BaseSheetResponse.Session(session == null ? null : session.getId(),
                             heldOn(session, week, activityWeekNo, weekday)),
                     blocked == null, blocked == null ? null : blocked.getCode(),
-                    summary(recordsByWeek.getOrDefault(id, Map.of()), roster));
+                    summary(recordsByWeek.getOrDefault(id, Map.of()), idsOf(roster),
+                            AttendanceSession.ActivityType.BASE));
         }).toList();
 
         return new BaseSheetResponse(new BaseSheetResponse.Season(season.getId(), season.getStatus()), track,
@@ -161,14 +162,22 @@ public class BaseSheetQueryService {
         return row.enrollment().getParallelTrack() == track;
     }
 
-    /** 명단 인원 기준. 명단에 없는 등록의 기록(예: 부문을 바꾼 회원)은 세지 않는다. BASE 입력(ATT-38) 응답도 쓴다. */
-    static BaseSheetResponse.Summary summary(Map<Long, AttendanceRecord> records, List<RosterRow> roster) {
+    static List<Long> idsOf(List<RosterRow> roster) {
+        return roster.stream().map(row -> row.enrollment().getId()).toList();
+    }
+
+    /**
+     * 명단 인원 기준. 명단에 없는 등록의 기록(예: 부문을 바꾼 회원)은 세지 않는다. BASE 입력(ATT-38) 응답과 ADV
+     * 출석부(ATT-41·42)도 쓴다.
+     */
+    static BaseSheetResponse.Summary summary(Map<Long, AttendanceRecord> records, List<Long> roster,
+                                             AttendanceSession.ActivityType activityType) {
         Map<AttendanceRecord.Status, Long> counts = roster.stream()
-                .map(row -> records.get(row.enrollment().getId())).filter(Objects::nonNull)
+                .map(records::get).filter(Objects::nonNull)
                 .collect(Collectors.groupingBy(AttendanceRecord::getStatus, Collectors.counting()));
         int recorded = counts.values().stream().mapToInt(Long::intValue).sum();
-        List<BaseSheetResponse.StatusCount> statusCounts = AttendanceSession.ActivityType.BASE.allowedStatuses()
-                .stream().filter(counts::containsKey)
+        List<BaseSheetResponse.StatusCount> statusCounts = activityType.allowedStatuses().stream()
+                .filter(counts::containsKey)
                 .map(status -> new BaseSheetResponse.StatusCount(status, counts.get(status).intValue())).toList();
         return new BaseSheetResponse.Summary(roster.size(), recorded, roster.size() - recorded, statusCounts);
     }

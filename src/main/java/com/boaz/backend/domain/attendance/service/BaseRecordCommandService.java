@@ -56,7 +56,7 @@ import java.util.stream.Collectors;
  *     <li>부문 명단(취소 안 됨, 이 반기, {@code season_role=BASE}, 회원 부문이나 병행 부문이 이 부문)은 등록을 잠금 읽기한
  *     값으로 판정한다. 명단 수정(ATT-21)의 구분·병행 부문 변경과 취소(ATT-22)가 먼저 커밋되면 그 셀은 {@code INVALID}다.
  *     이 요청이 먼저면 ATT-21·22가 기다렸다가 기록을 보고 판정한다(구분 변경·취소는 409 {@code ENROLLMENT_IN_USE}, 병행
- *     부문 변경은 기록이 있어도 허용). 회원 부문({@code member.track})은 회원 도메인 값이라 잠그지 않고 일반 읽기로 본다</li>
+ *     부문 변경은 병행 부문 기록이 있을 때만 409). 회원 부문({@code member.track})은 회원 도메인 값이라 잠그지 않고 일반 읽기로 본다</li>
  * </ul>
  *
  * <p>응답의 집계는 이 트랜잭션에서 다시 읽은 값이다. REPEATABLE READ라 이 요청이 본 스냅숏 뒤에 다른 요청이 저장한 칸은
@@ -105,7 +105,7 @@ public class BaseRecordCommandService {
             Set<Long> roster = lockRoster(seasonId, track, cells);
             AttendanceSession session = sessionService.getOrCreate(
                     AttendanceSession.base(seasonId, lockedWeek.getId(), track, heldOn(seasonId, track, week)));
-            List<BaseRecordsResponse.Result> results = write(session, adminId, roster, cells);
+            List<BaseRecordsResponse.Result> results = write(recordService, session, adminId, roster, cells);
             return new BaseRecordsResponse(new BaseRecordsResponse.Session(session.getId(), session.getHeldOn()),
                     summary(seasonId, track, session), results);
         } catch (PessimisticLockingFailureException e) {
@@ -114,7 +114,8 @@ public class BaseRecordCommandService {
         }
     }
 
-    private static void validateCells(List<BaseRecordsRequest.Cell> cells) {
+    /** 셀이 없거나 같은 등록이 두 번 나오면 400이다. ADV 입력(ATT-42)도 쓴다. */
+    static void validateCells(List<BaseRecordsRequest.Cell> cells) {
         if (cells.isEmpty()) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
@@ -157,10 +158,11 @@ public class BaseRecordCommandService {
     /**
      * 명단 밖 등록과 {@code status}·{@code record_id}·{@code version} 중 하나라도 필드를 뺀 셀은 기록 쓰기 서비스에 넘기지
      * 않고 {@code INVALID}로 둔다(셀 판정 1단계). 필드를 뺀 칸을 새 칸으로 보면 다른 화면이 저장한 기록을 덮어쓸 수 있다.
-     * 나머지는 한 번에 넘기고, 결과를 요청 순서로 합친다.
+     * 나머지는 한 번에 넘기고, 결과를 요청 순서로 합친다. ADV 입력(ATT-42)도 쓴다.
      */
-    private List<BaseRecordsResponse.Result> write(AttendanceSession session, Long adminId, Set<Long> roster,
-                                                   List<BaseRecordsRequest.Cell> cells) {
+    static List<BaseRecordsResponse.Result> write(AttendanceRecordService recordService, AttendanceSession session,
+                                                  Long adminId, Set<Long> roster,
+                                                  List<BaseRecordsRequest.Cell> cells) {
         List<Cell> passed = new ArrayList<>();
         for (BaseRecordsRequest.Cell cell : cells) {
             if (roster.contains(cell.getEnrollmentId()) && cell.getStatus().isPresent()
@@ -183,7 +185,7 @@ public class BaseRecordCommandService {
         }).toList();
     }
 
-    private static BaseSheetResponse.Record toRecord(AttendanceRecord record) {
+    static BaseSheetResponse.Record toRecord(AttendanceRecord record) {
         return record == null ? null : new BaseSheetResponse.Record(record.getId(), record.getStatus(),
                 record.getSource(), record.getVersion());
     }
@@ -192,6 +194,8 @@ public class BaseRecordCommandService {
         Map<Long, AttendanceRecord> records = recordRepository.findBySessionIdIn(List.of(session.getId())).stream()
                 .filter(r -> r.getEnrollmentId() != null)
                 .collect(Collectors.toMap(AttendanceRecord::getEnrollmentId, Function.identity()));
-        return BaseSheetQueryService.summary(records, enrollmentRepository.findBaseRoster(seasonId, track));
+        return BaseSheetQueryService.summary(records,
+                BaseSheetQueryService.idsOf(enrollmentRepository.findBaseRoster(seasonId, track)),
+                AttendanceSession.ActivityType.BASE);
     }
 }

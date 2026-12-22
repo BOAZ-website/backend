@@ -130,6 +130,21 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
             """)
     List<MemberRow> findMembers(@Param("groupId") Long groupId);
 
+    /** {@link #findMembers}를 여러 그룹에 한 번에 한다(ATT-41·42, {@code AdvRosterPolicy}). */
+    @Query("""
+            SELECT gm.groupId AS groupId, gm.id AS membershipId, e.id AS enrollmentId, m.id AS memberId,
+                   m.name AS name, m.nameSuffix AS nameSuffix, m.term AS term, e.seasonRole AS seasonRole
+            FROM GroupMembership gm
+            JOIN MemberEnrollment e ON e.id = gm.enrollmentId
+            JOIN Member m ON m.id = e.memberId
+            WHERE gm.groupId IN :groupIds
+            """)
+    List<TeamMemberRow> findMembersByGroupIdIn(@Param("groupIds") Collection<Long> groupIds);
+
+    interface TeamMemberRow extends MemberRow {
+        Long getGroupId();
+    }
+
     interface MemberRow {
         Long getMembershipId();
 
