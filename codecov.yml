@@ -1,0 +1,13 @@
+# Codecov 설정: PR 테스트 커버리지 표시(#330)
+# 머지를 막지 않음. 검사는 정보 표시만 하고 룰셋 필수 검사에 넣지 않음
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+comment:
+  layout: 'condensed_header, condensed_files, condensed_footer'
+  require_changes: true
