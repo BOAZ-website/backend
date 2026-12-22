@@ -6,6 +6,7 @@ import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /** 반기 명단(ATT-18). */
@@ -26,7 +27,15 @@ public record RosterResponse(
             @Schema(description = "회원 상태", example = "ACTIVE") Member.Status memberStatus,
             @Schema(description = "이번 반기 구분", example = "BASE") MemberEnrollment.SeasonRole seasonRole,
             @Schema(description = "멘멘 참여 속성") Boolean menmenJoined,
+            @Schema(description = "ADV가 방학에 BASE 세션에서 발표했는지. ADV가 아니면 항상 false") Boolean baseSessionPresented,
+            @Schema(description = "휴동 시작일. 휴동하지 않으면 null", example = "2026-08-10", nullable = true)
+            LocalDate leaveOn,
             @Schema(description = "병행 부문. 병행하지 않으면 null", nullable = true) Track parallelTrack,
+            @Schema(description = "병행을 포기한 날. 포기하지 않았으면 null", example = "2026-09-14", nullable = true)
+            LocalDate parallelQuitOn,
+            @Schema(description = "병행 포기 종류. 포기하지 않았으면 null", nullable = true)
+            MemberEnrollment.ParallelQuitType parallelQuitType,
+            @Schema(description = "병행 포기 사유. 포기하지 않았으면 null", nullable = true) String parallelQuitReason,
             @Schema(description = "병행 수료 여부. 병행하지 않으면 null", nullable = true) Boolean isParallelCompleted,
             @Schema(description = "비고", nullable = true) String note,
             @Schema(description = "소속 그룹. 없으면 빈 배열. 삭제한 그룹 제외, group_type(ADV_TEAM → STUDY) → name 순")

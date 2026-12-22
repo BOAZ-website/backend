@@ -178,6 +178,15 @@ public class AttendanceFixtures {
         em.clear();
     }
 
+    /** 병행 포기 정보 입력(ATT-21). version도 1 오른다. */
+    public void quitParallel(MemberEnrollment enrollment, LocalDate quitOn, MemberEnrollment.ParallelQuitType type) {
+        MemberEnrollment managed = em.find(MemberEnrollment.class, enrollment.getId());
+        managed.changeActivity(managed.getBaseSessionPresented(), managed.getLeaveOn(), quitOn, type,
+                "취업으로 세션 참여가 어려움");
+        em.flush();
+        em.clear();
+    }
+
     /** 등록에 BASE 출결 기록 하나를 남긴다. 반기의 방학 기간·1주차·출석부를 함께 만든다. */
     public AttendanceRecord record(ActivitySeason season, MemberEnrollment enrollment) {
         SeasonWeek week = week(period(season, SeasonPeriod.Type.VACATION), 1);

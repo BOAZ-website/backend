@@ -7,13 +7,16 @@ import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment.ParallelQuitType;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentState;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.RosterRow;
+import com.boaz.backend.domain.attendance.repository.SeasonPeriodRepository;
 import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.domain.member.repository.MemberRepository;
@@ -28,6 +31,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -40,6 +44,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 반기 명단 쓰기(ATT-19 추가, ATT-21 수정, ATT-22 취소).
@@ -86,6 +91,7 @@ public class RosterCommandService {
     private final SubmissionItemRepository submissionItemRepository;
     private final AdminGroupLeaderRepository adminGroupLeaderRepository;
     private final GroupMembershipRepository membershipRepository;
+    private final SeasonPeriodRepository periodRepository;
     private final RosterAssembler rosterAssembler;
     private final Clock clock;
 
@@ -156,7 +162,8 @@ public class RosterCommandService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RosterResponse.Enrollment updateEnrollment(Long enrollmentId, EnrollmentUpdateRequest request) {
-        if (isExplicitNull(request.getSeasonRole()) || isExplicitNull(request.getMenmenJoined())) {
+        if (isExplicitNull(request.getSeasonRole()) || isExplicitNull(request.getMenmenJoined())
+                || isExplicitNull(request.getBaseSessionPresented())) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         EnrollmentKey key = enrollmentRepository.findLiveKey(enrollmentId)
@@ -170,7 +177,17 @@ public class RosterCommandService {
         Boolean menmenJoined = valueOr(request.getMenmenJoined(), enrollment.getMenmenJoined());
         Track parallelTrack = valueOr(request.getParallelTrack(), enrollment.getParallelTrack());
         String note = valueOr(request.getNote(), enrollment.getNote());
+        Boolean presented = valueOr(request.getBaseSessionPresented(), enrollment.getBaseSessionPresented());
+        LocalDate leaveOn = valueOr(request.getLeaveOn(), enrollment.getLeaveOn());
+        LocalDate quitOn = valueOr(request.getParallelQuitOn(), enrollment.getParallelQuitOn());
+        ParallelQuitType quitType = valueOr(request.getParallelQuitType(), enrollment.getParallelQuitType());
+        String quitReason = valueOr(request.getParallelQuitReason(), enrollment.getParallelQuitReason());
         checkParallelTrack(role, parallelTrack, member);
+        if (presented && role != SeasonRole.ADV || leaveOn != null && role == SeasonRole.COMPLETED) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        checkParallelQuit(parallelTrack, quitOn, quitType, quitReason);
+        checkInSeason(key.getActivitySeasonId(), request.getLeaveOn(), request.getParallelQuitOn());
 
         if (role != enrollment.getSeasonRole() && hasAttendance(enrollmentId)) {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
@@ -188,6 +205,7 @@ public class RosterCommandService {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
         }
         enrollment.change(role, menmenJoined, parallelTrack, note);
+        enrollment.changeActivity(presented, leaveOn, quitOn, quitType, quitReason == null ? null : quitReason.strip());
         enrollmentRepository.flush();
         return rosterAssembler.toResponse(new RosterRow(enrollment, member));
     }
@@ -258,6 +276,33 @@ public class RosterCommandService {
             return;
         }
         if (role == SeasonRole.COMPLETED || parallelTrack == Track.ALL || parallelTrack == member.getTrack()) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+    }
+
+    /** 병행 포기 세 값은 모두 있거나 모두 null이고, 병행 부문이 있는 등록에만 넣는다. */
+    private static void checkParallelQuit(Track parallelTrack, LocalDate quitOn, ParallelQuitType quitType,
+                                          String quitReason) {
+        if (quitOn == null && quitType == null && quitReason == null) {
+            return;
+        }
+        if (parallelTrack == null || quitOn == null || quitType == null
+                || !AttendanceRecordService.isValidReason(quitReason)) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+    }
+
+    /** 요청에 온 날짜가 반기 기간(방학 시작일~학기 종료일) 안인지. 저장돼 있던 날짜는 다시 보지 않는다. */
+    @SafeVarargs
+    private void checkInSeason(Long seasonId, JsonNullable<LocalDate>... requested) {
+        List<LocalDate> dates = Stream.of(requested).filter(JsonNullable::isPresent).map(JsonNullable::get)
+                .filter(Objects::nonNull).toList();
+        if (dates.isEmpty()) {
+            return;
+        }
+        List<SeasonPeriod> periods = periodRepository.findByActivitySeasonIdOrderByStartDateAsc(seasonId);
+        if (periods.isEmpty() || dates.stream().anyMatch(date -> date.isBefore(periods.get(0).getStartDate())
+                || date.isAfter(periods.get(periods.size() - 1).getEndDate()))) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
     }

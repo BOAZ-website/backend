@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -65,7 +66,7 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
     /** 병행 수료 계산용. 회원들의 살아 있는 BASE·ADV 등록과 그 반기 상태. */
     @Query("""
             SELECT e.memberId AS memberId, e.seasonRole AS seasonRole, e.parallelTrack AS parallelTrack,
-                   s.status AS seasonStatus
+                   e.parallelQuitOn AS parallelQuitOn, s.status AS seasonStatus
             FROM MemberEnrollment e
             JOIN ActivitySeason s ON s.id = e.activitySeasonId
             WHERE e.memberId IN :memberIds AND e.deletedAt IS NULL
@@ -80,6 +81,8 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
         MemberEnrollment.SeasonRole getSeasonRole();
 
         Track getParallelTrack();
+
+        LocalDate getParallelQuitOn();
 
         ActivitySeason.Status getSeasonStatus();
     }

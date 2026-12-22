@@ -389,8 +389,16 @@ public class AttendanceRecordService {
         if ((cell.recordId() == null) != (cell.version() == null)) {
             return false;
         }
-        return cell.reason() == null
-                || cell.reason().codePointCount(0, cell.reason().length()) <= REASON_MAX_LENGTH;
+        return cell.reason() == null || fitsReasonLength(cell.reason());
+    }
+
+    private static boolean fitsReasonLength(String reason) {
+        return reason.codePointCount(0, reason.length()) <= REASON_MAX_LENGTH;
+    }
+
+    /** 사유 형식: 200자 이하이고 {@link #hasEnoughReason}. 병행 포기 사유(ATT-21)도 정정 사유와 같은 형식을 쓴다. */
+    static boolean isValidReason(String reason) {
+        return hasEnoughReason(reason) && fitsReasonLength(reason);
     }
 
     /** 공백·특수기호·이모지를 빼고 남은 글자(문자·숫자)가 5자 이상인지. */

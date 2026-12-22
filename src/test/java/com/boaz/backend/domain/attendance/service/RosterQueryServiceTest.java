@@ -6,6 +6,7 @@ import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment.ParallelQuitType;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.member.entity.Member;
@@ -24,6 +25,7 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 
@@ -190,7 +192,8 @@ class RosterQueryServiceTest extends TestcontainersBase {
     class Parallel {
 
         @Test
-        @DisplayName("TC-005 병행 수료: 같은 병행 부문의 BASE·ADV 등록이 모두 ARCHIVED 반기에 있고 회원이 COMPLETED일 때만 true, 병행이 아니면 null")
+        @DisplayName("TC-005 병행 수료: 같은 병행 부문의 BASE·ADV 등록이 모두 ARCHIVED 반기에 있고 회원이 COMPLETED일 때만 true, 병행이 아니면 null. "
+                + "두 등록 가운데 하나라도 병행을 포기했으면 false")
         void parallelCompleted() {
             ActivitySeason baseSeason = fx.season(2025, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
             ActivitySeason advSeason = fx.season(2025, ActivitySeason.Half.H2, ActivitySeason.Status.ARCHIVED);
@@ -219,6 +222,13 @@ class RosterQueryServiceTest extends TestcontainersBase {
             fx.cancel(fx.enroll(cancelledAdv, advSeason, SeasonRole.ADV, Track.ANALYSIS));
             fx.enroll(cancelledAdv, season, SeasonRole.COMPLETED, Track.ANALYSIS);
 
+            // 병행을 포기한 반기가 하나라도 있으면(종류와 관계없이) 수료가 아니다.
+            Member quit = fx.member("BASE포기", null, 26, Track.ENGINEERING, Member.Status.COMPLETED);
+            fx.quitParallel(fx.enroll(quit, baseSeason, SeasonRole.BASE, Track.ANALYSIS),
+                    LocalDate.of(2025, 3, 3), ParallelQuitType.FORCE_MAJEURE);
+            fx.enroll(quit, advSeason, SeasonRole.ADV, Track.ANALYSIS);
+            fx.enroll(quit, season, SeasonRole.COMPLETED, Track.ANALYSIS);
+
             enroll("병행없음", null, 28, Track.ENGINEERING, SeasonRole.BASE);
 
             assertThat(service.getRoster(season.getId(), NO_FILTER).enrollments())
@@ -229,6 +239,7 @@ class RosterQueryServiceTest extends TestcontainersBase {
                             tuple("미수료", false),
                             tuple("부문다름", false),
                             tuple("ADV취소", false),
+                            tuple("BASE포기", false),
                             tuple("병행없음", null));
         }
     }
