@@ -286,7 +286,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-011 [예외] 활동별 허용 상태: ADV는 REMOTE 허용·LATE 거부, 스터디는 ABSENT_STUDY만 결석")
+    @DisplayName("TC-011 [예외] 활동별 허용 상태: ADV는 REMOTE·LATE를 포함한 8종(ABSENT_STUDY만 거부), 스터디는 ABSENT_STUDY만 결석")
     void allowedStatusByActivity() {
         AttendanceSession adv = sessionService.getOrCreate(
                 AttendanceSession.adv(season.getId(), week11, fx.advTeam(season, "ADV A").getId()));
@@ -296,12 +296,15 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
 
         List<CellResult> advResults = recordService.write(adv, direct, List.of(
                 Cell.ofEnrollment(minsu.getId(), Status.REMOTE, null, null, null),
-                Cell.ofEnrollment(haneul.getId(), Status.LATE, null, null, null)));
+                Cell.ofEnrollment(haneul.getId(), Status.ABSENT_STUDY, null, null, null)));
         List<CellResult> studyResults = recordService.write(study, direct, List.of(
                 Cell.ofEnrollment(minsu.getId(), Status.ABSENT_STUDY, null, null, null),
                 Cell.ofEnrollment(haneul.getId(), Status.UNEXCUSED_ABSENCE, null, null, null)));
 
         assertThat(advResults).extracting(CellResult::result).containsExactly(Result.CREATED, Result.INVALID);
+        assertThat(AttendanceSession.ActivityType.ADV.allowedStatuses()).containsExactly(Status.PRESENT, Status.LATE,
+                Status.EARLY_LEAVE, Status.EXCUSED_ABSENCE, Status.APPROVED_ABSENCE, Status.REMOTE,
+                Status.UNEXCUSED_LATE, Status.UNEXCUSED_ABSENCE);
         assertThat(studyResults).extracting(CellResult::result).containsExactly(Result.CREATED, Result.INVALID);
     }
 
