@@ -1,0 +1,12 @@
+name: "📦 gradle-dependency-submission"
+on:
+  push:
+    branches: [dev] # 알림은 기본 브랜치 기준
+  workflow_dispatch:
+permissions:
+  contents: write # 의존성 그래프 제출에 필요함
+jobs:
+  submit:
+    uses: BOAZ-website/.github/.github/workflows/gradle-dependency-submission.yml@v1
+    # with:
+    #   java-version: '21' # build.gradle의 toolchain과 다르면 지정
