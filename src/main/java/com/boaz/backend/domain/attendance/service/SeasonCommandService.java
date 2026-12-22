@@ -12,6 +12,7 @@ import com.boaz.backend.domain.attendance.dto.response.SeasonCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.SeasonDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.SeasonPreviewResponse;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonBaseWeekday;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
@@ -19,11 +20,13 @@ import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.domain.attendance.repository.ActivitySeasonRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonBaseWeekdayRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonPeriodRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
+import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Activity;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Period;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.StartDates;
@@ -94,6 +97,8 @@ public class SeasonCommandService {
     private final MemberRepository memberRepository;
     private final MemberEnrollmentRepository enrollmentRepository;
     private final AttendanceSessionRepository sessionRepository;
+    private final AttendanceSubmissionRepository submissionRepository;
+    private final SubmissionItemRepository submissionItemRepository;
     private final ActivityGroupRepository groupRepository;
     private final AdminGroupLeaderRepository groupLeaderRepository;
     private final GroupMembershipRepository membershipRepository;
@@ -351,8 +356,9 @@ public class SeasonCommandService {
     }
 
     /**
-     * 기간 날짜를 고치고 주차를 맞춘다. 없어지는 주차를 출석부가 가리키면 409 {@code SEASON_WEEK_IN_USE}다.
-     * 출석부를 만드는 쪽은 반기를 먼저 공유 잠금하므로, 반기를 배타 잠금한 지금은 일반 읽기로 참조를 본다.
+     * 기간 날짜를 고치고 주차를 맞춘다. 없어지는 주차를 출석부나 제출이 가리키면 409 {@code SEASON_WEEK_IN_USE}, 승인 대기
+     * 제출의 진행일이 새 범위를 벗어나면 409 {@code SEASON_SCHEDULE_OUT_OF_RANGE}다. 출석부와 제출을 만드는 쪽은 반기를
+     * 먼저 공유 잠금하므로, 반기를 배타 잠금한 지금은 일반 읽기로 참조를 본다.
      * 남는 주차는 번호를 임시값으로 옮긴 뒤 새 번호를 매겨 {@code week_no} UNIQUE 충돌을 피한다.
      */
     private void applyWeeks(Long seasonId, StoredSeasonSchedule stored, List<Period> periods, List<Week> weeks) {
@@ -363,15 +369,18 @@ public class SeasonCommandService {
         Set<WeekKey> targetKeys = weeks.stream().map(WeekKey::of).collect(Collectors.toSet());
         List<SeasonWeek> removed = existing.entrySet().stream()
                 .filter(e -> !targetKeys.contains(e.getKey())).map(Map.Entry::getValue).toList();
+        List<Long> removedIds = removed.stream().map(SeasonWeek::getId).toList();
+        if (!removed.isEmpty() && (sessionRepository.existsByWeekIdIn(removedIds)
+                || submissionRepository.existsByWeekIdIn(removedIds))) {
+            throw new CustomException(ErrorCode.SEASON_WEEK_IN_USE);
+        }
+        checkPendingDatesInRange(seasonId, stored, periods, weeks);
         if (!removed.isEmpty()) {
-            if (sessionRepository.existsByWeekIdIn(removed.stream().map(SeasonWeek::getId).toList())) {
-                throw new CustomException(ErrorCode.SEASON_WEEK_IN_USE);
-            }
             try {
                 weekRepository.deleteAll(removed);
                 weekRepository.flush();
             } catch (DataIntegrityViolationException e) {
-                // fk_attendance_session_week가 최종 방어선이다.
+                // fk_attendance_session_week와 fk_submission_week가 최종 방어선이다.
                 throw new CustomException(ErrorCode.SEASON_WEEK_IN_USE);
             }
         }
@@ -395,6 +404,28 @@ public class SeasonCommandService {
             }
         }
         weekRepository.flush();
+    }
+
+    /**
+     * 승인 대기 제출 항목의 진행일은 새 주차와 그 그룹의 새 기간 안에 있어야 한다. 진행일은 일반 스터디 항목에만 있다.
+     * BASE 진행일은 보지 않는다(출결 담당 결정 2026-12-20). 스터디 확정 회차는 회차 테이블이 생기는 출결-06(#284)에서 더한다.
+     */
+    private void checkPendingDatesInRange(Long seasonId, StoredSeasonSchedule stored, List<Period> periods,
+                                          List<Week> weeks) {
+        Map<SeasonPeriod.Type, Period> newPeriods = periods.stream()
+                .collect(Collectors.toMap(Period::type, Function.identity()));
+        for (SubmissionItemRepository.HeldDate held : submissionItemRepository.findHeldDates(seasonId,
+                AttendanceSubmission.Status.PENDING)) {
+            LocalDate date = held.getHeldOn();
+            boolean inWeek = weeks.stream().anyMatch(w -> w.contains(date));
+            SeasonPeriod groupPeriod = stored.periodById().get(held.getSeasonPeriodId());
+            Period period = groupPeriod == null ? null : newPeriods.get(groupPeriod.getPeriodType());
+            boolean inPeriod = period == null
+                    || !date.isBefore(period.startDate()) && !date.isAfter(period.endDate());
+            if (!inWeek || !inPeriod) {
+                throw new CustomException(ErrorCode.SEASON_SCHEDULE_OUT_OF_RANGE);
+            }
+        }
     }
 
     /** 세 부문을 통째로 바꾼다. 부문별 행이 이미 있으므로 요일만 고친다. */
@@ -455,19 +486,19 @@ public class SeasonCommandService {
      * 읽기가 보지 못하고 지우지 못한 행 때문에 FK 위반으로 끝난다. READ COMMITTED에서는 잠근 뒤의 읽기가 최신 커밋을
      * 보고, 갭 잠금도 걸지 않는다. 반기 행의 배타 잠금은 커밋까지 유지된다.
      *
-     * <p>반기에 쓰는 경로(명단·그룹·그룹장·출석부·출결 기록 쓰기, 설정 수정·휴강 변경·활성화)는 모두 반기 행을 먼저
+     * <p>반기에 쓰는 경로(명단·그룹·그룹장·출석부·출결 기록·제출 쓰기, 설정 수정·휴강 변경·활성화)는 모두 반기 행을 먼저
      * 잠근다. 그래서 배타 잠금을 얻은 뒤에는 이 반기에 커밋되지 않은 딸린 행이 없고 새로 생기지도 않으며, FK 자식부터
      * (전역 잠금 순서의 역순으로) 지워도 순환 대기가 없다. 알려진 대기: 행을 지울 때 FK 검사가 자식 표 인덱스(명단·기간·
      * 주차·BASE 요일·그룹·그룹 구성원·출석부·출결 기록·그룹장)를 잠금 읽기해, 같은 인덱스 범위에 넣는 다른 반기의 쓰기(확정, 명단
      * 추가, 출석부·기록 저장 등)가 이 삭제가 커밋할 때까지 기다릴 수 있다(교착 아님).
      *
-     * <p>아직 없는 표(행사, 출결 제출)는 지우지 않는다. 방어 검사가 놓친 참조가 남으면 FK 위반을 409
+     * <p>출석부나 리더 제출이 하나라도 있으면 지우지 않는다. 아직 없는 표(행사)는 보지 않는다. 방어 검사가 놓친 참조가 남으면 FK 위반을 409
      * {@code SEASON_NOT_DELETABLE}로 바꾸고 모두 롤백한다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(Long seasonId) {
         seasonWriteGuard.lockDraftForDelete(seasonId);
-        if (sessionRepository.existsByActivitySeasonId(seasonId)) {
+        if (sessionRepository.existsByActivitySeasonId(seasonId) || submissionRepository.existsBySeasonId(seasonId)) {
             throw new CustomException(ErrorCode.SEASON_NOT_DELETABLE);
         }
         try {

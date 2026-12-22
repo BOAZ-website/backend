@@ -4,12 +4,14 @@ import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.MembershipOwner;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
+import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.domain.member.repository.MemberRepository;
 import com.boaz.backend.global.common.enums.Track;
@@ -42,10 +44,13 @@ public class GroupMembershipService {
     static final String OTHER_GROUP_MESSAGE = "%s 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.";
     static final String THIS_GROUP_MESSAGE = "%s 회원은 이미 이 그룹의 구성원입니다.";
 
+    static final String IN_PENDING_SUBMISSION = "승인 대기 중인 제출에 포함된 회원입니다. 먼저 검토해 주세요.";
+
     private final GroupWriteGuard groupWriteGuard;
     private final MemberRepository memberRepository;
     private final MemberEnrollmentRepository enrollmentRepository;
     private final GroupMembershipRepository membershipRepository;
+    private final SubmissionItemRepository submissionItemRepository;
     private final AdminGroupLeaderRepository leaderRepository;
     private final GroupAssembler groupAssembler;
 
@@ -100,7 +105,8 @@ public class GroupMembershipService {
 
     /**
      * ATT-30. 한 명을 해제하고 version을 1 올린다. 이 그룹 구성원이 아니면 400이다. 스터디 구성원이 2명 미만이 돼도
-     * 막지 않는다. 승인 대기 제출 검사는 제출 표가 생기는 출결-05에서 더한다.
+     * 막지 않는다. 이 그룹의 승인 대기 제출에 들어 있는 회원은 409 {@code GROUP_HAS_PENDING_SUBMISSIONS}로 거부한다.
+     * 해제하면 승인할 때의 구성원 검사가 깨진다. 제출을 쓰는 쪽도 그룹을 먼저 배타 잠금하므로 일반 읽기로 본다.
      *
      * <p>현재 그룹장은 409 {@code GROUP_LEADER_NOT_REMOVABLE}로 거부한다. 그룹장은 구성원 중에서 고르므로, 빼려면 그룹장을
      * 먼저 바꾼다(출결 담당 결정 2026-12-19). 그룹장을 바꾸는 쓰기(ATT-28·31)는 모두 이 그룹 행을 배타 잠금하므로, 그룹 잠금
@@ -119,6 +125,10 @@ public class GroupMembershipService {
         if (leaderRepository.findCurrentLeaderNames(List.of(groupId)).stream()
                 .anyMatch(leader -> leader.getEnrollmentId().equals(request.getEnrollmentId()))) {
             throw new CustomException(ErrorCode.GROUP_LEADER_NOT_REMOVABLE);
+        }
+        if (submissionItemRepository.existsInGroup(groupId, request.getEnrollmentId(),
+                AttendanceSubmission.Status.PENDING)) {
+            throw CustomException.withMessage(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS, IN_PENDING_SUBMISSION);
         }
         enrollmentRepository.lockForShareByIdIn(List.of(request.getEnrollmentId()));
         if (membershipRepository.deleteMember(groupId, request.getEnrollmentId()) == 0) {

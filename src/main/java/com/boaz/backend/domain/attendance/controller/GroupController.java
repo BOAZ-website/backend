@@ -88,7 +88,7 @@ public class GroupController {
     }
 
     @Operation(summary = "그룹 수정 (ATT-27)",
-            description = "이름·부문(ADV 팀·멘멘)만 바꾼다. 생략한 필드는 유지하고 null은 400. 그룹 출석부에 공식 출결이 있으면 "
+            description = "이름·부문(ADV 팀·멘멘)만 바꾼다. 생략한 필드는 유지하고 null은 400. 제출이나 공식 출결이 있으면 "
                     + "부문을 바꿀 수 없다(409 GROUP_IN_USE). 응답은 수정 뒤 상세와 새 version이다.")
     @PreAuthorize(GROUP_WRITE)
     @PatchMapping("/groups/{groupId}")
@@ -100,8 +100,8 @@ public class GroupController {
     }
 
     @Operation(summary = "그룹 삭제 (ATT-28)",
-            description = "삭제 표시하고 현재 그룹장을 해임한다. 그룹 출석부에 공식 출결이 있으면 409 GROUP_IN_USE. "
-                    + "version은 본문으로 받는다. 성공하면 data는 null이다.")
+            description = "삭제 표시하고 현재 그룹장을 해임한다. 승인 대기 제출이 있으면 409 GROUP_HAS_PENDING_SUBMISSIONS, "
+                    + "승인한 제출이나 공식 출결이 있으면 409 GROUP_IN_USE. version은 본문으로 받는다. 성공하면 data는 null이다.")
     @PreAuthorize(GROUP_WRITE)
     @DeleteMapping("/groups/{groupId}")
     public ResponseEntity<ApiResponse<Void>> deleteGroup(
@@ -127,8 +127,9 @@ public class GroupController {
     }
 
     @Operation(summary = "그룹 구성원 해제 (ATT-30)",
-            description = "한 명을 해제하고 version을 1 올린다. 이 그룹 구성원이 아니면 400. enrollment_id·version은 본문으로 "
-                    + "받는다. 응답은 해제 뒤 구성원 목록과 새 version이다.")
+            description = "한 명을 해제하고 version을 1 올린다. 이 그룹 구성원이 아니면 400. 이 그룹의 승인 대기 제출에 들어 있는 "
+                    + "회원은 409 GROUP_HAS_PENDING_SUBMISSIONS. enrollment_id·version은 본문으로 받는다. 응답은 해제 뒤 구성원 "
+                    + "목록과 새 version이다.")
     @PreAuthorize(GROUP_WRITE)
     @DeleteMapping("/groups/{groupId}/memberships")
     public ResponseEntity<ApiResponse<GroupMembershipResponse>> releaseMember(

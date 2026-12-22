@@ -4,11 +4,13 @@ import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
@@ -58,6 +60,7 @@ public class GroupCommandService {
     private final ActivityGroupRepository groupRepository;
     private final GroupMembershipRepository membershipRepository;
     private final AttendanceRecordRepository recordRepository;
+    private final AttendanceSubmissionRepository submissionRepository;
     private final GroupWriteGuard groupWriteGuard;
     private final GroupLeaderService groupLeaderService;
     private final GroupMembershipService membershipService;
@@ -121,7 +124,7 @@ public class GroupCommandService {
     }
 
     /**
-     * ATT-27. 이름·부문만 바꾼다. 생략한 필드는 유지하고, 부문은 그룹 출석부에 공식 출결이 없을 때만 바꾼다. 응답은 수정 뒤
+     * ATT-27. 이름·부문만 바꾼다. 생략한 필드는 유지하고, 부문은 제출과 그룹 출석부의 공식 출결이 모두 없을 때만 바꾼다. 응답은 수정 뒤
      * 상세와 새 version이다. 바뀐 값이 없어도 version은 1 오른다. READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -137,7 +140,8 @@ public class GroupCommandService {
         }
         String name = valueOr(request.getName(), group.getName());
         Track track = valueOr(request.getTrack(), group.getTrack());
-        if (track != group.getTrack() && !recordRepository.lockAnyByGroupForShare(groupId).isEmpty()) {
+        if (track != group.getTrack() && (submissionRepository.existsByGroupId(groupId)
+                || !recordRepository.lockAnyByGroupForShare(groupId).isEmpty())) {
             throw new CustomException(ErrorCode.GROUP_IN_USE);
         }
         if (Objects.equals(name, group.getName()) && track == group.getTrack()) {
@@ -158,14 +162,18 @@ public class GroupCommandService {
     }
 
     /**
-     * ATT-28. 삭제 표시하고 현재 그룹장을 해임한다. 그룹 출석부에 공식 출결이 있으면 거부한다. 소속 행은 남기고, 그룹 기준
-     * 조회가 모두 {@code deleted_at IS NULL}을 붙여 뺀다. 승인 대기 제출 검사는 제출 표가 생기는 출결-05에서 더한다.
-     * READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
+     * ATT-28. 삭제 표시하고 현재 그룹장을 해임한다. 승인 대기 제출이 있으면 409 {@code GROUP_HAS_PENDING_SUBMISSIONS}, 승인한
+     * 제출이나 그룹 출석부의 공식 출결이 있으면 409 {@code GROUP_IN_USE}다. 소속 행은 남기고, 그룹 기준 조회가 모두
+     * {@code deleted_at IS NULL}을 붙여 뺀다. READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(Long groupId, Long version) {
         ActivityGroup group = groupWriteGuard.lock(groupId, version);
-        if (!recordRepository.lockAnyByGroupForShare(groupId).isEmpty()) {
+        if (submissionRepository.existsByGroupIdAndStatus(groupId, AttendanceSubmission.Status.PENDING)) {
+            throw new CustomException(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS);
+        }
+        if (submissionRepository.existsByGroupIdAndStatus(groupId, AttendanceSubmission.Status.CONFIRMED)
+                || !recordRepository.lockAnyByGroupForShare(groupId).isEmpty()) {
             throw CustomException.withMessage(ErrorCode.GROUP_IN_USE, IN_USE_ON_DELETE);
         }
         group.markDeleted(LocalDateTime.now(clock));

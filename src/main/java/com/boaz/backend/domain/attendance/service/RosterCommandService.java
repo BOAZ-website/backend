@@ -14,6 +14,7 @@ import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentState;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.RosterRow;
+import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.domain.member.repository.MemberRepository;
 import com.boaz.backend.global.common.enums.Track;
@@ -44,7 +45,7 @@ import java.util.stream.Collectors;
  * 반기 명단 쓰기(ATT-19 추가, ATT-21 수정, ATT-22 취소).
  *
  * <p><b>잠금 순서.</b> {@link SeasonWriteGuard}의 전역 순서를 따른다: 반기({@code FOR SHARE}) → 회원({@code FOR SHARE},
- * id 오름차순) → 반기 등록({@code FOR UPDATE}, 등록 id 오름차순) → 출결 기록·그룹장 이력 확인({@code FOR SHARE}).
+ * id 오름차순) → 반기 등록({@code FOR UPDATE}, 등록 id 오름차순) → 출결 기록·제출 항목·그룹장 이력 확인({@code FOR SHARE}).
  * 재참여도 등록 id 오름차순으로 잠근다. 출결 기록 쓰기가 등록을 id 오름차순 {@code FOR SHARE}로 잠그므로, 회원 id
  * 순서로 잠그면 두 요청이 서로의 잠금을 기다리는 교착 상태가 된다.
  *
@@ -62,8 +63,11 @@ import java.util.stream.Collectors;
  * <p><b>그룹 소속.</b> 수정은 ADV 팀·멘멘 소속이 있으면 그 소속과 맞지 않게 바꾸지 못하고(409), 취소는 소속을 함께
  * 지운다. 소속을 넣거나 지우는 그룹 쓰기(ATT-26·29·30)도 등록 행을 먼저 잠그므로 등록 잠금으로 줄 선다.
  *
- * <p><b>아직 하지 않는 검사.</b> 제출 항목(submission_item)·행사 참여(event_participation) 테이블이 없어, 제출에 따른
- * 제한과 취소 때 행사 참여를 함께 정리하는 일은 테이블이 생기면 더한다.
+ * <p><b>출결과 제출.</b> 출결 기록이나 제출 항목이 있으면 구분을 바꾸거나 취소하지 못한다. 병행 부문은 그 부문의 기록이나
+ * 제출 항목이 있을 때만 바꾸거나 지우지 못한다. 병행을 지워 감점을 피하는 일을 막기 위해서다(출결 담당 결정 2026-12-22).
+ *
+ * <p><b>아직 하지 않는 일.</b> 행사 참여(event_participation) 테이블이 없어, 취소 때 행사 참여를 함께 정리하는 일은 테이블이
+ * 생기면 더한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -79,6 +83,7 @@ public class RosterCommandService {
     private final MemberRepository memberRepository;
     private final MemberEnrollmentRepository enrollmentRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
+    private final SubmissionItemRepository submissionItemRepository;
     private final AdminGroupLeaderRepository adminGroupLeaderRepository;
     private final GroupMembershipRepository membershipRepository;
     private final RosterAssembler rosterAssembler;
@@ -167,8 +172,11 @@ public class RosterCommandService {
         String note = valueOr(request.getNote(), enrollment.getNote());
         checkParallelTrack(role, parallelTrack, member);
 
-        if (role != enrollment.getSeasonRole()
-                && !attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
+        if (role != enrollment.getSeasonRole() && hasAttendance(enrollmentId)) {
+            throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
+        }
+        if (enrollment.getParallelTrack() != null && parallelTrack != enrollment.getParallelTrack()
+                && hasAttendanceIn(enrollmentId, enrollment.getParallelTrack())) {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
         }
         if (role != enrollment.getSeasonRole() && role != SeasonRole.ADV
@@ -196,7 +204,7 @@ public class RosterCommandService {
         seasonWriteGuard.lockForWrite(key.getActivitySeasonId());
         MemberEnrollment enrollment = lockLive(enrollmentId, version);
 
-        if (!attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
+        if (hasAttendance(enrollmentId)) {
             throw CustomException.withMessage(ErrorCode.ENROLLMENT_IN_USE, IN_USE_ON_CANCEL);
         }
         // 소속은 배정일 뿐이라 막지 않고 함께 지운다. 그룹장 이력 확인(잠금 읽기)보다 먼저 지운다. 인덱스로 지우면 다른
@@ -209,6 +217,18 @@ public class RosterCommandService {
         }
         enrollment.cancel(LocalDateTime.now(clock));
         enrollmentRepository.flush();
+    }
+
+    /** 등록에 출결 기록이나 제출 항목이 있는지. 등록 행을 배타 잠금한 뒤 부른다. */
+    private boolean hasAttendance(Long enrollmentId) {
+        return !attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()
+                || !submissionItemRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty();
+    }
+
+    /** 등록에 그 부문의 출결 기록이나 제출 항목이 있는지. 등록 행을 배타 잠금한 뒤 READ COMMITTED로 부른다. */
+    private boolean hasAttendanceIn(Long enrollmentId, Track track) {
+        return !attendanceRecordRepository.lockAnyByEnrollmentAndTrackForShare(enrollmentId, track.name()).isEmpty()
+                || !submissionItemRepository.lockAnyByEnrollmentAndTrackForShare(enrollmentId, track.name()).isEmpty();
     }
 
     private boolean belongsTo(Long enrollmentId, ActivityGroup.Kind kind) {

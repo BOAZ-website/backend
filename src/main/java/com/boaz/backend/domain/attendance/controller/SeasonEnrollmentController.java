@@ -82,8 +82,9 @@ public class SeasonEnrollmentController {
     }
 
     @Operation(summary = "반기 등록 수정 (ATT-21)",
-            description = "생략한 필드는 유지한다. parallel_track·note에 null을 보내면 지운다. 출결 기록이 있으면 "
-                    + "season_role을 바꿀 수 없다(ENROLLMENT_IN_USE).")
+            description = "생략한 필드는 유지한다. parallel_track·note에 null을 보내면 지운다. 출결 기록이나 제출 "
+                    + "항목이 있으면 season_role을, 병행 부문의 출결 기록이나 제출 항목이 있으면 parallel_track을 바꿀 수 없다"
+                    + "(409 ENROLLMENT_IN_USE).")
     @PreAuthorize(ROSTER_WRITE)
     @PatchMapping("/enrollments/{enrollmentId}")
     public ResponseEntity<ApiResponse<RosterResponse.Enrollment>> updateEnrollment(
@@ -94,7 +95,7 @@ public class SeasonEnrollmentController {
     }
 
     @Operation(summary = "반기 등록 취소 (ATT-22)",
-            description = "행은 지우지 않고 취소 표시만 한다. 출결 기록이나 그룹장 이력(현재·과거)이 있으면 취소할 수 없다.")
+            description = "행은 지우지 않고 취소 표시만 한다. 출결 기록, 제출 항목, 그룹장 이력(현재·과거)이 있으면 취소할 수 없다.")
     @PreAuthorize(ROSTER_WRITE)
     @DeleteMapping("/enrollments/{enrollmentId}")
     public ResponseEntity<ApiResponse<Void>> cancelEnrollment(

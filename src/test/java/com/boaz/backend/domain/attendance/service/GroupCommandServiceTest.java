@@ -12,6 +12,7 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup.StudyKind;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
@@ -764,6 +765,23 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertError(() -> service.update(third.getId(),
                     GroupCommandServiceTest.update(0L, Map.of("name", "1팀"))), ErrorCode.DUPLICATE_GROUP_NAME);
         }
+
+        @Test
+        @DisplayName("TC-018 [예외] 공식 출결 없이 제출만 있어도(승인 대기·승인) 부문 변경은 409 GROUP_IN_USE, 이름 변경은 허용")
+        void trackInUseBySubmission() {
+            MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
+            for (AttendanceSubmission.Status status : AttendanceSubmission.Status.values()) {
+                ActivityGroup adv = fx.advTeam(season, "ADV " + status);
+                fx.assignLeader(adv, leader);
+                fx.advSubmission(adv, schedule.week(1), status, leader);
+
+                assertError(() -> service.update(adv.getId(),
+                        GroupCommandServiceTest.update(0L, Map.of("track", Track.ANALYSIS))), ErrorCode.GROUP_IN_USE);
+                assertThat(service.update(adv.getId(),
+                        GroupCommandServiceTest.update(0L, Map.of("name", "새 " + status))).name())
+                        .isEqualTo("새 " + status);
+            }
+        }
     }
 
     @Nested
@@ -887,6 +905,29 @@ class GroupCommandServiceTest extends TestcontainersBase {
             // 반기 삭제(ATT-83)가 먼저 커밋한 경우: 반기 잠금 읽기가 반기를 찾지 못한다.
             doThrow(new CustomException(ErrorCode.SEASON_NOT_FOUND)).when(seasonWriteGuard).lockForWrite(season.getId());
             assertError(() -> service.delete(other.getId(), 0L), ErrorCode.GROUP_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-018 [예외] 승인 대기 제출이 있으면 409 GROUP_HAS_PENDING_SUBMISSIONS(공식 출결 GROUP_IN_USE보다 먼저), 승인한 "
+                + "제출만 있으면 409 GROUP_IN_USE. 그룹은 그대로다")
+        void submissions() {
+            ActivityGroup pending = advWithLeader("ADV 1팀");
+            officialRecord(pending, leader);
+            fx.advSubmission(pending, schedule.week(2), AttendanceSubmission.Status.PENDING, leader);
+            ActivityGroup confirmed = advWithLeader("ADV 2팀");
+            fx.advSubmission(confirmed, schedule.week(2), AttendanceSubmission.Status.CONFIRMED, leader);
+
+            assertThatThrownBy(() -> service.delete(pending.getId(), 0L))
+                    .isInstanceOf(CustomException.class)
+                    .satisfies(e -> {
+                        assertThat(((CustomException) e).getErrorCode())
+                                .isEqualTo(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS);
+                        assertThat(e.getMessage())
+                                .isEqualTo(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS.getMessage());
+                    });
+            assertError(() -> service.delete(confirmed.getId(), 0L), ErrorCode.GROUP_IN_USE);
+            assertThat(reload(pending).getDeletedAt()).isNull();
+            assertThat(reload(confirmed).getDeletedAt()).isNull();
         }
     }
 }

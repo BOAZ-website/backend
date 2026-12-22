@@ -15,6 +15,7 @@ import com.boaz.backend.domain.attendance.dto.response.SeasonPreviewResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.ScoreRule;
@@ -620,6 +621,61 @@ class SeasonCommandServiceTest extends TestcontainersBase {
                     ErrorCode.SCORE_RULE_SET_NOT_FOUND);
             assertThat(reload(seasonId).getScoreRuleSetId()).isEqualTo(current);
         }
+
+        @Test
+        @DisplayName("TC-012 [예외] 없어지는 주차를 출석부 없이 제출만 가리켜도 SEASON_WEEK_IN_USE. 주차는 그대로다")
+        void weekInUseBySubmission() {
+            SeasonWeek first = weeksOf(seasonId).get(0);
+            ActivityGroup team = fx.advTeam(em.find(ActivitySeason.class, seasonId), "ADV 1팀");
+            fx.advSubmission(team, first, AttendanceSubmission.Status.CONFIRMED);
+
+            assertError(() -> service.update(seasonId, update(body("periods", List.of(
+                            period("VACATION", "2026-07-13", "2026-08-23")),
+                            "base_start_on", "2026-07-16", "adv_start_on", "2026-07-16"))),
+                    ErrorCode.SEASON_WEEK_IN_USE);
+            assertThat(weeksOf(seasonId)).hasSize(22);
+        }
+
+        @Test
+        @DisplayName("TC-013 [예외] 승인 대기 제출의 진행일이 새 학기 기간을 벗어나면 SEASON_SCHEDULE_OUT_OF_RANGE. 새 종료일 당일이면 "
+                + "된다. 승인한 제출은 이 검사로 막지 않는다")
+        void pendingHeldOnOutOfRange() {
+            ActivityGroup study = fx.generalStudy(periodOf(SeasonPeriod.Type.SEMESTER), "학기 스터디");
+            SeasonWeek week = weeksOf(seasonId).get(7);
+            MemberEnrollment member = fx.enroll(fx.member("김민수"), em.find(ActivitySeason.class, seasonId));
+            fx.studySubmission(study, week, 1, LocalDate.of(2026, 12, 10), AttendanceSubmission.Status.CONFIRMED,
+                    member);
+            fx.studySubmission(study, week, 2, LocalDate.of(2026, 12, 6), AttendanceSubmission.Status.PENDING, member);
+            Map<String, Object> shorten = body("periods", List.of(period("SEMESTER", "2026-08-31", "2026-12-06")));
+
+            service.update(seasonId, update(shorten));
+            em.flush();
+            em.clear();
+            assertThat(weeksOf(seasonId)).hasSize(21);
+
+            assertError(() -> service.update(seasonId,
+                            update(body("periods", List.of(period("SEMESTER", "2026-08-31", "2026-11-29"))))),
+                    ErrorCode.SEASON_SCHEDULE_OUT_OF_RANGE);
+            assertThat(weeksOf(seasonId)).hasSize(21);
+        }
+
+        @Test
+        @DisplayName("TC-014 [예외] 승인 대기 제출의 진행일이 공통 주차 안이어도 그 그룹의 기간 밖이면 SEASON_SCHEDULE_OUT_OF_RANGE")
+        void pendingHeldOnOutOfGroupPeriod() {
+            ActivityGroup study = fx.generalStudy(periodOf(SeasonPeriod.Type.VACATION), "방학 스터디");
+            MemberEnrollment member = fx.enroll(fx.member("김민수"), em.find(ActivitySeason.class, seasonId));
+            fx.studySubmission(study, weeksOf(seasonId).get(6), 1, LocalDate.of(2026, 9, 2),
+                    AttendanceSubmission.Status.PENDING, member);
+
+            assertError(() -> service.update(seasonId,
+                            update(body("periods", List.of(period("SEMESTER", "2026-08-31", "2026-12-06"))))),
+                    ErrorCode.SEASON_SCHEDULE_OUT_OF_RANGE);
+        }
+
+        private SeasonPeriod periodOf(SeasonPeriod.Type type) {
+            return rowsOf(SeasonPeriod.class, "activitySeasonId", seasonId).stream()
+                    .filter(p -> p.getPeriodType() == type).findFirst().orElseThrow();
+        }
     }
 
     // ── ATT-05 ──────────────────────────────────────────────────────
@@ -870,6 +926,20 @@ class SeasonCommandServiceTest extends TestcontainersBase {
             assertThat(count(memberships, seasonId)).isZero();
             assertThat(rowCounts(seasonId)).allSatisfy((table, rows) -> assertThat(rows).as(table).isZero());
             assertThat(count(memberships, otherId)).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("TC-015 [예외] 출석부 없이 리더 제출만 있는 DRAFT 반기 → SEASON_NOT_DELETABLE. 반기와 딸린 행은 그대로다")
+        void submissionExists() {
+            Long seasonId = draftWithChildren();
+            ActivityGroup team = rowsOf(ActivityGroup.class, "activitySeasonId", seasonId).stream()
+                    .filter(g -> g.getGroupType() == ActivityGroup.GroupType.ADV_TEAM).findFirst().orElseThrow();
+            fx.advSubmission(team, weeksOf(seasonId).get(0), AttendanceSubmission.Status.PENDING);
+            Map<String, Long> before = rowCounts(seasonId);
+
+            assertError(() -> service.delete(seasonId), ErrorCode.SEASON_NOT_DELETABLE);
+
+            assertThat(rowCounts(seasonId)).isEqualTo(before);
         }
     }
 }

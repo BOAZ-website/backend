@@ -7,6 +7,7 @@ import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
@@ -32,6 +33,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -430,6 +432,30 @@ class GroupMembershipServiceTest extends TestcontainersBase {
             assertThat(response.version()).isEqualTo(2L);
             assertThat(studyResponse.members()).extracting(GroupDetailResponse.Member::enrollmentId)
                     .containsExactly(next.getId());
+        }
+
+        @Test
+        @DisplayName("TC-014 [예외] 이 그룹의 승인 대기 제출에 든 회원 → 409 GROUP_HAS_PENDING_SUBMISSIONS(회원 문구). 소속은 그대로다. "
+                + "제출에 없는 회원, 승인한 제출이나 다른 그룹의 제출에만 든 회원은 해제한다")
+        void inPendingSubmission() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup other = fx.advTeam(season, "ADV 2팀");
+            MemberEnrollment submitted = enroll("박지훈", 27, Track.ENGINEERING);
+            MemberEnrollment confirmed = enroll("이서연", 27, Track.ENGINEERING);
+            MemberEnrollment elsewhere = enroll("정하늘", 27, Track.ENGINEERING);
+            for (MemberEnrollment member : List.of(submitted, confirmed, elsewhere)) {
+                fx.addMember(adv, member);
+            }
+            fx.advSubmission(adv, schedule.week(1), AttendanceSubmission.Status.PENDING, submitted);
+            fx.advSubmission(adv, schedule.week(2), AttendanceSubmission.Status.CONFIRMED, confirmed);
+            fx.advSubmission(other, schedule.week(1), AttendanceSubmission.Status.PENDING, elsewhere);
+
+            assertError(() -> service.release(adv.getId(), request(submitted.getId(), 0L)),
+                    ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS, "승인 대기 중인 제출에 포함된 회원입니다. 먼저 검토해 주세요.");
+            service.release(adv.getId(), request(confirmed.getId(), 0L));
+            GroupMembershipResponse response = service.release(adv.getId(), request(elsewhere.getId(), 1L));
+
+            assertThat(response.memberCount()).isEqualTo(1);
         }
     }
 }

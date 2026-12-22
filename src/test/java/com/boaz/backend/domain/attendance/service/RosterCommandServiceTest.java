@@ -8,9 +8,12 @@ import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
@@ -488,6 +491,73 @@ class RosterCommandServiceTest extends TestcontainersBase {
             assertThat(service.updateEnrollment(enrollment.getId(), request).parallelTrack())
                     .isEqualTo(Track.VISUALIZATION);
         }
+
+        private EnrollmentUpdateRequest parallel(Track track) {
+            EnrollmentUpdateRequest request = update(0);
+            ReflectionTestUtils.setField(request, "parallelTrack", JsonNullable.of(track));
+            return request;
+        }
+
+        @Test
+        @DisplayName("TC-018 [예외] 출결 기록 없이 제출 항목만 있어도 구분 변경 → 409 ENROLLMENT_IN_USE(제출 상태와 관계없음)")
+        void inUseBySubmission() {
+            SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+            fx.advSubmission(fx.advTeam(season, "ADV 1팀"), week, AttendanceSubmission.Status.CONFIRMED, enrollment);
+
+            assertThat(errorOf(role(SeasonRole.ADV))).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        }
+
+        @Test
+        @DisplayName("TC-019 [예외] 병행 부문의 출결 기록이 있으면 병행 부문을 바꾸거나 지울 수 없다 → 409 ENROLLMENT_IN_USE. 같은 "
+                + "값을 보내는 수정은 되고, 본래 부문 기록만 있으면 지울 수 있다")
+        void parallelTrackInUse() {
+            SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+            baseRecord(week, Track.ANALYSIS, enrollment);
+            MemberEnrollment other = fx.enroll(member("최유진", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.BASE, Track.ENGINEERING);
+            baseRecord(week, Track.ENGINEERING, other);
+
+            assertThatThrownBy(() -> service.updateEnrollment(other.getId(), parallel(null)))
+                    .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            assertThatThrownBy(() -> service.updateEnrollment(other.getId(), parallel(Track.VISUALIZATION)))
+                    .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            assertThat(service.updateEnrollment(other.getId(), parallel(Track.ENGINEERING)).parallelTrack())
+                    .isEqualTo(Track.ENGINEERING);
+            assertThat(service.updateEnrollment(enrollment.getId(), parallel(null)).parallelTrack()).isNull();
+        }
+
+        @Test
+        @DisplayName("TC-020 [예외] 병행 부문 팀의 ADV 기록이나 제출 항목이 있어도 병행 부문을 지울 수 없다 → 409 ENROLLMENT_IN_USE. "
+                + "본래 부문 팀의 것만 있으면 지울 수 있다")
+        void parallelTrackInUseByAdvTeam() {
+            SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+            ActivityGroup own = fx.advTeam(season, "ADV 1팀", Track.ANALYSIS);
+            ActivityGroup parallelTeam = fx.advTeam(season, "ADV 1팀", Track.ENGINEERING);
+            MemberEnrollment recorded = fx.enroll(member("최유진", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, Track.ENGINEERING);
+            MemberEnrollment submitted = fx.enroll(member("정하늘", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, Track.ENGINEERING);
+            fx.advRecord(own, week, enrollment, AttendanceRecord.Status.PRESENT);
+            fx.advSubmission(own, week, AttendanceSubmission.Status.PENDING, enrollment);
+            fx.advRecord(parallelTeam, week, recorded, AttendanceRecord.Status.PRESENT);
+            fx.advSubmission(parallelTeam, week, AttendanceSubmission.Status.PENDING, submitted);
+
+            for (MemberEnrollment blocked : List.of(recorded, submitted)) {
+                assertThatThrownBy(() -> service.updateEnrollment(blocked.getId(), parallel(null)))
+                        .extracting(e -> ((CustomException) e).getErrorCode())
+                        .isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            }
+            assertThat(service.updateEnrollment(enrollment.getId(), parallel(null)).parallelTrack()).isNull();
+        }
+
+        private void baseRecord(SeasonWeek week, Track track, MemberEnrollment target) {
+            AttendanceSession session = em.persistFlushFind(
+                    AttendanceSession.base(season.getId(), week.getId(), track, week.getStartDate()));
+            em.persistFlushFind(AttendanceRecord.builder()
+                    .sessionId(session.getId()).enrollmentId(target.getId())
+                    .status(AttendanceRecord.Status.PRESENT).source(AttendanceRecord.Source.DIRECT)
+                    .build());
+        }
     }
 
     @Nested
@@ -619,6 +689,19 @@ class RosterCommandServiceTest extends TestcontainersBase {
 
             assertThat(response.enrollments().get(0).enrollment().enrollmentId()).isEqualTo(enrollment.getId());
             assertThat(response.enrollments().get(0).isRejoined()).isTrue();
+        }
+
+        @Test
+        @DisplayName("TC-017 [예외] 출결 기록 없이 제출 항목만 있어도 취소 → 409 ENROLLMENT_IN_USE. 등록은 그대로다")
+        void inUseBySubmission() {
+            MemberEnrollment target = fx.enroll(member("정하늘", Track.ENGINEERING, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, null);
+            SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+            fx.advSubmission(fx.advTeam(season, "ADV 1팀"), week, AttendanceSubmission.Status.PENDING, target);
+
+            assertThatThrownBy(() -> service.cancelEnrollment(target.getId(), 0L))
+                    .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            assertThat(reload(target.getId()).getDeletedAt()).isNull();
         }
     }
 }

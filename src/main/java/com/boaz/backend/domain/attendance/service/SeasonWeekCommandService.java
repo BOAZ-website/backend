@@ -1,10 +1,12 @@
 package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.dto.response.WeekVoidResponse;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonPeriodRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
 import com.boaz.backend.global.exception.CustomException;
@@ -31,14 +33,15 @@ public class SeasonWeekCommandService {
     private final SeasonPeriodRepository periodRepository;
     private final AttendanceSessionRepository sessionRepository;
     private final AttendanceRecordRepository recordRepository;
+    private final AttendanceSubmissionRepository submissionRepository;
     private final SeasonWriteGuard seasonWriteGuard;
 
     /**
      * 목표 상태로 바꾼다. 이미 같은 상태면 바꾸지 않고 {@code changed=false}로 돌려준다. {@code dryRun}이면 같은 검사를 하고
      * 저장하지 않는다. 휴강 한도는 반기 전체 2주이고, 해제는 한도와 관계없다.
      *
-     * <p>멘멘 회차 사용 중 검사(409 {@code SEASON_WEEK_IN_USE})와 제출·스터디 회차 영향 건수는 해당 테이블이 아직 없어
-     * 하지 않고 0으로 준다.
+     * <p>제출은 상태와 관계없이 그대로 둔다. 멘멘 회차 사용 중 검사(409 {@code SEASON_WEEK_IN_USE})는 하지 않고 스터디 회차
+     * 영향 건수는 0으로 준다. 둘 다 회차 테이블이 생기는 출결-06(#284)에서 더한다.
      */
     public WeekVoidResponse changeVoid(Long weekId, boolean isVoid, boolean dryRun) {
         // 반기를 잠그기 전이라 값만 읽는다. 엔티티는 잠근 뒤 잠금 읽기로 가져온다.
@@ -56,7 +59,11 @@ public class SeasonWeekCommandService {
         // 영향 건수는 확인 창에 보여 줄 참고값이다. 일반 읽기라 반기 잠금을 기다리기 전 시점의 값일 수 있다.
         WeekVoidResponse.Impact impact = new WeekVoidResponse.Impact(
                 Math.toIntExact(sessionRepository.countByWeekId(weekId)),
-                Math.toIntExact(recordRepository.countByWeekId(weekId)), 0, 0, 0);
+                Math.toIntExact(recordRepository.countByWeekId(weekId)),
+                Math.toIntExact(submissionRepository.countByWeekIdAndStatus(weekId,
+                        AttendanceSubmission.Status.PENDING)),
+                Math.toIntExact(submissionRepository.countByWeekIdAndStatus(weekId,
+                        AttendanceSubmission.Status.CONFIRMED)), 0);
         if (changed && !dryRun) {
             week.changeVoid(isVoid);
             weekRepository.flush();

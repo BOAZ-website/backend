@@ -117,7 +117,7 @@ public enum ErrorCode {
     DUPLICATE_ADV_TERM(HttpStatus.CONFLICT, "DUPLICATE_ADV_TERM", "이미 다른 반기의 ADV 기수입니다."),
     /** 기본 메시지는 수정(ATT-04)용. 활성화(ATT-05)는 메시지를 바꿔 던진다. */
     SEASON_NOT_DRAFT(HttpStatus.CONFLICT, "SEASON_NOT_DRAFT", "예정 상태의 반기만 수정할 수 있습니다."),
-    /** 반기 삭제(ATT-83). DRAFT가 아니거나 출석부·출결 기록이 남은 반기. */
+    /** 반기 삭제(ATT-83). DRAFT가 아니거나 출석부·출결 기록·제출이 남은 반기. */
     SEASON_NOT_DELETABLE(HttpStatus.CONFLICT, "SEASON_NOT_DELETABLE", "예정 상태의 반기만 삭제할 수 있습니다."),
     /** 응답 {@code data}에 현재 ACTIVE 반기의 id·이름을 담는다. */
     ACTIVE_SEASON_EXISTS(HttpStatus.CONFLICT, "ACTIVE_SEASON_EXISTS", "진행 중인 반기가 있습니다. 먼저 종료해 주세요."),
@@ -145,6 +145,11 @@ public enum ErrorCode {
             "그룹장은 구성원에서 뺄 수 없습니다. 그룹장을 먼저 바꿔 주세요."),
     /** 기본 메시지는 그룹 수정(ATT-27)용. 그룹 삭제(ATT-28)는 메시지를 바꿔 던진다. */
     GROUP_IN_USE(HttpStatus.CONFLICT, "GROUP_IN_USE", "이미 출결이 있어 바꿀 수 없습니다."),
+    /** ADV 직접 입력(ATT-42). 같은 팀·주차에 승인 대기 제출이 있다. */
+    SUBMISSION_PENDING(HttpStatus.CONFLICT, "SUBMISSION_PENDING", "승인 대기 중인 제출이 있습니다. 먼저 검토해 주세요."),
+    /** 기본 메시지는 그룹 삭제(ATT-28)용. 구성원 해제(ATT-30)는 메시지를 바꿔 던진다. */
+    GROUP_HAS_PENDING_SUBMISSIONS(HttpStatus.CONFLICT, "GROUP_HAS_PENDING_SUBMISSIONS",
+            "승인 대기 중인 제출이 있어 삭제할 수 없습니다."),
     SEASON_NOT_ACTIVE(HttpStatus.CONFLICT, "SEASON_NOT_ACTIVE", "진행 중인 반기에서만 입력할 수 있습니다."),
     BASE_NOT_STARTED(HttpStatus.CONFLICT, "BASE_NOT_STARTED", "BASE 활동이 시작되기 전 주차에는 출결을 입력할 수 없습니다."),
     SEASON_WEEK_VOIDED(HttpStatus.CONFLICT, "SEASON_WEEK_VOIDED",
