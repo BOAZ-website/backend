@@ -9,6 +9,6 @@ coverage:
       default:
         informational: true
 comment:
-  layout: 'condensed_header, condensed_files, condensed_footer'
-  require_changes: true
+  layout: 'header, diff, files, footer' # diff: 전체 커버리지 전후 수치 표
+  require_changes: false # 커버리지 변화가 없어도 댓글을 갱신해 수치를 보여 줌
   hide_project_coverage: false # 전체(project) 커버리지 변화도 댓글에 표시
