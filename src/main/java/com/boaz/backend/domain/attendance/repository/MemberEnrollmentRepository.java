@@ -87,6 +87,15 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
         ActivitySeason.Status getSeasonStatus();
     }
 
+    /** 재병행 금지(ATT-19·21) 확인용. 회원들의 다른 반기 병행 등록. 취소한 등록은 뺀다. 이전 반기인지는 호출하는 쪽이 본다. */
+    @Query("""
+            SELECT e FROM MemberEnrollment e
+            WHERE e.memberId IN :memberIds AND e.activitySeasonId <> :seasonId AND e.deletedAt IS NULL
+              AND e.parallelTrack IS NOT NULL
+            """)
+    List<MemberEnrollment> findLiveParallelEnrollmentsInOtherSeasons(@Param("memberIds") Collection<Long> memberIds,
+                                                                     @Param("seasonId") Long seasonId);
+
     /**
      * 명단 추가(ATT-19)가 회원별 기존 등록(살아 있음·취소됨)을 고르는 잠금 없는 읽기. 없는 행을 잠그면 갭 잠금이 걸려
      * 동시 INSERT끼리 교착 상태가 되므로 여기서는 잠그지 않는다. 엔티티가 아니라 값만 읽어, 뒤의 잠금 읽기가 영속성

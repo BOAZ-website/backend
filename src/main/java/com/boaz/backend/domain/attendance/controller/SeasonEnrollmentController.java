@@ -69,7 +69,8 @@ public class SeasonEnrollmentController {
 
     @Operation(summary = "반기 명단 추가 (ATT-19)",
             description = "기존 회원을 반기 명단에 넣는다. 한 명이라도 실패하면 아무도 등록하지 않는다. 회원 때문에 난 에러"
-                    + "(MEMBER_NOT_FOUND, MEMBER_WITHDRAWN, MEMBER_EXPELLED, DUPLICATE_ENROLLMENT)는 data.member_ids에 "
+                    + "(MEMBER_NOT_FOUND, MEMBER_WITHDRAWN, MEMBER_EXPELLED, DUPLICATE_ENROLLMENT, PARALLEL_NOT_ALLOWED)는 "
+                    + "data.member_ids에 "
                     + "걸린 회원 id를 오름차순으로 담는다. 취소한 등록이 있으면 되살리고 is_rejoined=true다.")
     @PreAuthorize(ROSTER_WRITE)
     @PostMapping("/seasons/{seasonId}/enrollments")
@@ -87,7 +88,8 @@ public class SeasonEnrollmentController {
                     + "출결 기록이나 제출 "
                     + "항목이 있으면 season_role을, 병행 부문의 출결 기록이나 제출 항목이 있거나 ADV 두 팀에 "
                     + "속하면 parallel_track을 바꿀 수 없다"
-                    + "(409 ENROLLMENT_IN_USE).")
+                    + "(409 ENROLLMENT_IN_USE). 이전 반기에 병행 감점을 받은 회원의 parallel_track을 새로 넣거나 바꾸면 409 "
+                    + "PARALLEL_NOT_ALLOWED.")
     @PreAuthorize(ROSTER_WRITE)
     @PatchMapping("/enrollments/{enrollmentId}")
     public ResponseEntity<ApiResponse<RosterResponse.Enrollment>> updateEnrollment(

@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -122,6 +123,35 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
         Long getGroupId();
 
         Long getWeekId();
+    }
+
+    /**
+     * 등록들의 병행 부문 공식 기록({@code ParallelAbsenceCalculator}). BASE는 출석부 부문, ADV는 팀 부문이 등록의 병행 부문과
+     * 같은 기록이다. 스터디·행사 출석부에는 부문과 그룹이 없어 들어오지 않는다. 소속을 해제한 팀의 기록도 준다.
+     */
+    @Query("""
+            SELECT r.enrollmentId AS enrollmentId, s.groupId AS groupId, s.weekId AS weekId, s.heldOn AS heldOn,
+                   r.status AS status
+            FROM AttendanceRecord r
+            JOIN AttendanceSession s ON s.id = r.sessionId
+            JOIN MemberEnrollment e ON e.id = r.enrollmentId
+            LEFT JOIN ActivityGroup g ON g.id = s.groupId
+            WHERE r.enrollmentId IN :enrollmentIds AND (s.track = e.parallelTrack OR g.track = e.parallelTrack)
+            """)
+    List<ParallelRecord> findParallelRecords(@Param("enrollmentIds") Collection<Long> enrollmentIds);
+
+    interface ParallelRecord {
+        Long getEnrollmentId();
+
+        /** BASE면 null. */
+        Long getGroupId();
+
+        Long getWeekId();
+
+        /** BASE 진행일. ADV면 null. */
+        LocalDate getHeldOn();
+
+        AttendanceRecord.Status getStatus();
     }
 
     /**

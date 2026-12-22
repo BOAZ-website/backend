@@ -133,6 +133,8 @@ public enum ErrorCode {
     DUPLICATE_ENROLLMENT(HttpStatus.CONFLICT, "DUPLICATE_ENROLLMENT", "이미 이번 반기에 등록된 회원입니다."),
     MEMBER_WITHDRAWN(HttpStatus.CONFLICT, "MEMBER_WITHDRAWN", "탈퇴한 회원입니다."),
     MEMBER_EXPELLED(HttpStatus.CONFLICT, "MEMBER_EXPELLED", "제명된 회원입니다."),
+    /** 추가(ATT-19)는 응답 {@code data.member_ids}에 걸린 회원 id를 담는다. 수정(ATT-21)은 한 명이라 담지 않는다. */
+    PARALLEL_NOT_ALLOWED(HttpStatus.CONFLICT, "PARALLEL_NOT_ALLOWED", "병행 감점을 받은 회원은 다시 병행할 수 없습니다."),
     DUPLICATE_GROUP_NAME(HttpStatus.CONFLICT, "DUPLICATE_GROUP_NAME", "같은 이름의 그룹이 이미 있습니다."),
     /** 기본 메시지는 명세 에러 표 문구. 생성(ATT-26)·배정(ATT-29)은 충돌한 회원 이름을 넣은 메시지로 바꿔 던진다. */
     DUPLICATE_GROUP_MEMBERSHIP(HttpStatus.CONFLICT, "DUPLICATE_GROUP_MEMBERSHIP",

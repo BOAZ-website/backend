@@ -100,11 +100,11 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
     int deleteByGroupIdIn(@Param("groupIds") Collection<Long> groupIds);
 
     /**
-     * 등록들이 속한 살아 있는 그룹(ATT-18 {@code groups[]}). 정렬은 호출하는 쪽이 한다. 삭제 표시한 그룹은 뺀다.
+     * 등록들이 속한 살아 있는 그룹(ATT-18 {@code groups[]}, 병행 결석 계산). 정렬은 호출하는 쪽이 한다. 삭제 표시한 그룹은 뺀다.
      */
     @Query("""
             SELECT gm.enrollmentId AS enrollmentId, g.id AS groupId, g.name AS name, g.groupType AS groupType,
-                   g.studyKind AS studyKind
+                   g.studyKind AS studyKind, g.track AS track
             FROM GroupMembership gm
             JOIN ActivityGroup g ON g.id = gm.groupId AND g.deletedAt IS NULL
             WHERE gm.enrollmentId IN :enrollmentIds
@@ -121,6 +121,8 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
         ActivityGroup.GroupType getGroupType();
 
         ActivityGroup.StudyKind getStudyKind();
+
+        Track getTrack();
     }
 
     /** 그룹 구성원과 회원 이름·기수·구분(ATT-25). 정렬은 호출하는 쪽이 한다. */

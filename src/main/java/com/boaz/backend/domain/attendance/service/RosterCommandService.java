@@ -6,6 +6,7 @@ import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.ParallelQuitType;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
@@ -71,6 +72,9 @@ import java.util.stream.Stream;
  * <p><b>출결과 제출.</b> 출결 기록이나 제출 항목이 있으면 구분을 바꾸거나 취소하지 못한다. 병행 부문은 그 부문의 기록이나
  * 제출 항목이 있을 때만 바꾸거나 지우지 못한다. 병행을 지워 감점을 피하는 일을 막기 위해서다(출결 담당 결정 2026-12-22).
  *
+ * <p><b>재병행 금지.</b> 이전 반기에 병행 감점을 받은 회원에게는 병행 부문을 새로 넣거나 바꾸지 못한다
+ * ({@link ParallelEligibilityPolicy}). 이전 반기의 등록과 출결은 잠그지 않고 읽는다.
+ *
  * <p><b>아직 하지 않는 일.</b> 행사 참여(event_participation) 테이블이 없어, 취소 때 행사 참여를 함께 정리하는 일은 테이블이
  * 생기면 더한다.
  */
@@ -92,6 +96,7 @@ public class RosterCommandService {
     private final AdminGroupLeaderRepository adminGroupLeaderRepository;
     private final GroupMembershipRepository membershipRepository;
     private final SeasonPeriodRepository periodRepository;
+    private final ParallelEligibilityPolicy parallelEligibilityPolicy;
     private final RosterAssembler rosterAssembler;
     private final Clock clock;
 
@@ -100,7 +105,7 @@ public class RosterCommandService {
         List<EnrollmentCreateRequest.Item> items = request.getEnrollments();
         validateItems(items);
 
-        seasonWriteGuard.lockForWrite(seasonId);
+        ActivitySeason season = seasonWriteGuard.lockForWrite(seasonId);
         Set<Long> requested = items.stream().map(EnrollmentCreateRequest.Item::getMemberId)
                 .collect(Collectors.toSet());
         Map<Long, Member> members = memberRepository.findAllLiveByIdInForShare(requested).stream()
@@ -120,6 +125,10 @@ public class RosterCommandService {
         for (EnrollmentCreateRequest.Item item : items) {
             checkParallelTrack(item.getSeasonRole(), item.getParallelTrack(), members.get(item.getMemberId()));
         }
+        Set<Long> blocked = parallelEligibilityPolicy.findBlockedMembers(season, items.stream()
+                .filter(item -> item.getParallelTrack() != null)
+                .map(EnrollmentCreateRequest.Item::getMemberId).toList());
+        rejectMembers(ErrorCode.PARALLEL_NOT_ALLOWED, requested, blocked::contains);
 
         Map<Long, MemberEnrollment> saved = new HashMap<>();
         Set<Long> rejoined = new HashSet<>();
@@ -157,7 +166,8 @@ public class RosterCommandService {
     }
 
     /**
-     * ATT-21. 생략한 필드는 유지한다. READ COMMITTED로 실행한다: 소속은 등록을 배타 잠금한 뒤의 일반 읽기로 확인하므로,
+     * ATT-21. 생략한 필드는 유지한다. 값 오류 400 → 409 {@code ENROLLMENT_IN_USE} → 409 {@code PARALLEL_NOT_ALLOWED} 순서로
+     * 판정한다. READ COMMITTED로 실행한다: 소속은 등록을 배타 잠금한 뒤의 일반 읽기로 확인하므로,
      * 잠금을 기다리는 동안 커밋된 배정(ATT-26·29)까지 봐야 한다. 소속 확인은 그룹 행을 잠그지 않는다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -168,7 +178,7 @@ public class RosterCommandService {
         }
         EnrollmentKey key = enrollmentRepository.findLiveKey(enrollmentId)
                 .orElseThrow(() -> new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND));
-        seasonWriteGuard.lockForWrite(key.getActivitySeasonId());
+        ActivitySeason season = seasonWriteGuard.lockForWrite(key.getActivitySeasonId());
         Member member = memberRepository.findLiveByIdForShare(key.getMemberId())
                 .orElseThrow(() -> new CustomException(ErrorCode.MEMBER_NOT_FOUND));
         MemberEnrollment enrollment = lockLive(enrollmentId, request.getVersion());
@@ -204,6 +214,10 @@ public class RosterCommandService {
         if (Boolean.FALSE.equals(menmenJoined) && Boolean.TRUE.equals(enrollment.getMenmenJoined())
                 && belongsTo(enrollmentId, ActivityGroup.Kind.MENMEN)) {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
+        }
+        if (parallelTrack != null && parallelTrack != enrollment.getParallelTrack()
+                && !parallelEligibilityPolicy.findBlockedMembers(season, List.of(member.getId())).isEmpty()) {
+            throw new CustomException(ErrorCode.PARALLEL_NOT_ALLOWED);
         }
         enrollment.change(role, menmenJoined, parallelTrack, note);
         enrollment.changeActivity(presented, leaveOn, quitOn, quitType, quitReason == null ? null : quitReason.strip());

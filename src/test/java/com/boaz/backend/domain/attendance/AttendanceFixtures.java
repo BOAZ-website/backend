@@ -279,10 +279,19 @@ public class AttendanceFixtures {
         return submission;
     }
 
+    /** 부문·주차 BASE 출석부의 공식 기록. 출석부가 없으면 {@code heldOn} 진행일로 만든다. */
+    public AttendanceRecord baseRecord(Track track, SeasonWeek week, LocalDate heldOn, MemberEnrollment member,
+                                       AttendanceRecord.Status status) {
+        return record(AttendanceSession.base(week.getActivitySeasonId(), week.getId(), track, heldOn), member, status);
+    }
+
     /** 팀·주차 ADV 출석부의 공식 기록. 출석부가 없으면 만든다. */
     public AttendanceRecord advRecord(ActivityGroup team, SeasonWeek week, MemberEnrollment member,
                                       AttendanceRecord.Status status) {
-        AttendanceSession draft = AttendanceSession.adv(team.getActivitySeasonId(), week.getId(), team.getId());
+        return record(AttendanceSession.adv(team.getActivitySeasonId(), week.getId(), team.getId()), member, status);
+    }
+
+    private AttendanceRecord record(AttendanceSession draft, MemberEnrollment member, AttendanceRecord.Status status) {
         AttendanceSession session = em.getEntityManager()
                 .createQuery("SELECT s FROM AttendanceSession s WHERE s.sessionKey = :key", AttendanceSession.class)
                 .setParameter("key", draft.key()).getResultStream().findFirst()
