@@ -623,6 +623,29 @@ class SeasonCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
+        @DisplayName("TC-015 ADV 방학 의무·병행 키가 없던 때 만든 점수 규칙 버전을 쓰는 반기도 그대로 수정한다: 버전을 생략하거나 같은 값을 "
+                + "보내면 검사하지 않는다. 새 버전으로 바꾸는 것도 된다")
+        void seasonWithOlderScoreRuleSet() {
+            Long older = fx.scoreRuleSet("이전 버전", RequiredScoreRuleKeys.ALL.stream()
+                    .filter(key -> !key.ruleKey().startsWith("PARALLEL_") && !key.ruleKey().equals("ADV_DUTY_UNMET"))
+                    .toList()).getId();
+            em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.scoreRuleSetId = :r WHERE s.id = :id")
+                    .setParameter("r", older).setParameter("id", seasonId).executeUpdate();
+            em.clear();
+
+            SeasonDetailResponse omitted = service.update(seasonId, update(body("adv_leader_entry_from_week_no", 3)));
+            assertThat(omitted.advLeaderEntryFromWeekNo()).isEqualTo(3);
+            assertThat(omitted.scoreRuleSet().id()).isEqualTo(older);
+
+            SeasonDetailResponse same = service.update(seasonId,
+                    update(body("adv_leader_entry_from_week_no", 5, "score_rule_set_id", older)));
+            assertThat(same.advLeaderEntryFromWeekNo()).isEqualTo(5);
+
+            assertThat(service.update(seasonId, update(body("score_rule_set_id", completeRuleSetId)))
+                    .scoreRuleSet().id()).isEqualTo(completeRuleSetId);
+        }
+
+        @Test
         @DisplayName("TC-012 [예외] 없어지는 주차를 출석부 없이 제출만 가리켜도 SEASON_WEEK_IN_USE. 주차는 그대로다")
         void weekInUseBySubmission() {
             SeasonWeek first = weeksOf(seasonId).get(0);
