@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import lombok.Getter;
 
 import java.util.List;
@@ -14,6 +15,10 @@ import java.util.List;
 
 @Getter
 public class ApplicationRequest {
+
+    /** 졸업 예정 시점 형식(YYYY-MM, 월 01~12). 임시저장 요청도 같은 값을 쓴다. */
+    static final String GRADUATION_DATE_PATTERN = "\\d{4}-(0[1-9]|1[0-2])";
+    static final String GRADUATION_DATE_MESSAGE = "졸업 예정 시점 형식이 올바르지 않습니다. (YYYY-MM)";
 
     @Schema(description = "지원 부문", example = "ENGINEERING", allowableValues = {"ANALYSIS", "VISUALIZATION", "ENGINEERING"})
     @NotNull(message = "지원 부문을 입력해주세요.")
@@ -58,8 +63,10 @@ public class ApplicationRequest {
     @JsonProperty("birth_date")
     private String birthDate;
 
-    @Schema(description = "졸업 예정 시점", example = "2025-02")
+    // 빈 값은 @NotBlank만 걸리게 한다. 둘 다 걸리면 어느 메시지가 응답될지 정해지지 않는다.
+    @Schema(description = "졸업 예정 시점 (YYYY-MM)", example = "2025-02")
     @NotBlank(message = "졸업 예정 시점을 입력해주세요.")
+    @Pattern(regexp = "\\s*|" + GRADUATION_DATE_PATTERN, message = GRADUATION_DATE_MESSAGE)
     @JsonProperty("graduation_date")
     private String graduationDate;
 

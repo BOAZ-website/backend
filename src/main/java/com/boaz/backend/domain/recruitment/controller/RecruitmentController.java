@@ -82,7 +82,7 @@ public class RecruitmentController {
     public ResponseEntity<ApiResponse<DraftApplicationResponse>> saveDraft(
             @PathVariable Long recruitmentId,
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestBody DraftApplicationRequest request) {
+            @RequestBody @Valid DraftApplicationRequest request) {
         return ResponseEntity.ok(ApiResponse.ok(
                 recruitmentService.saveDraft(principal.userId(), recruitmentId, request)));
     }
