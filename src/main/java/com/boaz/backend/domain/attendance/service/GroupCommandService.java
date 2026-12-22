@@ -118,7 +118,7 @@ public class GroupCommandService {
             }
         }
         if (kind.isExclusive()) {
-            membershipService.checkNoOtherGroup(kind, memberIds);
+            membershipService.checkNoOtherGroup(kind, request.getTrack(), enrollments.values());
         }
         return groupAssembler.toDetail(insert(seasonId, request, enrollmentIds));
     }

@@ -16,6 +16,7 @@ import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Result;
 import com.boaz.backend.global.config.JpaConfig;
+import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.boaz.backend.support.MutableClock;
@@ -339,5 +340,24 @@ class AdvRecordCommandServiceTest extends TestcontainersBase {
         AttendanceSubmission after = em.find(AttendanceSubmission.class, submission.getId());
         assertThat(after.getStatus()).isEqualTo(AttendanceSubmission.Status.CONFIRMED);
         assertThat(after.getVersion()).isEqualTo(submission.getVersion());
+    }
+
+    @Test
+    @DisplayName("TC-011 두 팀에 속한 병행 회원은 같은 주차에 팀마다 따로 입력한다. 한 팀의 승인 대기 제출은 다른 팀 입력을 막지 않는다")
+    void twoTeams() {
+        ActivityGroup analysis = fx.advTeam(season, "ADV 1팀", Track.ANALYSIS);
+        fx.addMember(analysis, jihun);
+        fx.advSubmission(analysis, s.week(3), AttendanceSubmission.Status.PENDING, jihun);
+
+        AdvRecordsResponse own = save(2, create(jihun, Status.PRESENT));
+        AdvRecordsResponse parallel = save(request(s.week(2).getId(), analysis.getId(), create(jihun, Status.REMOTE)));
+
+        assertThat(own.session().sessionId()).isNotEqualTo(parallel.session().sessionId());
+        assertThat(own.isTeamRemote()).isFalse();
+        assertThat(parallel.isTeamRemote()).isTrue();
+        assertThat(parallel.summary().totalCount()).isEqualTo(1);
+        assertThat(save(3, create(jihun, Status.PRESENT)).results().get(0).result()).isEqualTo(Result.CREATED);
+        assertError(() -> service.save(request(s.week(3).getId(), analysis.getId(), create(jihun, Status.PRESENT)),
+                adminId), ErrorCode.SUBMISSION_PENDING);
     }
 }

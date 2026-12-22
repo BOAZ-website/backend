@@ -66,7 +66,7 @@ import java.util.stream.Stream;
  * </ul>
  *
  * <p><b>그룹 소속.</b> 수정은 ADV 팀·멘멘 소속이 있으면 그 소속과 맞지 않게 바꾸지 못하고(409), 취소는 소속을 함께
- * 지운다. 소속을 넣거나 지우는 그룹 쓰기(ATT-26·29·30)도 등록 행을 먼저 잠그므로 등록 잠금으로 줄 선다.
+ * 지운다. 병행 회원이 ADV 두 팀에 속하면 병행 부문을 바꾸거나 지우지 못한다. 소속을 넣거나 지우는 그룹 쓰기(ATT-26·29·30)도 등록 행을 먼저 잠그므로 등록 잠금으로 줄 선다.
  *
  * <p><b>출결과 제출.</b> 출결 기록이나 제출 항목이 있으면 구분을 바꾸거나 취소하지 못한다. 병행 부문은 그 부문의 기록이나
  * 제출 항목이 있을 때만 바꾸거나 지우지 못한다. 병행을 지워 감점을 피하는 일을 막기 위해서다(출결 담당 결정 2026-12-22).
@@ -193,7 +193,8 @@ public class RosterCommandService {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
         }
         if (enrollment.getParallelTrack() != null && parallelTrack != enrollment.getParallelTrack()
-                && hasAttendanceIn(enrollmentId, enrollment.getParallelTrack())) {
+                && (countGroups(enrollmentId, ActivityGroup.Kind.ADV_TEAM) > 1
+                || hasAttendanceIn(enrollmentId, enrollment.getParallelTrack()))) {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
         }
         if (role != enrollment.getSeasonRole() && role != SeasonRole.ADV
@@ -250,7 +251,11 @@ public class RosterCommandService {
     }
 
     private boolean belongsTo(Long enrollmentId, ActivityGroup.Kind kind) {
-        return !membershipRepository.findSameKind(List.of(enrollmentId), kind).isEmpty();
+        return countGroups(enrollmentId, kind) > 0;
+    }
+
+    private int countGroups(Long enrollmentId, ActivityGroup.Kind kind) {
+        return membershipRepository.findSameKind(List.of(enrollmentId), kind).size();
     }
 
     private static void validateItems(List<EnrollmentCreateRequest.Item> items) {

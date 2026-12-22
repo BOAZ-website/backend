@@ -362,13 +362,18 @@ class GroupConcurrencyTest extends TestcontainersBase {
 
     /** 커밋한 회원과 이 반기 등록. */
     private Long enroll(String name) {
+        return enroll(name, null);
+    }
+
+    private Long enroll(String name, Track parallelTrack) {
         return tx.execute(status -> {
             Member member = Member.builder().term(80).track(Track.ENGINEERING).name(name)
                     .status(Member.Status.ACTIVE).build();
             em.persist(member);
             memberIds.add(member.getId());
             MemberEnrollment enrollment = MemberEnrollment.builder().memberId(member.getId())
-                    .activitySeasonId(seasonId).seasonRole(SeasonRole.ADV).menmenJoined(true).build();
+                    .activitySeasonId(seasonId).seasonRole(SeasonRole.ADV).menmenJoined(true)
+                    .parallelTrack(parallelTrack).build();
             em.persist(enrollment);
             return enrollment.getId();
         });
@@ -383,6 +388,25 @@ class GroupConcurrencyTest extends TestcontainersBase {
         ReflectionTestUtils.setField(request, "leaderEnrollmentId", leader);
         ReflectionTestUtils.setField(request, "memberEnrollmentIds", withLeader(leader, members));
         return request;
+    }
+
+    private static GroupCreateRequest advTeam(Track track, String name, Long leader, Long... members) {
+        GroupCreateRequest request = advTeam(name, leader, members);
+        ReflectionTestUtils.setField(request, "track", track);
+        return request;
+    }
+
+    private List<Long> groupsOf(Long enrollmentId) {
+        return jdbc.queryForList("SELECT group_id FROM group_membership WHERE enrollment_id = ? ORDER BY group_id",
+                Long.class, enrollmentId);
+    }
+
+    /** 배정이 등록을 배타 잠금한 채, 다른 요청이 그 등록을 기다리게 한다. */
+    private List<Outcome> assignFirst(Callable<GroupDetailResponse> assign, Callable<GroupDetailResponse> other)
+            throws Exception {
+        CountDownLatch locked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, locked)).when(enrollmentRepository).lockForUpdateByIdIn(any());
+        return runConcurrently(assign, after(locked, other));
     }
 
     private static List<Long> withLeader(Long leader, Long... members) {
@@ -984,6 +1008,37 @@ class GroupConcurrencyTest extends TestcontainersBase {
     }
 
     @Test
+    @DisplayName("ATT-21 TC-026 병행 회원의 두 번째 ADV 팀 배정과 병행 부문 변경·삭제가 같은 등록에 오면 등록 잠금 순서대로 처리한다. "
+            + "배정이 먼저면 수정은 두 팀 소속을 보고 ENROLLMENT_IN_USE, 수정이 먼저면 배정은 바뀐 병행 부문을 보고 "
+            + "DUPLICATE_GROUP_MEMBERSHIP")
+    void secondTeamAssignAndParallelTrackChange() throws Exception {
+        for (Track target : Arrays.asList(null, Track.VISUALIZATION)) {
+            String suffix = target == null ? "삭제" : "변경";
+            Long first = enroll("구성원1" + suffix, Track.ANALYSIS);
+            Long second = enroll("구성원2" + suffix, Track.ANALYSIS);
+            Long own = groupService.create(seasonId, advTeam("ADV " + suffix, enroll("그룹장A"), first, second)).id();
+            Long parallel = groupService.create(seasonId,
+                    advTeam(Track.ANALYSIS, "ADV " + suffix, enroll("그룹장B"))).id();
+
+            List<Outcome> assignFirst = assignFirst(assign(parallel, first),
+                    updateEnrollment(first, "parallelTrack", target));
+
+            CountDownLatch updateLocked = new CountDownLatch(1);
+            doAnswer(holdingFirstCall(enrollmentRepository, updateLocked)).when(enrollmentRepository)
+                    .findByIdForUpdate(anyLong());
+            List<Outcome> updateFirst = runConcurrently(updateEnrollment(second, "parallelTrack", target),
+                    after(updateLocked, assign(parallel, second)));
+
+            assertThat(assignFirst.get(0).error()).isNull();
+            assertThat(assignFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            assertThat(updateFirst.get(0).error()).isNull();
+            assertThat(updateFirst.get(1).code()).isEqualTo(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
+            assertThat(groupsOf(first)).containsExactly(own, parallel);
+            assertThat(groupsOf(second)).containsExactly(own);
+        }
+    }
+
+    @Test
     @DisplayName("ATT-22 TC-014 배정과 같은 등록 취소가 동시에 오면 등록 잠금 순서대로 처리한다. 배정이 먼저면 취소는 기다렸다가 "
             + "소속을 지우고 성공, 취소가 먼저면 배정은 ENROLLMENT_NOT_FOUND")
     void assignAndCancel() throws Exception {
@@ -1084,6 +1139,42 @@ class GroupConcurrencyTest extends TestcontainersBase {
         assertThat(cancelFirst.get(1).code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         assertThat(membersOf(groupId)).containsExactly(leader);
         assertThat(versionOf(groupId)).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("ATT-30 TC-016 두 번째 ADV 팀 배정과 다른 팀 해제가 같은 등록에 오면 서로 다른 그룹을 잠근 채 등록에서 줄 서고 교착이 "
+            + "없다. 본래 부문 팀 해제와 병행 부문 팀 배정은 어느 순서든 둘 다 성공한다. 병행 부문 팀을 옮길 때는 배정이 먼저면 "
+            + "DUPLICATE_GROUP_MEMBERSHIP, 해제가 먼저면 둘 다 성공한다")
+    void secondTeamAssignAndRelease() throws Exception {
+        Long first = enroll("구성원1", Track.ANALYSIS);
+        Long second = enroll("구성원2", Track.ANALYSIS);
+        Long own = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"), first, second)).id();
+        Long parallel = groupService.create(seasonId, advTeam(Track.ANALYSIS, "ADV 1팀", enroll("그룹장B"))).id();
+        Long next = groupService.create(seasonId, advTeam(Track.ANALYSIS, "ADV 2팀", enroll("그룹장C"))).id();
+
+        List<Outcome> assignFirst = assignFirst(assign(parallel, first), release(own, first));
+        List<Outcome> releaseFirst = releaseFirst(release(own, second), assign(parallel, second));
+
+        assertThat(assignFirst).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(releaseFirst).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(groupsOf(first)).containsExactly(parallel);
+        assertThat(groupsOf(second)).containsExactly(parallel);
+
+        List<Outcome> moveAssignFirst = assignFirst(assign(next, first), release(parallel, first));
+        List<Outcome> moveReleaseFirst = releaseFirst(release(parallel, second), assign(next, second));
+
+        assertThat(moveAssignFirst.get(0).code()).isEqualTo(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
+        assertThat(moveAssignFirst.get(1).error()).isNull();
+        assertThat(moveReleaseFirst).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(groupsOf(first)).isEmpty();
+        assertThat(groupsOf(second)).containsExactly(next);
+    }
+
+    private List<Outcome> releaseFirst(Callable<GroupDetailResponse> release, Callable<GroupDetailResponse> assign)
+            throws Exception {
+        CountDownLatch locked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, locked)).when(enrollmentRepository).lockForShareByIdIn(any());
+        return runConcurrently(release, after(locked, assign));
     }
 
     @Test

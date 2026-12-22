@@ -85,7 +85,8 @@ public class SeasonEnrollmentController {
             description = "생략한 필드는 유지한다. leave_on·parallel_track·parallel_quit_on·parallel_quit_type·"
                     + "parallel_quit_reason·note에 null을 보내면 지운다. 병행 포기 세 값은 모두 있거나 모두 null이어야 한다. "
                     + "출결 기록이나 제출 "
-                    + "항목이 있으면 season_role을, 병행 부문의 출결 기록이나 제출 항목이 있으면 parallel_track을 바꿀 수 없다"
+                    + "항목이 있으면 season_role을, 병행 부문의 출결 기록이나 제출 항목이 있거나 ADV 두 팀에 "
+                    + "속하면 parallel_track을 바꿀 수 없다"
                     + "(409 ENROLLMENT_IN_USE).")
     @PreAuthorize(ROSTER_WRITE)
     @PatchMapping("/enrollments/{enrollmentId}")

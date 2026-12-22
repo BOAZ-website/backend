@@ -430,6 +430,31 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
+        @DisplayName("TC-031 ADV 병행 회원은 다른 부문 팀에 속해 있어도 병행 부문 팀의 구성원·그룹장으로 만들 수 있다. [예외] 같은 부문 팀, "
+                + "병행을 포기한 등록은 409 DUPLICATE_GROUP_MEMBERSHIP이고 메시지는 걸린 회원 가운데 등록 id가 가장 작은 회원이다")
+        void secondAdvTeamOfParallelMember() {
+            MemberEnrollment leader = enroll(season, "박지훈", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            MemberEnrollment quit = enroll(season, "정하늘", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            MemberEnrollment member = enroll(season, "김민수", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            fx.quitParallel(quit, LocalDate.of(2026, 9, 14), MemberEnrollment.ParallelQuitType.GIVE_UP);
+            service.create(season.getId(), adv("ADV 1팀", leader.getId(), member.getId(), quit.getId()));
+
+            assertDuplicate(request(GroupType.ADV_TEAM, null, null, Track.ANALYSIS, "ADV 1팀", null, member.getId(),
+                    member.getId(), quit.getId()), "정하늘");
+            assertDuplicate(adv("ADV 2팀", member.getId(), leader.getId()), "박지훈");
+            assertThat(service.create(season.getId(), request(GroupType.ADV_TEAM, null, null, Track.ANALYSIS, "ADV 1팀",
+                    null, leader.getId(), leader.getId(), member.getId())).memberCount()).isEqualTo(2);
+        }
+
+        private void assertDuplicate(GroupCreateRequest request, String name) {
+            assertThatThrownBy(() -> service.create(season.getId(), request))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
+                        assertThat(e.getMessage()).isEqualTo(name + " 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.");
+                    });
+        }
+
+        @Test
         @DisplayName("TC-014 준비(DRAFT) 반기에도 그룹을 만들 수 있다")
         void draftSeason() {
             ActivitySeason draft = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);

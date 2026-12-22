@@ -3,6 +3,7 @@ package com.boaz.backend.domain.attendance.repository;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.global.common.enums.Track;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -42,7 +43,7 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
     }
 
     @Query("""
-            SELECT gm.enrollmentId AS enrollmentId, m.name AS name, m.nameSuffix AS nameSuffix
+            SELECT gm.enrollmentId AS enrollmentId, m.name AS name, m.nameSuffix AS nameSuffix, g.track AS track
             FROM GroupMembership gm
             JOIN ActivityGroup g ON g.id = gm.groupId AND g.deletedAt IS NULL
             JOIN MemberEnrollment e ON e.id = gm.enrollmentId
@@ -61,6 +62,9 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
         String getName();
 
         String getNameSuffix();
+
+        /** 소속 그룹의 부문. */
+        Track getTrack();
 
         /** 명단(ATT-18)과 같은 표기: 이름 뒤에 동명이인 표시. */
         default String displayName() {

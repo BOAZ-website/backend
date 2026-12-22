@@ -675,6 +675,32 @@ class RosterCommandServiceTest extends TestcontainersBase {
                     .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         }
 
+        @Test
+        @DisplayName("TC-025 [예외] ADV 두 팀에 속하면 기록이 없어도 병행 부문을 바꾸거나 지울 수 없다 → 409 ENROLLMENT_IN_USE. 같은 값을 "
+                + "보내는 수정과 포기 정보 입력은 되고, 한 팀만 남으면(삭제한 팀은 세지 않음) 지울 수 있다")
+        void parallelTrackInTwoTeams() {
+            seasonPeriods();
+            MemberEnrollment adv = fx.enroll(member("최유진", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, Track.ENGINEERING);
+            fx.addMember(fx.advTeam(season, "ADV 1팀", Track.ANALYSIS), adv);
+            ActivityGroup parallelTeam = fx.advTeam(season, "ADV 1팀", Track.ENGINEERING);
+            fx.addMember(parallelTeam, adv);
+
+            for (Track target : Arrays.asList(null, Track.VISUALIZATION)) {
+                assertThatThrownBy(() -> service.updateEnrollment(adv.getId(), parallel(target)))
+                        .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            }
+            assertThat(service.updateEnrollment(adv.getId(), fields(0, "parallelTrack", Track.ENGINEERING,
+                    "parallelQuitOn", LocalDate.of(2026, 9, 14), "parallelQuitType", ParallelQuitType.GIVE_UP,
+                    "parallelQuitReason", "취업으로 참여가 어려움")).parallelQuitType()).isEqualTo(ParallelQuitType.GIVE_UP);
+
+            em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = NOW() WHERE id = :id")
+                    .setParameter("id", parallelTeam.getId()).executeUpdate();
+            em.clear();
+            assertThat(service.updateEnrollment(adv.getId(), fields(1, "parallelTrack", null, "parallelQuitOn", null,
+                    "parallelQuitType", null, "parallelQuitReason", null)).parallelTrack()).isNull();
+        }
+
         private EnrollmentUpdateRequest quit(LocalDate on, String reason) {
             return fields(0, "parallelQuitOn", on, "parallelQuitType", ParallelQuitType.GIVE_UP,
                     "parallelQuitReason", reason);

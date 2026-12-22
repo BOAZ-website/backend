@@ -418,6 +418,25 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
     }
 
     @Test
+    @DisplayName("TC-015 주차 조회에서 두 팀에 속한 병행 회원은 두 팀의 구성원으로 나오고, 기록·미제출 결석·집계는 그 팀 것만 본다")
+    void weekSheetOfTwoTeams() {
+        ActivityGroup analysis = fx.advTeam(season, "ADV 1팀", Track.ANALYSIS);
+        fx.addMember(analysis, jihun);
+        // 4주차: ADV 3주차라 리더 입력 구간이고 마감됐다. 엔지니어링 팀에만 기록이 있다.
+        fx.advRecord(team, s.week(4), jihun, Status.PRESENT);
+
+        AdvWeekSheetResponse.Team own = teamAt(4, team);
+        AdvWeekSheetResponse.Team parallel = teamAt(4, analysis);
+
+        assertThat(memberOf(own, jihun).record().status()).isEqualTo(Status.PRESENT);
+        assertThat(memberOf(own, jihun).isMissingSubmission()).isFalse();
+        assertThat(own.summary().totalCount()).isEqualTo(2);
+        assertThat(memberOf(parallel, jihun).effectiveStatus()).isEqualTo(Status.UNEXCUSED_ABSENCE);
+        assertThat(memberOf(parallel, jihun).isMissingSubmission()).isTrue();
+        assertThat(parallel.summary().totalCount()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("TC-014 ADV 팀이 없는 반기도 열은 주고 행은 빈 배열이다. 주차 조회의 팀도 빈 배열이다")
     void noTeams() {
         em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = NOW()").executeUpdate();

@@ -24,11 +24,15 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
- * 구성원 배정·해제(ATT-29·30)와, 그룹 생성(ATT-26)도 쓰는 소속 검사(ADV 팀·멘멘은 반기에 같은 유형 그룹 하나, 멘멘 부문).
+ * 구성원 배정·해제(ATT-29·30)와, 그룹 생성(ATT-26)도 쓰는 소속 검사(ADV 팀·멘멘은 반기에 같은 유형 그룹 하나. ADV 병행
+ * 회원만 두 팀, 멘멘 부문).
  *
  * <p>잠금 순서는 반기 S → 그룹 X({@link GroupWriteGuard}) → 멘멘이면 회원 S → 등록 X다. 해제는 등록을 S로 잠근다.
  * {@code assign}·{@code release}는 READ COMMITTED로 실행한다. 배정은 소속을 그룹·등록을 배타 잠금한 뒤의 일반 읽기로
@@ -87,7 +91,7 @@ public class GroupMembershipService {
             throw alreadyInThisGroup;
         }
         if (kind.isExclusive()) {
-            checkNoOtherGroup(kind, List.of(enrollmentId));
+            checkNoOtherGroup(kind, group.getTrack(), List.of(enrollment));
         }
         try {
             membershipRepository.saveAndFlush(GroupMembership.builder()
@@ -165,21 +169,55 @@ public class GroupMembershipService {
     }
 
     /**
-     * ADV 팀·멘멘은 한 회원이 반기에 같은 유형 그룹 하나에만 속한다. 등록을 배타 잠금한 뒤의 일반 읽기(READ COMMITTED)라
+     * ADV 팀·멘멘은 한 회원이 반기에 같은 유형 그룹 하나에만 속한다. ADV 병행 회원만 예외로 두 팀까지 속한다
+     * ({@link #canJoinAdvTeam}). 등록을 배타 잠금한 뒤의 일반 읽기(READ COMMITTED)라
      * 같은 등록을 배정하는 다른 요청의 커밋까지 본다. 충돌한 회원이 여럿이면 등록 id가 가장 작은 회원 이름을 메시지에 넣는다.
      */
-    void checkNoOtherGroup(ActivityGroup.Kind kind, Collection<Long> enrollmentIds) {
-        List<MembershipOwner> owners = membershipRepository.findSameKind(enrollmentIds, kind);
-        if (!owners.isEmpty()) {
-            throw CustomException.withMessage(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP,
-                    OTHER_GROUP_MESSAGE.formatted(owners.get(0).displayName()));
+    void checkNoOtherGroup(ActivityGroup.Kind kind, Track track, Collection<MemberEnrollment> enrollments) {
+        Map<Long, List<Track>> otherTracks = membershipRepository
+                .findSameKind(enrollments.stream().map(MemberEnrollment::getId).toList(), kind).stream()
+                .collect(Collectors.groupingBy(MembershipOwner::getEnrollmentId,
+                        Collectors.mapping(MembershipOwner::getTrack, Collectors.toList())));
+        enrollments.stream()
+                .filter(enrollment -> {
+                    List<Track> others = otherTracks.getOrDefault(enrollment.getId(), List.of());
+                    return kind == ActivityGroup.Kind.ADV_TEAM ? !canJoinAdvTeam(enrollment, track, others)
+                            : !others.isEmpty();
+                })
+                .min(Comparator.comparing(MemberEnrollment::getId))
+                .ifPresent(conflict -> {
+                    throw duplicateMembership(conflict.getMemberId(), OTHER_GROUP_MESSAGE);
+                });
+    }
+
+    /**
+     * ADV 팀에 들어갈 수 있는지. 병행 부문이 있는 등록은 두 팀까지 속하고, 두 팀 가운데 하나만 병행 부문이어야 한다. 나머지
+     * 한 팀이 회원의 본래 부문인지는 보지 않는다(한 팀만 속할 때와 같다). 병행을 포기한 등록은 다른 팀이 없어도 병행 부문
+     * 팀에 새로 넣지 않는다(출결 담당 결정 2026-12-22).
+     *
+     * @param track       들어갈 팀의 부문
+     * @param otherTracks 이미 속한 살아 있는 ADV 팀들의 부문
+     */
+    private static boolean canJoinAdvTeam(MemberEnrollment enrollment, Track track, List<Track> otherTracks) {
+        Track parallelTrack = enrollment.getParallelTrack();
+        if (enrollment.getParallelQuitOn() != null && track == parallelTrack) {
+            return false;
         }
+        if (otherTracks.isEmpty()) {
+            return true;
+        }
+        return parallelTrack != null && otherTracks.size() == 1
+                && (track == parallelTrack) != (otherTracks.get(0) == parallelTrack);
     }
 
     private CustomException alreadyInThisGroup(Long memberId) {
+        return duplicateMembership(memberId, THIS_GROUP_MESSAGE);
+    }
+
+    private CustomException duplicateMembership(Long memberId, String message) {
         return memberRepository.findById(memberId)
                 .map(m -> CustomException.withMessage(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP,
-                        THIS_GROUP_MESSAGE.formatted(m.getDisplayName())))
+                        message.formatted(m.getDisplayName())))
                 .orElseGet(() -> new CustomException(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP));
     }
 }
