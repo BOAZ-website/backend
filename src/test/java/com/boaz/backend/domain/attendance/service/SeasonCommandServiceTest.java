@@ -843,5 +843,33 @@ class SeasonCommandServiceTest extends TestcontainersBase {
             assertThat(season.getAdvTerm()).isEqualTo(27);
             assertThat(rowsOf(MemberEnrollment.class, "activitySeasonId", second.id())).hasSize(5);
         }
+
+        @Test
+        @DisplayName("TC-011 그룹 구성원이 있는 DRAFT 반기를 지우면 구성원(삭제 표시한 그룹 것 포함)·그룹·그룹장까지 모두 지운다. "
+                + "다른 반기 구성원은 그대로다")
+        void deletesMemberships() {
+            Long seasonId = draftWithChildren();
+            ActivitySeason season = em.find(ActivitySeason.class, seasonId);
+            List<MemberEnrollment> enrollments = rowsOf(MemberEnrollment.class, "activitySeasonId", seasonId);
+            for (ActivityGroup group : rowsOf(ActivityGroup.class, "activitySeasonId", seasonId)) {
+                fx.addMember(group, enrollments.get(1));
+            }
+            ActivityGroup deleted = fx.advTeam(season, "ADV 2팀");
+            fx.addMember(deleted, enrollments.get(0));
+            em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = NOW() WHERE id = ?1")
+                    .setParameter(1, deleted.getId()).executeUpdate();
+            Long otherId = otherDraftWithChildren();
+            ActivitySeason other = em.find(ActivitySeason.class, otherId);
+            fx.addMember(fx.advTeam(other, "다른 반기 ADV"), rowsOf(MemberEnrollment.class, "activitySeasonId", otherId)
+                    .get(0));
+            String memberships = "SELECT COUNT(*) FROM group_membership WHERE activity_season_id = ?1";
+            assertThat(count(memberships, seasonId)).isEqualTo(3L);
+
+            service.delete(seasonId);
+
+            assertThat(count(memberships, seasonId)).isZero();
+            assertThat(rowCounts(seasonId)).allSatisfy((table, rows) -> assertThat(rows).as(table).isZero());
+            assertThat(count(memberships, otherId)).isEqualTo(1L);
+        }
     }
 }

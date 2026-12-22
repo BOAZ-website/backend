@@ -5,9 +5,11 @@ import com.boaz.backend.domain.attendance.dto.request.EnrollmentCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
+import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentState;
@@ -21,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import org.openapitools.jackson.nullable.JsonNullable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -56,8 +59,11 @@ import java.util.stream.Collectors;
  *         409 {@code OPTIMISTIC_LOCK_CONFLICT}다</li>
  * </ul>
  *
- * <p><b>아직 하지 않는 검사.</b> 그룹 소속(group_membership)·제출 항목(submission_item)·행사 참여(event_participation)
- * 테이블이 없어, 소속·제출에 따른 제한과 취소 때 함께 정리하는 일은 테이블이 생기면 더한다.
+ * <p><b>그룹 소속.</b> 수정은 ADV 팀·멘멘 소속이 있으면 그 소속과 맞지 않게 바꾸지 못하고(409), 취소는 소속을 함께
+ * 지운다. 소속을 넣거나 지우는 그룹 쓰기(ATT-26·29·30)도 등록 행을 먼저 잠그므로 등록 잠금으로 줄 선다.
+ *
+ * <p><b>아직 하지 않는 검사.</b> 제출 항목(submission_item)·행사 참여(event_participation) 테이블이 없어, 제출에 따른
+ * 제한과 취소 때 행사 참여를 함께 정리하는 일은 테이블이 생기면 더한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -74,6 +80,7 @@ public class RosterCommandService {
     private final MemberEnrollmentRepository enrollmentRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
     private final AdminGroupLeaderRepository adminGroupLeaderRepository;
+    private final GroupMembershipRepository membershipRepository;
     private final RosterAssembler rosterAssembler;
     private final Clock clock;
 
@@ -138,7 +145,11 @@ public class RosterCommandService {
         return new EnrollmentCreateResponse(result);
     }
 
-    /** ATT-21. 생략한 필드는 유지한다. */
+    /**
+     * ATT-21. 생략한 필드는 유지한다. READ COMMITTED로 실행한다: 소속은 등록을 배타 잠금한 뒤의 일반 읽기로 확인하므로,
+     * 잠금을 기다리는 동안 커밋된 배정(ATT-26·29)까지 봐야 한다. 소속 확인은 그룹 행을 잠그지 않는다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RosterResponse.Enrollment updateEnrollment(Long enrollmentId, EnrollmentUpdateRequest request) {
         if (isExplicitNull(request.getSeasonRole()) || isExplicitNull(request.getMenmenJoined())) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
@@ -160,24 +171,48 @@ public class RosterCommandService {
                 && !attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
         }
+        if (role != enrollment.getSeasonRole() && role != SeasonRole.ADV
+                && belongsTo(enrollmentId, ActivityGroup.Kind.ADV_TEAM)) {
+            throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
+        }
+        if (Boolean.FALSE.equals(menmenJoined) && Boolean.TRUE.equals(enrollment.getMenmenJoined())
+                && belongsTo(enrollmentId, ActivityGroup.Kind.MENMEN)) {
+            throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
+        }
         enrollment.change(role, menmenJoined, parallelTrack, note);
         enrollmentRepository.flush();
         return rosterAssembler.toResponse(new RosterRow(enrollment, member));
     }
 
-    /** ATT-22. 행은 지우지 않고 취소 표시만 한다. */
+    /**
+     * ATT-22. 행은 지우지 않고 취소 표시만 하고, 그 등록의 그룹 소속은 지운다.
+     *
+     * <p>알려진 대기: REPEATABLE READ의 소속 DELETE는 그 등록 id 주변(소속이 없으면 다음 소속 행까지) 갭을 잠가, 같은 범위에
+     * 소속을 넣는 그룹 생성·배정(ATT-26·29)이 이 취소가 커밋할 때까지 기다릴 수 있다(교착 아님).
+     */
     public void cancelEnrollment(Long enrollmentId, Long version) {
         EnrollmentKey key = enrollmentRepository.findLiveKey(enrollmentId)
                 .orElseThrow(() -> new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND));
         seasonWriteGuard.lockForWrite(key.getActivitySeasonId());
         MemberEnrollment enrollment = lockLive(enrollmentId, version);
 
-        if (!attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()
-                || !adminGroupLeaderRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
+        if (!attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
+            throw CustomException.withMessage(ErrorCode.ENROLLMENT_IN_USE, IN_USE_ON_CANCEL);
+        }
+        // 소속은 배정일 뿐이라 막지 않고 함께 지운다. 그룹장 이력 확인(잠금 읽기)보다 먼저 지운다. 인덱스로 지우면 다른
+        // 등록의 소속 행에는 갭 전용 잠금만 걸려 순서와 관계없이 기다리지 않지만, 실행 계획이 바뀌어 다른 등록의 커밋 안 된
+        // 소속 행까지 잠그면 소속을 넣은 뒤 그룹장을 넣는 그룹 생성(ATT-26)과 엇갈릴 수 있어 그 순서를 지킨다. 그룹장
+        // 이력 때문에 409로 끝나면 함께 롤백된다.
+        membershipRepository.deleteByEnrollmentId(enrollmentId);
+        if (!adminGroupLeaderRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
             throw CustomException.withMessage(ErrorCode.ENROLLMENT_IN_USE, IN_USE_ON_CANCEL);
         }
         enrollment.cancel(LocalDateTime.now(clock));
         enrollmentRepository.flush();
+    }
+
+    private boolean belongsTo(Long enrollmentId, ActivityGroup.Kind kind) {
+        return !membershipRepository.findSameKind(List.of(enrollmentId), kind).isEmpty();
     }
 
     private static void validateItems(List<EnrollmentCreateRequest.Item> items) {

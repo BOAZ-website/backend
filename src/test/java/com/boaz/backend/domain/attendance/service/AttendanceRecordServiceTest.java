@@ -11,6 +11,7 @@ import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordHistoryRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
+import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.LockedEnrollment;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Cell;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.CellResult;
@@ -32,7 +33,9 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.beans.Introspector;
 import java.lang.reflect.Method;
@@ -43,6 +46,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -64,6 +69,7 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
     @Autowired AttendanceSessionService sessionService;
     @Autowired AttendanceRecordRepository recordRepository;
     @Autowired AttendanceRecordHistoryRepository historyRepository;
+    @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
 
     private AttendanceFixtures fx;
     private ActivitySeason season;
@@ -583,5 +589,18 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
                 .filter(name -> name.matches("(get|is)[A-Z].*"))
                 .map(name -> Introspector.decapitalize(name.substring(name.startsWith("is") ? 2 : 3)))
                 .collect(Collectors.toSet());
+    }
+
+    @Test
+    @DisplayName("TC-048 [예외] 등록 잠금 읽기가 교착 상태·잠금 대기 시간 초과로 실패 → 요청 전체가 409 "
+            + "CONCURRENT_REQUEST_CONFLICT(OPTIMISTIC_LOCK_CONFLICT가 아님), 기록 없음")
+    void lockFailure() {
+        doThrow(new CannotAcquireLockException("Lock wait timeout exceeded")).when(enrollmentRepository)
+                .lockForShareByIdIn(any());
+
+        assertThatThrownBy(() -> write(Cell.ofEnrollment(minsu.getId(), Status.PRESENT, null, null, null)))
+                .isInstanceOfSatisfying(CustomException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.CONCURRENT_REQUEST_CONFLICT));
+        assertThat(recordRepository.findBySessionIdAndEnrollmentId(baseSession.getId(), minsu.getId())).isEmpty();
     }
 }

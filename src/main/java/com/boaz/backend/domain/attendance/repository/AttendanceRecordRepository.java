@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -22,6 +23,8 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     Optional<AttendanceRecord> findBySessionIdAndGuestId(Long sessionId, Long guestId);
 
     List<AttendanceRecord> findBySessionId(Long sessionId);
+
+    List<AttendanceRecord> findBySessionIdIn(Collection<Long> sessionIds);
 
     /**
      * 잠금 읽기로 찾은 칸 기록의 id와 version. 잠금 읽기는 REPEATABLE READ 스냅숏이 아니라 최신 커밋을 본다.
@@ -82,10 +85,21 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
                        @Param("updatedAt") LocalDateTime updatedAt);
 
     /**
-     * 반기 등록에 출결 기록이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 행이 없으면 그 범위에 갭 잠금이
-     * 걸려 확인한 뒤 커밋할 때까지 이 등록의 기록을 넣지 못한다. 호출하는 쪽은 반기 등록 행을 먼저 잠근다(전역 잠금 순서).
+     * 반기 등록에 출결 기록이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 호출하는 쪽은 반기 등록 행을 먼저
+     * 배타 잠금한다(전역 잠금 순서). 확인한 뒤 커밋할 때까지 이 등록의 기록이 생기지 않는 것은, 기록 쓰기가 등록을 먼저
+     * 공유 잠금해 그 배타 잠금 뒤에 줄 서기 때문이다. REPEATABLE READ인 ATT-22는 행이 없으면 그 범위에 갭 잠금도 걸리고,
+     * READ COMMITTED인 ATT-21은 갭 잠금 없이 이 순서에만 기댄다.
      */
     @Query(value = "SELECT id FROM attendance_record WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
             nativeQuery = true)
     List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
+
+    /**
+     * 그룹 출석부에 공식 출결 기록이 있는지 잠금 읽기로 본다(ATT-27 부문 변경, ATT-28 삭제). 출석부는 잠그지 않고 기록만
+     * 잠근다. 출석부는 일반 읽기이므로 호출하는 쪽은 READ COMMITTED로 그룹 행을 먼저 배타 잠금한다. 그룹 출석부에 기록을
+     * 쓰는 경로(출결-05)도 그룹을 먼저 잠가야 이 확인이 유효하다.
+     */
+    @Query(value = "SELECT r.id FROM attendance_session s JOIN attendance_record r ON r.session_id = s.id"
+            + " WHERE s.group_id = :groupId LIMIT 1 FOR SHARE OF r", nativeQuery = true)
+    List<Long> lockAnyByGroupForShare(@Param("groupId") Long groupId);
 }

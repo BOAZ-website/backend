@@ -133,6 +133,22 @@ public enum ErrorCode {
     DUPLICATE_ENROLLMENT(HttpStatus.CONFLICT, "DUPLICATE_ENROLLMENT", "이미 이번 반기에 등록된 회원입니다."),
     MEMBER_WITHDRAWN(HttpStatus.CONFLICT, "MEMBER_WITHDRAWN", "탈퇴한 회원입니다."),
     MEMBER_EXPELLED(HttpStatus.CONFLICT, "MEMBER_EXPELLED", "제명된 회원입니다."),
+    DUPLICATE_GROUP_NAME(HttpStatus.CONFLICT, "DUPLICATE_GROUP_NAME", "같은 이름의 그룹이 이미 있습니다."),
+    /** 기본 메시지는 명세 에러 표 문구. 생성(ATT-26)·배정(ATT-29)은 충돌한 회원 이름을 넣은 메시지로 바꿔 던진다. */
+    DUPLICATE_GROUP_MEMBERSHIP(HttpStatus.CONFLICT, "DUPLICATE_GROUP_MEMBERSHIP",
+            "이미 같은 종류의 다른 그룹에 속한 회원이 있습니다."),
+    ENROLLMENT_SEASON_MISMATCH(HttpStatus.BAD_REQUEST, "ENROLLMENT_SEASON_MISMATCH",
+            "다른 반기에 등록된 회원은 넣을 수 없습니다."),
+    MEMBER_TRACK_MISMATCH(HttpStatus.BAD_REQUEST, "MEMBER_TRACK_MISMATCH", "그룹 부문과 다른 부문의 회원은 넣을 수 없습니다."),
+    /** 구성원 해제(ATT-30). 그룹장은 구성원 중에서 고르므로 현재 그룹장은 뺄 수 없다(출결 담당 결정 2026-12-19). */
+    GROUP_LEADER_NOT_REMOVABLE(HttpStatus.CONFLICT, "GROUP_LEADER_NOT_REMOVABLE",
+            "그룹장은 구성원에서 뺄 수 없습니다. 그룹장을 먼저 바꿔 주세요."),
+    /** 기본 메시지는 그룹 수정(ATT-27)용. 그룹 삭제(ATT-28)는 메시지를 바꿔 던진다. */
+    GROUP_IN_USE(HttpStatus.CONFLICT, "GROUP_IN_USE", "이미 출결이 있어 바꿀 수 없습니다."),
+    SEASON_NOT_ACTIVE(HttpStatus.CONFLICT, "SEASON_NOT_ACTIVE", "진행 중인 반기에서만 입력할 수 있습니다."),
+    BASE_NOT_STARTED(HttpStatus.CONFLICT, "BASE_NOT_STARTED", "BASE 활동이 시작되기 전 주차에는 출결을 입력할 수 없습니다."),
+    SEASON_WEEK_VOIDED(HttpStatus.CONFLICT, "SEASON_WEEK_VOIDED",
+            "해당 주차는 공통 휴강으로 지정되어 출결을 입력하거나 승인할 수 없습니다."),
     SCORE_RULE_SET_NOT_FOUND(HttpStatus.NOT_FOUND, "SCORE_RULE_SET_NOT_FOUND", "점수 규칙 버전을 찾을 수 없습니다."),
     /** 응답 {@code data.missing_rule_keys}에 빠진 필수 키({@code scope}, {@code rule_key})를 담는다. 명세에 없어 #281에서 정했다. */
     SCORE_RULE_SET_INCOMPLETE(HttpStatus.CONFLICT, "SCORE_RULE_SET_INCOMPLETE", "필수 점수 규칙이 빠진 버전입니다.");

@@ -3,6 +3,7 @@ package com.boaz.backend.domain.attendance;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.member.entity.Member;
@@ -26,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 출결 공통 테이블(V2.5.1~V2.5.5)이 Flyway로 만들어지고 엔티티 매핑과 DB 제약이 동작하는지 실제 MySQL에서 확인한다.
+ * 출결 공통 테이블(V2.5.1~V2.5.5, 그룹 구성원 V2.5.16)이 Flyway로 만들어지고 엔티티 매핑과 DB 제약이 동작하는지 실제 MySQL에서 확인한다.
  * 테스트 프로필은 Flyway 적용 후 Hibernate {@code validate}로 매핑을 검사하므로, 컨텍스트가 뜨는 것 자체가 매핑 검증이다.
  */
 @DataJpaTest
@@ -259,5 +260,69 @@ class AttendanceSchemaTest extends TestcontainersBase {
                 """.formatted(ruleSetId)))
                 .isInstanceOf(PersistenceException.class)
                 .rootCause().hasMessageContaining("ck_activity_season_half");
+    }
+
+    @Test
+    @DisplayName("TC-015 [예외] 같은 그룹에 같은 반기 등록을 두 번 배정 → uk_group_membership_group_enrollment 위반")
+    void duplicateMembershipRejected() {
+        ActivityGroup group = fx.advTeam(season, "ADV A");
+        MemberEnrollment enrollment = fx.enroll(chulsu, season);
+        fx.addMember(group, enrollment);
+
+        assertThatThrownBy(() -> fx.addMember(group, enrollment))
+                .isInstanceOf(PersistenceException.class)
+                .rootCause().hasMessageContaining("uk_group_membership_group_enrollment");
+    }
+
+    @Test
+    @DisplayName("TC-016 [예외] 다른 반기의 반기 등록을 구성원으로 배정 → fk_group_membership_enrollment 위반")
+    void membershipFromOtherSeasonRejected() {
+        ActivityGroup group = fx.advTeam(season, "ADV A");
+        ActivitySeason other = fx.season(2026, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+        MemberEnrollment otherSeasonEnrollment = fx.enroll(chulsu, other);
+
+        assertThatThrownBy(() -> fx.addMember(group, otherSeasonEnrollment))
+                .isInstanceOf(PersistenceException.class)
+                .rootCause().hasMessageContaining("fk_group_membership_enrollment");
+    }
+
+    @Test
+    @DisplayName("TC-017 [예외] 반기 칸을 등록의 반기로 맞춰도 그룹이 다른 반기면 → fk_group_membership_group 위반")
+    void membershipSeasonMatchesEnrollmentButNotGroup() {
+        ActivityGroup group = fx.advTeam(season, "ADV A");
+        ActivitySeason other = fx.season(2026, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+        MemberEnrollment otherSeasonEnrollment = fx.enroll(chulsu, other);
+
+        assertThatThrownBy(() -> em.persistAndFlush(GroupMembership.builder()
+                .groupId(group.getId()).enrollmentId(otherSeasonEnrollment.getId())
+                .activitySeasonId(other.getId())
+                .build()))
+                .isInstanceOf(PersistenceException.class)
+                .rootCause().hasMessageContaining("fk_group_membership_group");
+    }
+
+    @Test
+    @DisplayName("TC-018 그룹 이름 UNIQUE에 부문(track_key = IFNULL(track, ''))이 들어간다: 다른 부문 ADV 팀은 같은 이름을 "
+            + "쓰고, 같은 부문이나 부문 없는 일반 스터디끼리는 uk_activity_group_live_name 위반")
+    void liveNameUniqueIncludesTrack() {
+        ActivityGroup engineering = fx.advTeam(season, "1팀");
+        ActivityGroup analysis = em.persistFlushFind(ActivityGroup.builder()
+                .activitySeasonId(season.getId()).groupType(ActivityGroup.GroupType.ADV_TEAM)
+                .name("1팀").track(Track.ANALYSIS)
+                .build());
+        ActivityGroup study = fx.generalStudy(semester, "SQL 스터디");
+
+        assertThat(nativeValue("SELECT track_key FROM activity_group WHERE id = " + engineering.getId()))
+                .isEqualTo("ENGINEERING");
+        assertThat(nativeValue("SELECT track_key FROM activity_group WHERE id = " + analysis.getId()))
+                .isEqualTo("ANALYSIS");
+        assertThat(nativeValue("SELECT track_key FROM activity_group WHERE id = " + study.getId())).isEqualTo("");
+        assertThatThrownBy(() -> fx.advTeam(season, "1팀"))
+                .isInstanceOf(PersistenceException.class)
+                .rootCause().hasMessageContaining("uk_activity_group_live_name");
+        em.clear();
+        assertThatThrownBy(() -> fx.generalStudy(semester, "SQL 스터디"))
+                .isInstanceOf(PersistenceException.class)
+                .rootCause().hasMessageContaining("uk_activity_group_live_name");
     }
 }

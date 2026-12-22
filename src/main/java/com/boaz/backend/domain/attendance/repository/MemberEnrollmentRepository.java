@@ -48,6 +48,20 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
     record RosterRow(MemberEnrollment enrollment, Member member) {
     }
 
+    /**
+     * BASE 출석부 명단(ATT-37). 취소하지 않은 BASE 등록 가운데 회원 부문이 {@code track}이거나 병행 부문이
+     * {@code track}인 행. 정렬은 서비스가 한다.
+     */
+    @Query("""
+            SELECT new com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository$RosterRow(e, m)
+            FROM MemberEnrollment e
+            JOIN Member m ON m.id = e.memberId
+            WHERE e.activitySeasonId = :seasonId AND e.deletedAt IS NULL
+              AND e.seasonRole = com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole.BASE
+              AND (m.track = :track OR e.parallelTrack = :track)
+            """)
+    List<RosterRow> findBaseRoster(@Param("seasonId") Long seasonId, @Param("track") Track track);
+
     /** 병행 수료 계산용. 회원들의 살아 있는 BASE·ADV 등록과 그 반기 상태. */
     @Query("""
             SELECT e.memberId AS memberId, e.seasonRole AS seasonRole, e.parallelTrack AS parallelTrack,
@@ -106,6 +120,25 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
         Long getMemberId();
     }
 
+    /**
+     * 그룹 생성(ATT-26)·구성원 배정(ATT-29)이 잠그기 전에 등록의 반기·회원을 찾는 읽기. 취소된 등록도 돌려준다(잠근 뒤 판정).
+     * 엔티티를 읽지 않는 이유는 {@link #findStates}와 같다.
+     */
+    @Query("""
+            SELECT e.id AS id, e.activitySeasonId AS activitySeasonId, e.memberId AS memberId
+            FROM MemberEnrollment e
+            WHERE e.id IN :ids
+            """)
+    List<EnrollmentKey> findKeysByIdIn(@Param("ids") Collection<Long> ids);
+
+    /**
+     * 그룹 생성(ATT-26)·구성원 배정(ATT-29)이 등록을 기본 키 오름차순으로 배타 잠금하고 최신 커밋 값을 읽는다. 취소된 행도
+     * 돌려준다. 있는 id만 넘긴다({@link #findKeysByIdIn}).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM MemberEnrollment e WHERE e.id IN :ids ORDER BY e.id")
+    List<MemberEnrollment> lockForUpdateByIdIn(@Param("ids") Collection<Long> ids);
+
     /** 등록 행을 잠그고 최신 커밋 값을 읽는다. 취소된 행도 돌려준다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT e FROM MemberEnrollment e WHERE e.id = :id")
@@ -120,13 +153,32 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
     List<Long> findExistingIds(@Param("ids") Collection<Long> ids);
 
     /**
-     * 출결 기록 쓰기가 셀의 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 취소 여부와 반기를 읽는다.
-     * 같은 등록의 기록 쓰기끼리는 서로 막지 않고, 등록 수정·취소(ATT-21·22)의 {@code FOR UPDATE}와만 순서가 정해진다.
-     * 있는 id만 넘긴다({@link #findExistingIds}). 기본 키 오름차순으로 잠근다.
+     * 출결 기록 쓰기·그룹장 교체(ATT-31)·구성원 해제(ATT-30)가 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로
+     * 취소 여부와 반기를 읽는다(해제는 줄 세우기에만 쓰고 결과는 버린다). 공유 잠금끼리는 서로 막지 않고, 등록을 배타 잠금하는 쪽(재참여 ATT-19, 수정·취소
+     * ATT-21·22, 그룹 생성·배정 ATT-26·29)과만 순서가 정해진다. 기본 키 오름차순으로 잠근다. REPEATABLE READ인 출결 기록
+     * 쓰기는 있는 id만 넘긴다({@link #findExistingIds}). READ COMMITTED인 그룹 쓰기는 없는 id에 갭 잠금이 걸리지 않는다.
      */
     @Query(value = "SELECT id, activity_season_id AS activitySeasonId, deleted_at IS NOT NULL AS cancelledFlag"
             + " FROM member_enrollment WHERE id IN (:ids) ORDER BY id FOR SHARE", nativeQuery = true)
     List<LockedEnrollment> lockForShareByIdIn(@Param("ids") Collection<Long> ids);
+
+    /**
+     * BASE 출결 입력(ATT-38)이 셀의 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 그 부문 BASE 명단인지 가릴 값을
+     * 읽는다. 명단 수정(ATT-21)의 구분·병행 부문 변경, 취소(ATT-22)는 등록을 배타 잠금하므로 그 앞뒤로 줄 선다. 기본 키
+     * 오름차순으로 잠그고, REPEATABLE READ라 있는 id만 넘긴다({@link #findExistingIds}). 회원 행은 잠그지 않는다.
+     */
+    @Query(value = "SELECT id, activity_season_id AS activitySeasonId, member_id AS memberId,"
+            + " season_role AS seasonRole, parallel_track AS parallelTrack, deleted_at IS NOT NULL AS cancelledFlag"
+            + " FROM member_enrollment WHERE id IN (:ids) ORDER BY id FOR SHARE", nativeQuery = true)
+    List<LockedRosterEnrollment> lockRosterForShareByIdIn(@Param("ids") Collection<Long> ids);
+
+    interface LockedRosterEnrollment extends LockedEnrollment {
+        Long getMemberId();
+
+        String getSeasonRole();
+
+        String getParallelTrack();
+    }
 
     interface LockedEnrollment {
         Long getId();

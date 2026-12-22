@@ -5,10 +5,12 @@ import com.boaz.backend.domain.attendance.dto.request.EnrollmentCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
@@ -409,6 +411,83 @@ class RosterCommandServiceTest extends TestcontainersBase {
             assertThat(errorOf(sameTrack)).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
             assertThat(errorOf(completed)).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         }
+
+        private EnrollmentUpdateRequest role(SeasonRole role) {
+            EnrollmentUpdateRequest request = update(0);
+            ReflectionTestUtils.setField(request, "seasonRole", JsonNullable.of(role));
+            return request;
+        }
+
+        @Test
+        @DisplayName("TC-012 [예외] ADV 팀 소속이 있으면 구분을 ADV 아닌 값으로 바꿀 수 없다 → 409 ENROLLMENT_IN_USE(기본 메시지). "
+                + "삭제한 팀 소속은 막지 않고, 구분을 바꾸지 않는 수정은 이미 ADV가 아닌 구성원이어도 된다")
+        void advTeamMembership() {
+            MemberEnrollment adv = fx.enroll(member("김민수", Track.ENGINEERING, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, null);
+            MemberEnrollment base = fx.enroll(member("최도윤", Track.ENGINEERING, Member.Status.ACTIVE), season,
+                    SeasonRole.BASE, null);
+            ActivityGroup team = fx.advTeam(season, "ADV 1팀");
+            fx.addMember(team, adv);
+            fx.addMember(team, base);
+            ActivityGroup deleted = fx.advTeam(season, "ADV 2팀");
+            fx.addMember(deleted, enrollment);
+            em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = NOW() WHERE id = :id")
+                    .setParameter("id", deleted.getId()).executeUpdate();
+            em.clear();
+
+            for (SeasonRole target : List.of(SeasonRole.BASE, SeasonRole.COMPLETED)) {
+                EnrollmentUpdateRequest request = role(target);
+                assertThatThrownBy(() -> service.updateEnrollment(adv.getId(), request))
+                        .isInstanceOfSatisfying(CustomException.class, e -> {
+                            assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+                            assertThat(e.getMessage()).isEqualTo("출결 기록이나 그룹 소속이 있어 바꿀 수 없습니다.");
+                        });
+            }
+            EnrollmentUpdateRequest note = role(SeasonRole.ADV);
+            ReflectionTestUtils.setField(note, "note", JsonNullable.of("비고"));
+            assertThat(service.updateEnrollment(adv.getId(), note).note()).isEqualTo("비고");
+            EnrollmentUpdateRequest baseNote = update(0);
+            ReflectionTestUtils.setField(baseNote, "note", JsonNullable.of("비고"));
+            assertThat(service.updateEnrollment(base.getId(), baseNote).seasonRole()).isEqualTo(SeasonRole.BASE);
+            EnrollmentUpdateRequest inDeletedTeam = role(SeasonRole.COMPLETED);
+            ReflectionTestUtils.setField(inDeletedTeam, "parallelTrack", JsonNullable.of(null));
+            assertThat(service.updateEnrollment(enrollment.getId(), inDeletedTeam).seasonRole())
+                    .isEqualTo(SeasonRole.COMPLETED);
+        }
+
+        @Test
+        @DisplayName("TC-013 [예외] 멘멘 소속이 있으면 menmen_joined를 false로 바꿀 수 없다 → 409 ENROLLMENT_IN_USE. 멘멘 소속이 "
+                + "없거나 일반 스터디 소속뿐이면 바꿀 수 있다. 이미 false인 멘멘 구성원의 다른 필드 수정은 된다")
+        void menmenMembership() {
+            ActivityGroup menmen = fx.menmen(fx.period(season, SeasonPeriod.Type.VACATION), "멘멘 A", Track.ANALYSIS);
+            MemberEnrollment joined = fx.enroll(member("이서연", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.BASE, null);
+            MemberEnrollment notJoined = fx.enroll(member("한지우", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.COMPLETED, null);
+            fx.addMember(menmen, joined);
+            fx.addMember(menmen, notJoined);
+            fx.addMember(fx.generalStudy(fx.period(season, SeasonPeriod.Type.SEMESTER), "일반 스터디"), enrollment);
+            EnrollmentUpdateRequest leave = update(0);
+            ReflectionTestUtils.setField(leave, "menmenJoined", JsonNullable.of(false));
+
+            assertThatThrownBy(() -> service.updateEnrollment(joined.getId(), leave))
+                    .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            assertThat(errorOf(leave)).isNull();
+            EnrollmentUpdateRequest note = update(0);
+            ReflectionTestUtils.setField(note, "note", JsonNullable.of("비고"));
+            assertThat(service.updateEnrollment(notJoined.getId(), note).menmenJoined()).isFalse();
+        }
+
+        @Test
+        @DisplayName("TC-014 parallel_track은 BASE 기록이 있어도 바꿀 수 있다(명세에 제한 없음)")
+        void parallelTrackWithRecord() {
+            fx.record(season, enrollment);
+            EnrollmentUpdateRequest request = update(0);
+            ReflectionTestUtils.setField(request, "parallelTrack", JsonNullable.of(Track.VISUALIZATION));
+
+            assertThat(service.updateEnrollment(enrollment.getId(), request).parallelTrack())
+                    .isEqualTo(Track.VISUALIZATION);
+        }
     }
 
     @Nested
@@ -479,6 +558,44 @@ class RosterCommandServiceTest extends TestcontainersBase {
             fx.changeLeader(fx.assignLeader(fx.advTeam(season, "ADV A"), enrollment), next);
 
             assertThat(errorOf(0L)).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        }
+
+        private long membershipsOf(MemberEnrollment target) {
+            return em.getEntityManager().createQuery("SELECT COUNT(gm) FROM GroupMembership gm"
+                    + " WHERE gm.enrollmentId = :id", Long.class).setParameter("id", target.getId()).getSingleResult();
+        }
+
+        @Test
+        @DisplayName("TC-012 취소하면 그 등록의 소속(삭제한 그룹 소속 포함)을 모두 지운다. 다른 등록의 소속은 남는다")
+        void deletesMemberships() {
+            MemberEnrollment other = fx.enroll(member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, null);
+            ActivityGroup team = fx.advTeam(season, "ADV 1팀");
+            fx.addMember(team, enrollment);
+            fx.addMember(team, other);
+            fx.addMember(fx.generalStudy(fx.period(season, SeasonPeriod.Type.SEMESTER), "일반 스터디"), enrollment);
+
+            service.cancelEnrollment(enrollment.getId(), 0L);
+
+            em.clear();
+            assertThat(membershipsOf(enrollment)).isZero();
+            assertThat(membershipsOf(other)).isEqualTo(1L);
+            assertThat(reload(enrollment.getId()).isCancelled()).isTrue();
+        }
+
+        @Test
+        @DisplayName("TC-013 [예외] 그룹장 이력이 있으면 소속이 있어도 409 ENROLLMENT_IN_USE, 취소용 메시지(그룹장 확인이 소속 삭제 "
+                + "뒤에 있어도 막는다)")
+        void leaderWithMembership() {
+            ActivityGroup team = fx.advTeam(season, "ADV 1팀");
+            fx.assignLeader(team, enrollment);
+            fx.addMember(fx.advTeam(season, "ADV 2팀"), enrollment);
+
+            assertThatThrownBy(() -> service.cancelEnrollment(enrollment.getId(), 0L))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+                        assertThat(e.getMessage()).isEqualTo("출결 기록이나 그룹장 이력이 있어 취소할 수 없습니다.");
+                    });
         }
 
         @Test

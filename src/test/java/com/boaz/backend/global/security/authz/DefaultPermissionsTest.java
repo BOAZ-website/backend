@@ -41,7 +41,7 @@ class DefaultPermissionsTest {
                     ATTENDANCE_STUDY_READ, ATTENDANCE_STUDY_WRITE,
                     ATTENDANCE_EVENT_READ, ATTENDANCE_EVENT_WRITE,
                     ATTENDANCE_SCORE_READ, ATTENDANCE_SCORE_WRITE,
-                    SEASON_CONFIG_WRITE, ATTENDANCE_ROSTER_WRITE,
+                    SEASON_CONFIG_WRITE, ATTENDANCE_ROSTER_WRITE, ATTENDANCE_GROUP_WRITE,
                     ATTENDANCE_ADV_ENTRY_READ, ATTENDANCE_ADV_ENTRY_WRITE,
                     ATTENDANCE_STUDY_ENTRY_READ, ATTENDANCE_STUDY_ENTRY_WRITE,
                     HOST_ACCOUNT_READ, HOST_ACCOUNT_WRITE,
@@ -121,7 +121,7 @@ class DefaultPermissionsTest {
                     ATTENDANCE_STUDY_READ, ATTENDANCE_STUDY_WRITE,
                     ATTENDANCE_EVENT_READ, ATTENDANCE_EVENT_WRITE,
                     ATTENDANCE_SCORE_READ, ATTENDANCE_SCORE_WRITE,
-                    SEASON_CONFIG_WRITE, ATTENDANCE_ROSTER_WRITE,
+                    SEASON_CONFIG_WRITE, ATTENDANCE_ROSTER_WRITE, ATTENDANCE_GROUP_WRITE,
                     ATTENDANCE_ADV_ENTRY_READ, ATTENDANCE_ADV_ENTRY_WRITE,
                     ATTENDANCE_STUDY_ENTRY_READ, ATTENDANCE_STUDY_ENTRY_WRITE,
                     HOST_ACCOUNT_READ, HOST_ACCOUNT_WRITE,
@@ -174,6 +174,32 @@ class DefaultPermissionsTest {
                             .isEqualTo(expected);
                 }
             }
+        }
+    }
+
+    @Nested
+    @DisplayName("출결-04 그룹 권한")
+    class GroupPermissions {
+
+        @Test
+        @DisplayName("TC-019 그룹 관리(ATTENDANCE_GROUP_WRITE)는 MASTER와 운영지원팀만 기본으로 갖는다. SUPER(대표진·차기대표진)는 갖지 않는다")
+        void onlyMasterAndOperationSupportHaveGroupWrite() {
+            for (Role role : Role.values()) {
+                for (TeamName teamName : TeamName.values()) {
+                    boolean expected = role == Role.MASTER && teamName == TeamName.서비스운영팀
+                            || role == Role.TEAM && teamName == TeamName.운영지원팀;
+                    assertThat(DefaultPermissions.of(role, teamName).contains(ATTENDANCE_GROUP_WRITE))
+                            .as("(%s, %s) 그룹 관리", role, teamName)
+                            .isEqualTo(expected);
+                }
+            }
+        }
+
+        @Test
+        @DisplayName("TC-020 그룹 관리 권한은 계정별 커스텀으로 추가·회수할 수 있다")
+        void groupWriteIsCustomizable() {
+            assertThat(ATTENDANCE_GROUP_WRITE.isCustomizable()).isTrue();
+            assertThat(ATTENDANCE_GROUP_WRITE.getDisplayName()).isEqualTo("그룹 관리 (CUD)");
         }
     }
 

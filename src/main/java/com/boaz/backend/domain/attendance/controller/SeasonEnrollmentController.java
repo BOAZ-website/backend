@@ -49,7 +49,7 @@ public class SeasonEnrollmentController {
 
     @Operation(summary = "반기 명단 조회 (ATT-18)",
             description = "필터 term·season_role·track은 여러 값을 받는다(반복 또는 쉼표). keyword는 이름 부분 일치. "
-                    + "summary는 필터와 관계없이 반기 전체 기준. 소속 그룹(groups)은 그룹 구성원 테이블이 아직 없어 빈 배열이다.")
+                    + "summary는 필터와 관계없이 반기 전체 기준. 소속 그룹(groups)은 삭제한 그룹을 빼고 group_type → name 순이다.")
     @PreAuthorize(ROSTER_READ)
     @GetMapping("/seasons/{seasonId}/enrollments")
     public ResponseEntity<ApiResponse<RosterResponse>> getRoster(

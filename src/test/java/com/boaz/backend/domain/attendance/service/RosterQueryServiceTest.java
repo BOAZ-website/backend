@@ -3,9 +3,11 @@ package com.boaz.backend.domain.attendance.service;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.dto.response.RosterCountResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
@@ -153,6 +155,33 @@ class RosterQueryServiceTest extends TestcontainersBase {
         void notFound() {
             assertThatThrownBy(() -> service.getRoster(999_999L, NO_FILTER))
                     .extracting("errorCode").isEqualTo(ErrorCode.SEASON_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-010 행마다 소속 그룹을 종류(ADV 팀 → 스터디) → 이름 순으로 넣고, 삭제한 그룹은 뺀다. 소속이 없으면 빈 배열")
+        void groups() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 2팀");
+            ActivityGroup general = fx.generalStudy(fx.period(season, SeasonPeriod.Type.SEMESTER), "다 스터디");
+            ActivityGroup menmen = fx.menmen(fx.period(season, SeasonPeriod.Type.VACATION), "가 멘멘", Track.ENGINEERING);
+            ActivityGroup deleted = fx.advTeam(season, "ADV 1팀");
+            fx.addMember(general, minsu);
+            fx.addMember(menmen, minsu);
+            fx.addMember(adv, minsu);
+            fx.addMember(deleted, minsu);
+            em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = NOW() WHERE id = :id")
+                    .setParameter("id", deleted.getId()).executeUpdate();
+            em.clear();
+
+            List<RosterResponse.Enrollment> rows = service.getRoster(season.getId(), NO_FILTER).enrollments();
+
+            assertThat(rows.get(0).enrollmentId()).isEqualTo(minsu.getId());
+            assertThat(rows.get(0).groups()).containsExactly(
+                    new RosterResponse.Group(adv.getId(), "ADV 2팀", ActivityGroup.GroupType.ADV_TEAM, null),
+                    new RosterResponse.Group(menmen.getId(), "가 멘멘", ActivityGroup.GroupType.STUDY,
+                            ActivityGroup.StudyKind.MENMEN),
+                    new RosterResponse.Group(general.getId(), "다 스터디", ActivityGroup.GroupType.STUDY,
+                            ActivityGroup.StudyKind.GENERAL));
+            assertThat(rows.subList(1, rows.size())).allSatisfy(row -> assertThat(row.groups()).isEmpty());
         }
     }
 

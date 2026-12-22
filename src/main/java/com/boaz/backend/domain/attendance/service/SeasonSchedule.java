@@ -6,6 +6,7 @@ import com.boaz.backend.global.exception.ErrorCode;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -61,6 +62,12 @@ public final class SeasonSchedule {
 
         public boolean contains(LocalDate date) {
             return !date.isBefore(startDate) && !date.isAfter(endDate);
+        }
+
+        /** 이 주차 안에서 그 요일의 날짜(BASE 활동 날짜). 주차가 그 요일을 포함하지 않으면 빈 값이다. */
+        public Optional<LocalDate> dateOf(DayOfWeek dayOfWeek) {
+            LocalDate date = startDate.with(TemporalAdjusters.nextOrSame(dayOfWeek));
+            return contains(date) ? Optional.of(date) : Optional.empty();
         }
 
         Week withVoid(boolean isVoid) {
