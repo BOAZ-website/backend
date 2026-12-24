@@ -23,6 +23,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Arrays;
@@ -91,9 +92,7 @@ public class AdminService {
     public AdminIdResponse createAccount(AdminCreateRequest request, Admin currentAdmin) {
         requireOperatorTeam(request.getTeamName());
 
-        Member member = memberRepository.findLiveByIdForShare(request.getMemberId())
-                .orElseThrow(() -> new CustomException(ErrorCode.MEMBER_NOT_FOUND));
-        requireActive(member);
+        Member member = lockAccountHolder(request.getMemberId(), AccountHolderRule.OPERATOR);
 
         Admin existing = adminRepository.findLiveByMemberIdForUpdate(member.getId()).orElse(null);
         if (existing != null) {
@@ -103,31 +102,64 @@ public class AdminService {
         if (request.getUsername() == null || request.getPassword() == null) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
-        if (adminRepository.existsByUsernameAndDeletedAtIsNull(request.getUsername())) {
+        Admin admin = insertAccount(member, new NewAccount(request.getUsername(), request.getPassword(),
+                Admin.Role.ofOperatorTeam(request.getTeamName()), request.getTeamName(), request.getIsLeader(),
+                currentAdmin.getId()));
+        return new AdminIdResponse(admin.getId());
+    }
+
+    /**
+     * 계정 발급 검증의 첫 단계. 회원을 {@code FOR SHARE}로 잠그고 상태를 본다. 운영진 계정 생성(ADMIN-02)과 HOST 계정
+     * 발급(ATT-81)이 같이 쓰고 상태 조건({@link AccountHolderRule})만 다르게 넘긴다(HOST 설계 3.2 "발급 검증").
+     * 잠금은 탈퇴 처리와 동시에 실행돼도 탈퇴한 회원에게 계정이 생기지 않게 하려는 것이다.
+     *
+     * @throws CustomException 회원이 없거나 삭제됐으면 404 {@code MEMBER_NOT_FOUND}, 상태가 맞지 않으면 409
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Member lockAccountHolder(Long memberId, AccountHolderRule rule) {
+        Member member = memberRepository.findLiveByIdForShare(memberId)
+                .orElseThrow(() -> new CustomException(ErrorCode.MEMBER_NOT_FOUND));
+        rule.check(member);
+        return member;
+    }
+
+    /**
+     * 계정 발급 검증의 마지막 단계. username 중복을 본 뒤 계정을 넣는다. 이름·기수·부문은 회원에서 복사하고 이름에는
+     * suffix를 붙이지 않는다(표시 이름은 응답에서 회원의 suffix로 만든다). 같은 회원의 활성 계정 검사는 두 경로가
+     * 달라 호출하는 쪽이 먼저 한다. 그 검사와 이 INSERT 사이에 다른 요청이 같은 회원·username으로 먼저 저장하면
+     * UNIQUE 위반을 같은 409로 돌려준다. 호출하는 트랜잭션은 READ COMMITTED여야 한다({@link #createAccount} 설명).
+     *
+     * @param holder {@link #lockAccountHolder}로 잠근 회원
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Admin insertAccount(Member holder, NewAccount account) {
+        if (adminRepository.existsByUsernameAndDeletedAtIsNull(account.username())) {
             throw new CustomException(ErrorCode.DUPLICATE_USERNAME);
         }
-
-        // 이름에는 suffix를 붙이지 않는다. 표시 이름은 응답에서 회원의 suffix로 만든다.
         Admin admin = Admin.builder()
-                .username(request.getUsername())
-                .password(passwordEncoder.encode(request.getPassword()))
-                .role(Admin.Role.ofOperatorTeam(request.getTeamName()))
-                .name(member.getName())
-                .track(member.getTrack())
-                .term(member.getTerm())
-                .teamName(request.getTeamName())
-                .createdBy(currentAdmin.getId())
-                .memberId(member.getId())
-                .isLeader(request.getIsLeader())
+                .username(account.username())
+                .password(passwordEncoder.encode(account.rawPassword()))
+                .role(account.role())
+                .name(holder.getName())
+                .track(holder.getTrack())
+                .term(holder.getTerm())
+                .teamName(account.teamName())
+                .createdBy(account.createdBy())
+                .memberId(holder.getId())
+                .isLeader(account.isLeader())
                 .build();
-
         try {
             adminRepository.saveAndFlush(admin);
         } catch (DataIntegrityViolationException e) {
             // 위 검사를 동시에 통과한 요청이 먼저 저장한 경우다.
             throw new CustomException(duplicateErrorOf(e));
         }
-        return new AdminIdResponse(admin.getId());
+        return admin;
+    }
+
+    /** {@link #insertAccount}에 넘기는 새 계정 값. 역할·팀은 호출하는 쪽이 정한다. */
+    public record NewAccount(String username, String rawPassword, Admin.Role role, Admin.TeamName teamName,
+                             boolean isLeader, Long createdBy) {
     }
 
     private AdminIdResponse convertHostToOperator(Admin existing, AdminCreateRequest request) {
@@ -189,9 +221,7 @@ public class AdminService {
             // 회원 연결 백필 전 계정이다.
             throw new CustomException(ErrorCode.MEMBER_NOT_FOUND);
         }
-        Member member = memberRepository.findLiveByIdForShare(ref.getMemberId())
-                .orElseThrow(() -> new CustomException(ErrorCode.MEMBER_NOT_FOUND));
-        requireActive(member);
+        lockAccountHolder(ref.getMemberId(), AccountHolderRule.OPERATOR);
 
         // 잠근 뒤 다시 읽어 그사이 삭제되거나 역할이 바뀌었는지 본다.
         Admin admin = adminRepository.findLiveByIdForUpdate(id)
@@ -317,11 +347,6 @@ public class AdminService {
         }
     }
 
-    private static void requireActive(Member member) {
-        if (member.getStatus() != Member.Status.ACTIVE) {
-            throw new CustomException(ErrorCode.MEMBER_NOT_ACTIVE);
-        }
-    }
 
     /** 회원 연결 백필 전 계정이면 null이다. */
     private Member memberOf(Admin admin) {
