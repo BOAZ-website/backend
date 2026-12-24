@@ -16,7 +16,8 @@ TMP_FILE=$(mktemp "${ENV_FILE}.XXXXXX")
 ERR_FILE=$(mktemp "${ENV_FILE}.err.XXXXXX")
 trap 'rm -f "$TMP_FILE" "$ERR_FILE"' EXIT
 
-# SSM_FETCH_FAILED는 로그 지표 필터에서 찾을 고정 문구. 값은 로그에 남기지 않음
+# SSM_FETCH_FAILED는 실패 로그를 찾는 고정 문구. systemd journal로 나가므로 지표 필터를 쓰려면 CloudWatch 수집 설정이 따로 필요함
+# 값은 로그에 남기지 않음
 get_param() {
     local name=$1 value remaining
     while true; do
