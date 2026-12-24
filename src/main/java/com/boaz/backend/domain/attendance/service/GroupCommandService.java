@@ -124,7 +124,9 @@ public class GroupCommandService {
     }
 
     /**
-     * ATT-27. 이름·부문만 바꾼다. 생략한 필드는 유지하고, 부문은 제출과 그룹 출석부의 공식 출결이 모두 없을 때만 바꾼다. 응답은 수정 뒤
+     * ATT-27. 이름·부문만 바꾼다. 생략한 필드는 유지하고, 부문은 제출과 그룹 출석부의 공식 출결이 모두 없을 때만 바꾼다. ADV 팀
+     * 부문은 바꾼 뒤에도 구성원이 배정 규칙(병행 회원은 두 팀 중 하나만 병행 부문)에 맞아야 한다
+     * ({@link GroupMembershipService#checkAdvTrackChange}). 응답은 수정 뒤
      * 상세와 새 version이다. 바뀐 값이 없어도 version은 1 오른다. READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -140,10 +142,15 @@ public class GroupCommandService {
         }
         String name = valueOr(request.getName(), group.getName());
         Track track = valueOr(request.getTrack(), group.getTrack());
-        if (track != group.getTrack() && (submissionRepository.existsByGroupId(groupId)
+        boolean trackChanged = track != group.getTrack();
+        // ADV 팀은 기록을 잠그기 전에 구성원 등록을 잠근다(그룹 → 등록 → 기록). 검사는 GROUP_IN_USE 다음이다.
+        List<MemberEnrollment> advMembers = trackChanged && group.kind() == ActivityGroup.Kind.ADV_TEAM
+                ? membershipService.lockAdvMembers(groupId) : List.of();
+        if (trackChanged && (submissionRepository.existsByGroupId(groupId)
                 || !recordRepository.lockAnyByGroupForShare(groupId).isEmpty())) {
             throw new CustomException(ErrorCode.GROUP_IN_USE);
         }
+        membershipService.checkAdvTrackChange(groupId, track, advMembers);
         if (Objects.equals(name, group.getName()) && track == group.getTrack()) {
             groupWriteGuard.bumpVersion(group);
             return groupAssembler.toDetail(group);

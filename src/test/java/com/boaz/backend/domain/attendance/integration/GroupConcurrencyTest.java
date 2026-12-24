@@ -356,6 +356,15 @@ class GroupConcurrencyTest extends TestcontainersBase {
         return request;
     }
 
+    private Callable<GroupDetailResponse> changeTrack(Long groupId, Track track) {
+        return () -> {
+            GroupUpdateRequest request = new GroupUpdateRequest();
+            ReflectionTestUtils.setField(request, "version", versionOf(groupId));
+            ReflectionTestUtils.setField(request, "track", JsonNullable.of(track));
+            return groupService.update(groupId, request);
+        };
+    }
+
     private Map<String, Object> groupRow(Long groupId) {
         return jdbc.queryForMap("SELECT name, version, deleted_at FROM activity_group WHERE id = ?", groupId);
     }
@@ -572,6 +581,30 @@ class GroupConcurrencyTest extends TestcontainersBase {
                 .isInstanceOfSatisfying(CustomException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.GROUP_IN_USE));
         assertThat(groupRow(groupId)).containsEntry("version", 0L);
+    }
+
+    @Test
+    @DisplayName("ATT-27 TC-020 병행 회원의 두 번째 팀 배정과 첫 팀의 부문 변경이 같이 오면 등록 잠금 순서대로 처리한다. 배정이 "
+            + "먼저면 부문 변경은 두 팀 소속을 보고, 부문 변경이 먼저면 배정은 바뀐 부문을 보고 409 DUPLICATE_GROUP_MEMBERSHIP. "
+            + "병행 부문 팀이 둘인 소속은 남지 않는다")
+    void secondTeamAssignAndTrackChange() throws Exception {
+        Long first = enroll("구성원1", Track.ANALYSIS);
+        Long second = enroll("구성원2", Track.ANALYSIS);
+        Long ownA = groupService.create(seasonId, advTeam("ADV A", enroll("그룹장A"), first)).id();
+        Long ownB = groupService.create(seasonId, advTeam("ADV B", enroll("그룹장B"), second)).id();
+        Long parallel = groupService.create(seasonId, advTeam(Track.ANALYSIS, "ADV 병행", enroll("그룹장C"))).id();
+
+        List<Outcome> assignFirst = assignFirst(assign(parallel, first), changeTrack(ownA, Track.ANALYSIS));
+        List<Outcome> changeFirst = assignFirst(changeTrack(ownB, Track.ANALYSIS), assign(parallel, second));
+
+        assertThat(assignFirst.get(0).error()).isNull();
+        assertThat(assignFirst.get(1).code()).isEqualTo(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
+        assertThat(changeFirst.get(0).error()).isNull();
+        assertThat(changeFirst.get(1).code()).isEqualTo(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
+        assertThat(groupsOf(first)).containsExactly(ownA, parallel);
+        assertThat(groupsOf(second)).containsExactly(ownB);
+        assertThat(jdbc.queryForList("SELECT track FROM activity_group WHERE id IN (?, ?) ORDER BY id", String.class,
+                ownA, ownB)).containsExactly("ENGINEERING", "ANALYSIS");
     }
 
     // ── ATT-28 ──────────────────────────────────────────────────────

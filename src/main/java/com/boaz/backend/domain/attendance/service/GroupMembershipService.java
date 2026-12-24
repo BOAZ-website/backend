@@ -210,6 +210,40 @@ public class GroupMembershipService {
                 && (track == parallelTrack) != (otherTracks.get(0) == parallelTrack);
     }
 
+    /**
+     * ATT-27에서 ADV 팀 부문을 바꾸기 전에 구성원 등록을 X로 잠근다. 호출하는 쪽이 READ COMMITTED로 그룹을 X로 잠근 뒤, 기록을
+     * 잠그기 전에 부른다(잠금 순서 그룹 → 등록 → 기록). 같은 회원을 다른 팀에 배정하거나(ATT-29) 다른 팀의 부문을 바꾸는 요청과
+     * 등록 잠금에서 차례가 정해지므로, 잠근 뒤 읽는 다른 팀 소속은 커밋된 최신 값이다.
+     */
+    List<MemberEnrollment> lockAdvMembers(Long groupId) {
+        List<Long> enrollmentIds = membershipRepository.findMembers(groupId).stream()
+                .map(GroupMembershipRepository.MemberRow::getEnrollmentId).toList();
+        return enrollmentIds.isEmpty() ? List.of() : enrollmentRepository.lockForUpdateByIdIn(enrollmentIds);
+    }
+
+    /**
+     * ATT-27: ADV 팀 부문을 {@code track}으로 바꿔도 구성원마다 배정 규칙({@link #canJoinAdvTeam})이 지켜지는지. 이 팀을 뺀
+     * 살아 있는 ADV 팀 소속으로 새 부문에 다시 배정하는 것처럼 본다. 병행 회원의 두 팀이 둘 다 병행 부문이 되거나 둘 다 아니게
+     * 되면, 또는 병행을 포기한 회원의 팀이 병행 부문이 되면 409 {@code DUPLICATE_GROUP_MEMBERSHIP}이다. {@link #lockAdvMembers}로
+     * 잠근 등록을 넘긴다.
+     */
+    void checkAdvTrackChange(Long groupId, Track track, List<MemberEnrollment> members) {
+        if (members.isEmpty()) {
+            return;
+        }
+        Map<Long, List<Track>> otherTracks = membershipRepository
+                .findLiveGroupsOf(members.stream().map(MemberEnrollment::getId).toList()).stream()
+                .filter(g -> g.getGroupType() == ActivityGroup.GroupType.ADV_TEAM && !g.getGroupId().equals(groupId))
+                .collect(Collectors.groupingBy(GroupMembershipRepository.EnrollmentGroup::getEnrollmentId,
+                        Collectors.mapping(GroupMembershipRepository.EnrollmentGroup::getTrack, Collectors.toList())));
+        members.stream()
+                .filter(e -> !canJoinAdvTeam(e, track, otherTracks.getOrDefault(e.getId(), List.of())))
+                .min(Comparator.comparing(MemberEnrollment::getId))
+                .ifPresent(conflict -> {
+                    throw duplicateMembership(conflict.getMemberId(), OTHER_GROUP_MESSAGE);
+                });
+    }
+
     private CustomException alreadyInThisGroup(Long memberId) {
         return duplicateMembership(memberId, THIS_GROUP_MESSAGE);
     }

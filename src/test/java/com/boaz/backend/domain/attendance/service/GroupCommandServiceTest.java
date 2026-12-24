@@ -138,6 +138,20 @@ class GroupCommandServiceTest extends TestcontainersBase {
                 .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(code);
     }
 
+    private static void assertError(ThrowingCallable call, ErrorCode code, String message) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(CustomException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(code);
+            assertThat(e.getMessage()).isEqualTo(message);
+        });
+    }
+
+    private void markDeleted(ActivityGroup group) {
+        em.clear();
+        em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = :now WHERE id = :id")
+                .setParameter("now", LocalDateTime.now()).setParameter("id", group.getId()).executeUpdate();
+        em.clear();
+    }
+
     /** 멘멘에 참여하지 않는 신입(BASE) 등록. */
     private MemberEnrollment notJoined(String name, Track track) {
         Member member = fx.member(name, null, 28, track, Member.Status.ACTIVE);
@@ -806,6 +820,46 @@ class GroupCommandServiceTest extends TestcontainersBase {
                         GroupCommandServiceTest.update(0L, Map.of("name", "새 " + status))).name())
                         .isEqualTo("새 " + status);
             }
+        }
+
+        @Test
+        @DisplayName("TC-019 [예외] ADV 팀 부문을 바꾸면 구성원이 배정 규칙에 맞지 않게 될 때 409 DUPLICATE_GROUP_MEMBERSHIP: 병행 "
+                + "회원의 두 팀이 둘 다 병행 부문이 되거나 둘 다 아니게 됨, 병행을 포기한 회원의 팀이 병행 부문이 됨. 규칙에 맞는 부문 "
+                + "변경과 이름 변경은 된다. 삭제한 팀은 세지 않는다")
+        void advTrackChangeKeepsTwoTeamRule() {
+            String message = "이서연 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.";
+            ActivityGroup own = fx.advTeam(season, "ADV 1팀", Track.ENGINEERING);
+            ActivityGroup parallelTeam = fx.advTeam(season, "ADV 2팀", Track.ANALYSIS);
+            MemberEnrollment member = enroll(season, "이서연", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            fx.addMember(own, member);
+            fx.addMember(parallelTeam, member);
+
+            assertError(() -> service.update(own.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ANALYSIS))),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, message);
+            assertError(() -> service.update(parallelTeam.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.VISUALIZATION))),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, message);
+            assertThat(service.update(own.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.VISUALIZATION))).track())
+                    .isEqualTo(Track.VISUALIZATION);
+            assertThat(service.update(parallelTeam.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("name", "ADV 새팀"))).name()).isEqualTo("ADV 새팀");
+            assertThat(reload(own).getTrack()).isEqualTo(Track.VISUALIZATION);
+            assertThat(reload(parallelTeam).getTrack()).isEqualTo(Track.ANALYSIS);
+
+            ActivityGroup single = fx.advTeam(season, "ADV 3팀", Track.ENGINEERING);
+            MemberEnrollment quit = enroll(season, "이서연", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            fx.addMember(single, quit);
+            fx.quitParallel(quit, LocalDate.of(2026, 7, 20), MemberEnrollment.ParallelQuitType.GIVE_UP);
+            assertError(() -> service.update(single.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ANALYSIS))),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, message);
+
+            markDeleted(parallelTeam);
+            assertThat(service.update(own.getId(),
+                    GroupCommandServiceTest.update(1L, Map.of("track", Track.ANALYSIS))).track())
+                    .isEqualTo(Track.ANALYSIS);
         }
     }
 
