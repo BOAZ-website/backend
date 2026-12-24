@@ -2,9 +2,8 @@
 Description=BOAZ Backend API Server
 After=network-online.target
 Wants=network-online.target
-# 10분 안에 10번 시작하면 재시작을 멈춤
-StartLimitIntervalSec=600
-StartLimitBurst=10
+StartLimitIntervalSec=60
+StartLimitBurst=3
 
 [Service]
 Type=simple
@@ -12,6 +11,8 @@ User=boaz
 Group=boaz
 WorkingDirectory=/opt/boaz
 
+# load-ssm-env.sh의 조회 제한(60초)보다 길고, 앞선 종료(최대 30초)와 더해도 CodeDeploy ApplicationStart 제한(120초) 안에 들게 함
+TimeoutStartSec=80
 PermissionsStartOnly=true
 ExecStartPre=/opt/boaz/scripts/load-ssm-env.sh
 EnvironmentFile=-/run/boaz/app.env
