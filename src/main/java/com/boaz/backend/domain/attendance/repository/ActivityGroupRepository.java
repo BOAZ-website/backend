@@ -29,6 +29,14 @@ public interface ActivityGroupRepository extends JpaRepository<ActivityGroup, Lo
     @Query("SELECT g FROM ActivityGroup g WHERE g.id = :id")
     Optional<ActivityGroup> findByIdForUpdate(@Param("id") Long id);
 
+    /**
+     * 그룹 행을 공유 잠금한다(HOST 계정 발급 ATT-81). 그룹장 교체(ATT-31)·그룹 삭제(ATT-28)는 그룹 행을 배타 잠금하므로,
+     * 발급이 현재 그룹장을 읽고 계정을 넣는 동안 그룹장이 바뀌지 않는다. 호출하는 쪽은 반기 행을 먼저 잠근다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT g FROM ActivityGroup g WHERE g.id = :id")
+    Optional<ActivityGroup> findByIdForShare(@Param("id") Long id);
+
     /** version만 1 올린다. 그룹 행을 배타 잠금한 쓰기만 부른다({@code GroupWriteGuard#bumpVersion}). */
     @Modifying(flushAutomatically = true)
     @Query("UPDATE ActivityGroup g SET g.version = g.version + 1 WHERE g.id = :id")

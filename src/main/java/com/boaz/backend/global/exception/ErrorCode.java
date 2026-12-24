@@ -149,6 +149,8 @@ public enum ErrorCode {
     BASE_NOT_STARTED(HttpStatus.CONFLICT, "BASE_NOT_STARTED", "BASE 활동이 시작되기 전 주차에는 출결을 입력할 수 없습니다."),
     SEASON_WEEK_VOIDED(HttpStatus.CONFLICT, "SEASON_WEEK_VOIDED",
             "해당 주차는 공통 휴강으로 지정되어 출결을 입력하거나 승인할 수 없습니다."),
+    /** HOST 계정 발급(ATT-81). 요청 {@code enrollment_id}가 경로 그룹의 현재 그룹장 등록과 다르다. */
+    LEADER_CHANGED(HttpStatus.CONFLICT, "LEADER_CHANGED", "그룹장이 바뀌었습니다. 새로고침 후 다시 시도해 주세요."),
     /** ADV HOST 제출(ATT-69). 리더 입력 시작 주차가 없거나 그 전 주차다. 판정은 {@code ScopeGuard#checkGroupEntry}. */
     LEADER_ENTRY_NOT_OPEN(HttpStatus.CONFLICT, "LEADER_ENTRY_NOT_OPEN", "이 주차는 운영지원팀이 직접 입력합니다."),
     SCORE_RULE_SET_NOT_FOUND(HttpStatus.NOT_FOUND,"SCORE_RULE_SET_NOT_FOUND", "점수 규칙 버전을 찾을 수 없습니다."),
