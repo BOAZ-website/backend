@@ -22,13 +22,14 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 현재 그룹장 조회 두 가지를 그룹 생성 API 없이 테스트 데이터({@link AttendanceFixtures})로 실제 MySQL에서 확인한다.
+ * 현재 그룹장 조회와 HOST 계정 정리 조회를 그룹 생성 API 없이 테스트 데이터({@link AttendanceFixtures})로 실제 MySQL에서 확인한다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -197,6 +198,103 @@ class AdminGroupLeaderRepositoryTest extends TestcontainersBase {
             em.flush();
 
             assertThat(currentGroupIds(chulsuAdmin)).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("existsAccountKeepingGroup — HOST 계정을 유지할 그룹(#285)")
+    class ExistsAccountKeepingGroup {
+
+        private boolean keeps(Long excludedGroupId) {
+            em.flush();
+            em.clear();
+            return repository.existsAccountKeepingGroup(chulsu.getId(), excludedGroupId);
+        }
+
+        @Test
+        @DisplayName("TC-011 ACTIVE 반기 그룹의 현재 그룹장이면 true, 그 그룹을 빼고 세면 false")
+        void activeGroup() {
+            fx.assignLeader(sqlStudy, chulsuEnrollment);
+
+            assertThat(keeps(null)).isTrue();
+            assertThat(keeps(sqlStudy.getId())).isFalse();
+        }
+
+        @Test
+        @DisplayName("TC-012 DRAFT 반기 그룹은 유지 대상이고 ARCHIVED 반기 그룹은 아니다")
+        void draftKeepsArchivedNot() {
+            ActivitySeason archived = fx.season(2026, ActivitySeason.Half.H1, ActivitySeason.Status.ARCHIVED);
+            fx.assignLeader(fx.generalStudy(fx.period(archived, SeasonPeriod.Type.SEMESTER), "지난 스터디"),
+                    fx.enroll(chulsu, archived));
+            assertThat(keeps(null)).isFalse();
+
+            ActivitySeason draft = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+            fx.assignLeader(fx.advTeam(draft, "다음 ADV 1팀"), fx.enroll(chulsu, draft));
+            assertThat(keeps(null)).isTrue();
+        }
+
+        @Test
+        @DisplayName("TC-013 운영 기간이 끝난 스터디도 반기가 ACTIVE면 유지 대상이다(ATT-70·71 운영 기간 뒤 제출)")
+        void endedStudyInActiveSeason() {
+            SeasonPeriod past = em.persistFlushFind(SeasonPeriod.builder()
+                    .activitySeasonId(active.getId()).periodType(SeasonPeriod.Type.VACATION)
+                    .startDate(LocalDate.of(2020, 3, 2)).endDate(LocalDate.of(2020, 4, 26))
+                    .build());
+            fx.assignLeader(fx.generalStudy(past, "끝난 방학 스터디"), chulsuEnrollment);
+
+            assertThat(keeps(null)).isTrue();
+        }
+
+        @Test
+        @DisplayName("TC-014 해임된 그룹장 행, 삭제된 그룹, 다른 회원이 그룹장인 그룹은 세지 않는다")
+        void ignoresRevokedDeletedAndOthers() {
+            AdminGroupLeader revoked = fx.assignLeader(sqlStudy, chulsuEnrollment);
+            fx.changeLeader(revoked, fx.enroll(fx.member("영희"), active));
+            ActivityGroup deleted = fx.advTeam(active, "ADV 1팀");
+            fx.assignLeader(deleted, chulsuEnrollment);
+            em.getEntityManager()
+                    .createNativeQuery("UPDATE activity_group SET deleted_at = NOW(6) WHERE id = " + deleted.getId())
+                    .executeUpdate();
+
+            assertThat(keeps(null)).isFalse();
+        }
+    }
+
+    @Nested
+    @DisplayName("findLiveHostAdminIdsLedInSeason — 반기 종료 정리 후보(#285)")
+    class FindLiveHostAdminIdsLedInSeason {
+
+        @Test
+        @DisplayName("TC-015 그 반기에 그룹장 행(현재·해임)이 있는 회원의 삭제되지 않은 HOST 계정만 id 오름차순으로 한 번씩 준다. "
+                + "운영진 계정, 삭제된 계정, 다른 반기의 그룹장은 빠진다")
+        void candidates() {
+            Member younghee = fx.member("영희");
+            Admin youngheeAdmin = fx.admin(younghee);
+            MemberEnrollment youngheeEnrollment = fx.enroll(younghee, active);
+            AdminGroupLeader chulsuLeader = fx.assignLeader(sqlStudy, chulsuEnrollment);
+            fx.changeLeader(chulsuLeader, youngheeEnrollment);
+            fx.assignLeader(fx.advTeam(active, "ADV 1팀"), youngheeEnrollment);
+
+            Member operator = fx.member("민수");
+            em.persistFlushFind(Admin.builder().username("op_minsu").password("{noop}pw").role(Admin.Role.TEAM)
+                    .name("민수").track(operator.getTrack()).term(operator.getTerm()).teamName(Admin.TeamName.기획팀)
+                    .memberId(operator.getId()).build());
+            fx.assignLeader(fx.advTeam(active, "ADV 2팀"), fx.enroll(operator, active));
+
+            Member deleted = fx.member("지훈");
+            Admin deletedAdmin = fx.admin(deleted);
+            fx.assignLeader(fx.advTeam(active, "ADV 3팀"), fx.enroll(deleted, active));
+            em.find(Admin.class, deletedAdmin.getId()).softDelete();
+
+            Member other = fx.member("서연");
+            fx.admin(other);
+            ActivitySeason draft = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+            fx.assignLeader(fx.advTeam(draft, "다음 ADV 1팀"), fx.enroll(other, draft));
+            em.flush();
+            em.clear();
+
+            assertThat(repository.findLiveHostAdminIdsLedInSeason(active.getId()))
+                    .containsExactly(chulsuAdmin.getId(), youngheeAdmin.getId());
         }
     }
 }

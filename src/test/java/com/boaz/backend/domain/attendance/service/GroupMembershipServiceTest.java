@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.service.HostAccountCleaner;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
@@ -40,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, GroupMembershipService.class, GroupLeaderService.class, GroupWriteGuard.class,
-        GroupAssembler.class, SeasonWriteGuard.class, MutableClock.Config.class})
+        GroupAssembler.class, SeasonWriteGuard.class, HostAccountCleaner.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("그룹 구성원 배정·해제")
 class GroupMembershipServiceTest extends TestcontainersBase {

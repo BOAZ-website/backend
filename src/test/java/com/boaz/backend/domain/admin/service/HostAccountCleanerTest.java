@@ -1,0 +1,156 @@
+package com.boaz.backend.domain.admin.service;
+
+import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.attendance.AttendanceFixtures;
+import com.boaz.backend.domain.attendance.HostAccountFixtures;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.member.entity.Member;
+import com.boaz.backend.global.config.JpaConfig;
+import com.boaz.backend.support.TestcontainersBase;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.time.LocalDate;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * HOST 계정 정리(#285). 그룹장 교체·그룹 삭제에서의 정리는 {@code GroupLeaderServiceTest}(ATT-31 TC-018·019)와
+ * {@code GroupCommandServiceTest}(ATT-28 TC-016·017)가 API 단위로 본다. 여기서는 유지 조건의 경계와 반기 종료 정리를 본다.
+ */
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Import({JpaConfig.class, HostAccountCleaner.class})
+@ActiveProfiles("test")
+@DisplayName("HOST 계정 정리")
+class HostAccountCleanerTest extends TestcontainersBase {
+
+    @Autowired TestEntityManager em;
+    @Autowired HostAccountCleaner cleaner;
+
+    private AttendanceFixtures fx;
+    private HostAccountFixtures accounts;
+    private ActivitySeason active;
+
+    @BeforeEach
+    void setUp() {
+        fx = new AttendanceFixtures(em);
+        accounts = new HostAccountFixtures(em);
+        active = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
+    }
+
+    /** 반기에 등록하고 그 반기 ADV 팀의 현재 그룹장으로 넣는다. */
+    private ActivityGroup leadAdv(Member member, ActivitySeason season, String name) {
+        ActivityGroup team = fx.advTeam(season, name);
+        fx.assignLeader(team, fx.enroll(member, season));
+        return team;
+    }
+
+    private void archive(ActivitySeason season) {
+        em.getEntityManager().createNativeQuery("UPDATE activity_season SET status = 'ARCHIVED' WHERE id = :id")
+                .setParameter("id", season.getId()).executeUpdate();
+        em.clear();
+    }
+
+    @Test
+    @DisplayName("TC-001 해임한 그룹장에게 활성 계정이 없으면 아무것도 하지 않고 false다")
+    void noAccount() {
+        Member member = fx.member("최유진");
+        ActivityGroup team = leadAdv(member, active, "ADV 1팀");
+
+        assertThat(cleaner.cleanupAfterRevoke(member.getId(), team.getId())).isFalse();
+    }
+
+    @Test
+    @DisplayName("TC-002 남은 그룹이 ACTIVE 반기의 운영 기간이 끝난 스터디나 DRAFT 반기 그룹이면 HOST 계정을 유지하고, ARCHIVED 반기 "
+            + "그룹뿐이면 지운다")
+    void keepingGroups() {
+        Member ended = fx.member("최유진");
+        Admin endedHost = fx.admin(ended);
+        MemberEnrollment endedEnrollment = fx.enroll(ended, active);
+        ActivityGroup endedTeam = fx.advTeam(active, "ADV 1팀");
+        fx.assignLeader(endedTeam, endedEnrollment);
+        SeasonPeriod past = em.persistFlushFind(SeasonPeriod.builder()
+                .activitySeasonId(active.getId()).periodType(SeasonPeriod.Type.VACATION)
+                .startDate(LocalDate.of(2020, 3, 2)).endDate(LocalDate.of(2020, 4, 26))
+                .build());
+        fx.assignLeader(fx.generalStudy(past, "끝난 방학 스터디"), endedEnrollment);
+
+        Member next = fx.member("박지훈");
+        Admin nextHost = fx.admin(next);
+        ActivityGroup nextTeam = leadAdv(next, active, "ADV 2팀");
+        leadAdv(next, fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT), "다음 ADV 1팀");
+
+        Member old = fx.member("김민수");
+        Admin oldHost = fx.admin(old);
+        ActivityGroup oldTeam = leadAdv(old, active, "ADV 3팀");
+        leadAdv(old, fx.season(2025, ActivitySeason.Half.H2, ActivitySeason.Status.ARCHIVED), "지난 ADV 1팀");
+
+        assertThat(cleaner.cleanupAfterRevoke(ended.getId(), endedTeam.getId())).isFalse();
+        assertThat(cleaner.cleanupAfterRevoke(next.getId(), nextTeam.getId())).isFalse();
+        assertThat(cleaner.cleanupAfterRevoke(old.getId(), oldTeam.getId())).isTrue();
+        assertThat(accounts.isDeleted(endedHost.getId())).isFalse();
+        assertThat(accounts.isDeleted(nextHost.getId())).isFalse();
+        assertThat(accounts.isDeleted(oldHost.getId())).isTrue();
+    }
+
+    @Test
+    @DisplayName("TC-003 반기 종료 정리: 그 반기 그룹장의 HOST 계정 중 남은 그룹이 없는 것만 지우고 refresh token도 지운다. 다음 반기"
+            + "(DRAFT) 그룹장, 운영진, 다른 반기만 맡은 HOST는 그대로다")
+    void cleanupHostAccounts() {
+        Member a = fx.member("최유진");
+        Admin aHost = fx.admin(a);
+        accounts.refreshToken(aHost);
+        leadAdv(a, active, "ADV 1팀");
+
+        Member b = fx.member("박지훈");
+        Admin bHost = fx.admin(b);
+        accounts.refreshToken(bHost);
+        leadAdv(b, active, "ADV 2팀");
+        ActivitySeason draft = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+        leadAdv(b, draft, "다음 ADV 1팀");
+
+        Member c = fx.member("김민수");
+        Admin cOperator = accounts.operator(c, Admin.TeamName.운영지원팀);
+        leadAdv(c, active, "ADV 3팀");
+
+        Member d = fx.member("이서연");
+        Admin dHost = fx.admin(d);
+        leadAdv(d, draft, "다음 ADV 2팀");
+
+        archive(active);
+        int removed = cleaner.cleanupHostAccounts(active.getId());
+
+        assertThat(removed).isOne();
+        assertThat(accounts.isDeleted(aHost.getId())).isTrue();
+        assertThat(accounts.refreshTokenCount(aHost.getId())).isZero();
+        assertThat(accounts.isDeleted(bHost.getId())).isFalse();
+        assertThat(accounts.refreshTokenCount(bHost.getId())).isOne();
+        assertThat(accounts.isDeleted(cOperator.getId())).isFalse();
+        assertThat(accounts.isDeleted(dHost.getId())).isFalse();
+    }
+
+    @Test
+    @DisplayName("TC-004 반기 종료 정리를 다시 불러도 이미 지운 계정은 건드리지 않고 0을 돌려준다")
+    void cleanupTwice() {
+        Member a = fx.member("최유진");
+        fx.admin(a);
+        leadAdv(a, active, "ADV 1팀");
+        archive(active);
+
+        assertThat(cleaner.cleanupHostAccounts(active.getId())).isOne();
+        em.flush();
+        em.clear();
+        assertThat(cleaner.cleanupHostAccounts(active.getId())).isZero();
+    }
+}
