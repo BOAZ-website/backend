@@ -2,7 +2,10 @@ package com.boaz.backend.global.security.authz;
 
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminPermissionOverride;
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.admin.repository.AdminPermissionOverrideRepository;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup.GroupType;
 import com.boaz.backend.support.AuthFixtures;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -11,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -26,7 +30,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 기본 세트 − REVOKE + GRANT 병합. 리더십 파생(계산식 3항)은 이번 범위 밖이라 여기서도 다루지 않는다.
+ * 기본 세트 − REVOKE + GRANT + 리더십 파생. 리더십 파생의 그룹 조회 조건(반기 ACTIVE·삭제 안 됨·현재 그룹장)은
+ * {@code AdminGroupLeaderRepositoryTest}, 실제 DB에서 담당 그룹 판정까지 이어 본 격자는 {@code GroupEntryScopeGridTest}가 본다.
  */
 @ExtendWith(MockitoExtension.class)
 class EffectivePermissionsTest {
@@ -34,6 +39,7 @@ class EffectivePermissionsTest {
     @InjectMocks EffectivePermissions effectivePermissions;
 
     @Mock AdminPermissionOverrideRepository overrideRepository;
+    @Mock AdminGroupLeaderRepository leaderRepository;
 
     private AdminPermissionOverride override(Permission permission, AdminPermissionOverride.Effect effect) {
         return AdminPermissionOverride.builder()
@@ -204,6 +210,68 @@ class EffectivePermissionsTest {
             assertThat(actual.get(1L)).isEqualTo(DefaultPermissions.of(Admin.Role.MASTER, Admin.TeamName.서비스운영팀));
             assertThat(actual.get(2L)).containsExactly(ADMIN_ACCOUNT_SELF_WRITE);
             assertThat(actual.get(3L)).contains(CONTENT_WRITE);
+        }
+    }
+
+    @Nested
+    @DisplayName("리더십 파생 — 현재 그룹장인 ACTIVE 반기 그룹의 종류별 담당 그룹 권한")
+    class Leadership {
+
+        private Admin withMember(Admin admin, Long memberId) {
+            ReflectionTestUtils.setField(admin, "memberId", memberId);
+            return admin;
+        }
+
+        private ActivityGroup group(GroupType type) {
+            return ActivityGroup.builder().activitySeasonId(1L).groupType(type).name("그룹").build();
+        }
+
+        @Test
+        @DisplayName("TC-012 HOST가 ADV 팀 그룹장이면 기본 권한에 ADV 담당 그룹 조회·입력만 더한다")
+        void hostAdvLeader() {
+            Admin host = withMember(AuthFixtures.admin(2L, Admin.Role.HOST, Admin.TeamName.그룹리더), 70L);
+            when(leaderRepository.findCurrentGroupsByAdminId(2L)).thenReturn(List.of(group(GroupType.ADV_TEAM)));
+
+            assertThat(effectivePermissions.of(host)).containsExactlyInAnyOrder(ADMIN_ACCOUNT_SELF_WRITE,
+                    ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ, ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE);
+            verify(overrideRepository, never()).findByAdminId(anyLong());
+        }
+
+        @Test
+        @DisplayName("TC-013 운영진이 스터디와 ADV 팀 그룹장을 겸하면 override를 적용한 권한에 두 종류의 담당 그룹 권한을 모두 더한다")
+        void operatorLeadsBoth() {
+            Admin team = withMember(AuthFixtures.admin(1L, Admin.Role.TEAM, Admin.TeamName.기획팀), 71L);
+            givenOverrides(1L, override(MEMBER_ACTIVE_READ, AdminPermissionOverride.Effect.REVOKE));
+            when(leaderRepository.findCurrentGroupsByAdminId(1L))
+                    .thenReturn(List.of(group(GroupType.STUDY), group(GroupType.STUDY), group(GroupType.ADV_TEAM)));
+
+            Set<Permission> actual = effectivePermissions.of(team);
+
+            assertThat(actual).doesNotContain(MEMBER_ACTIVE_READ).contains(EVALUATION_OWN_TRACK_WRITE,
+                    ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ, ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE,
+                    ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ, ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE);
+        }
+
+        @Test
+        @DisplayName("TC-014 맡은 그룹이 없으면 담당 그룹 권한이 없고, 회원 연결이 없는 계정은 그룹장 조회를 보내지 않는다")
+        void noLeadership() {
+            Admin host = withMember(AuthFixtures.admin(2L, Admin.Role.HOST, Admin.TeamName.그룹리더), 70L);
+            Admin unlinked = AuthFixtures.admin(3L, Admin.Role.MASTER, Admin.TeamName.서비스운영팀);
+
+            assertThat(effectivePermissions.of(host)).containsExactly(ADMIN_ACCOUNT_SELF_WRITE);
+            assertThat(effectivePermissions.of(unlinked))
+                    .isEqualTo(DefaultPermissions.of(Admin.Role.MASTER, Admin.TeamName.서비스운영팀));
+            verify(leaderRepository).findCurrentGroupsByAdminId(2L);
+            verify(leaderRepository, never()).findCurrentGroupsByAdminId(3L);
+        }
+
+        @Test
+        @DisplayName("TC-015 여러 계정 일괄 계산은 리더십 파생을 넣지 않고 그룹장 조회도 보내지 않는다")
+        void bulkSkipsLeadership() {
+            Admin host = withMember(AuthFixtures.admin(2L, Admin.Role.HOST, Admin.TeamName.그룹리더), 70L);
+
+            assertThat(effectivePermissions.of(List.of(host)).get(2L)).containsExactly(ADMIN_ACCOUNT_SELF_WRITE);
+            verify(leaderRepository, never()).findCurrentGroupsByAdminId(anyLong());
         }
     }
 }

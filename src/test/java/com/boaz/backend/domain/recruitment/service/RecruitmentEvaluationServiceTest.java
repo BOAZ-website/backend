@@ -1,6 +1,7 @@
 package com.boaz.backend.domain.recruitment.service;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.admin.repository.AdminRepository;
 import com.boaz.backend.domain.recruitment.dto.request.EvaluationSaveRequest;
 import com.boaz.backend.domain.recruitment.dto.request.FinalDecisionUpdateRequest;
@@ -69,7 +70,8 @@ class RecruitmentEvaluationServiceTest {
     @Mock AdminRepository adminRepository;
     @Spy  ObjectMapper objectMapper;
     // 3층 판정을 실제로 태운다 — 부문 범위가 permission 으로 갈리는지를 이 테스트가 본다.
-    @Spy  ScopeGuard scopeGuard;
+    // 부문 판정(checkTrack)은 그룹장 조회를 쓰지 않아 빈 목으로 만든다.
+    @Spy  ScopeGuard scopeGuard = new ScopeGuard(mock(AdminGroupLeaderRepository.class));
     // 평가자 풀 계산용 — 여러 계정의 유효 권한을 한 번에 계산하는 of(Collection) 만 쓰여야 한다.
     @Mock EffectivePermissions effectivePermissions;
 

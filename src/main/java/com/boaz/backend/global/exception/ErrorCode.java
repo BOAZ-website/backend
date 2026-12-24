@@ -149,7 +149,9 @@ public enum ErrorCode {
     BASE_NOT_STARTED(HttpStatus.CONFLICT, "BASE_NOT_STARTED", "BASE 활동이 시작되기 전 주차에는 출결을 입력할 수 없습니다."),
     SEASON_WEEK_VOIDED(HttpStatus.CONFLICT, "SEASON_WEEK_VOIDED",
             "해당 주차는 공통 휴강으로 지정되어 출결을 입력하거나 승인할 수 없습니다."),
-    SCORE_RULE_SET_NOT_FOUND(HttpStatus.NOT_FOUND, "SCORE_RULE_SET_NOT_FOUND", "점수 규칙 버전을 찾을 수 없습니다."),
+    /** ADV HOST 제출(ATT-69). 리더 입력 시작 주차가 없거나 그 전 주차다. 판정은 {@code ScopeGuard#checkGroupEntry}. */
+    LEADER_ENTRY_NOT_OPEN(HttpStatus.CONFLICT, "LEADER_ENTRY_NOT_OPEN", "이 주차는 운영지원팀이 직접 입력합니다."),
+    SCORE_RULE_SET_NOT_FOUND(HttpStatus.NOT_FOUND,"SCORE_RULE_SET_NOT_FOUND", "점수 규칙 버전을 찾을 수 없습니다."),
     /** 응답 {@code data.missing_rule_keys}에 빠진 필수 키({@code scope}, {@code rule_key})를 담는다. 명세에 없어 #281에서 정했다. */
     SCORE_RULE_SET_INCOMPLETE(HttpStatus.CONFLICT, "SCORE_RULE_SET_INCOMPLETE", "필수 점수 규칙이 빠진 버전입니다.");
 

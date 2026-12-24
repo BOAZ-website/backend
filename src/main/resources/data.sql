@@ -79,8 +79,8 @@ INSERT INTO admin (id, username, password, role, name, track, term, team_name, c
 VALUES (8, 'boaz_ops_support', '$2a$10$7GogA3bv05pd830JHPishOFHtneEqmpZgE2s9fZuoARQxDZGg6N.y', 'TEAM', '윤영지', 'ANALYSIS', 27, '운영지원팀', 1, 8, FALSE, NOW(), NOW());
 
 -- id=9: 그룹리더(HOST) — 기본 세트는 본인 계정 수정 하나뿐.
---       입력탭 _OWN_GROUP_ 권한은 admin_group_leader 에서 파생되는데 그 계산이 아직 범위 밖이라
---       지금 이 계정은 본인 계정 수정만 할 수 있다.
+--       입력탭 _OWN_GROUP_ 권한은 회원(member_id=9)이 ACTIVE 반기 그룹의 현재 그룹장일 때 admin_group_leader 에서
+--       매 요청 파생된다. 이 시드에는 그룹장 행이 없어 지금 이 계정은 본인 계정 수정만 할 수 있다.
 INSERT INTO admin (id, username, password, role, name, track, term, team_name, created_by, member_id, is_leader, created_at, updated_at)
 VALUES (9, 'boaz_group_leader', '$2a$10$7GogA3bv05pd830JHPishOFHtneEqmpZgE2s9fZuoARQxDZGg6N.y', 'HOST', '김대표', 'VISUALIZATION', 26, '그룹리더', 1, 9, FALSE, NOW(), NOW());
 

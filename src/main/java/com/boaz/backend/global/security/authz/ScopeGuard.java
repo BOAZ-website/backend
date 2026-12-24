@@ -1,13 +1,20 @@
 package com.boaz.backend.global.security.authz;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository.CurrentGroupLeader;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.service.SeasonSchedule;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -22,19 +29,21 @@ import java.util.Set;
  * <p>주체의 권한은 {@code AdminUserDetails}가 이미 계산한 집합을 받는다. 여기서 다시 계산하면 같은 오버라이드 조회가
  * 한 번 더 나간다. 대상 계정과 role은 서비스가 DB에서 읽은, 삭제되지 않은 계정의 값을 받는다.
  *
- * <p>판정 축은 넷인데 이 클래스가 갖는 것은 셋이다.
+ * <p>판정 축은 넷이다. 설계문서(HOST 설계 6절)는 2층을 "기능 단위 인가", 3층을 "객체 단위 인가"라고 부른다.
  * <ul>
  *   <li>축 ① 부문 — {@link #checkTrack}</li>
- *   <li>축 ② 담당 그룹 — <b>이번 범위 밖.</b> {@code admin_group_leader ⋈ activity_group}으로 그룹 타입까지
- *       확인하고 주차 경과 조건이 딸리는 판정인데, 출결 도메인과 {@code activity_group}이 아직 없어 호출부가
- *       없다 </li>
+ *   <li>축 ② 담당 그룹 — {@link #checkGroupEntry}(HOST 출결 입력), 제출이 속한 그룹 종류 —
+ *       {@link #checkSubmissionReview}(제출 검토). 이 축만 DB를 읽는다(현재 그룹장 조회 1회)</li>
  *   <li>축 ③ 본인과 대상 계정의 role — {@link #checkAccountRead}, {@link #checkPasswordWrite},
  *       {@link #checkOperatorTeamWrite}, {@link #checkPermissionWrite}</li>
  *   <li>축 ④ 대상 회원 상태: {@link #checkMemberRead}, {@link #checkMemberWrite}</li>
  * </ul>
  */
 @Component
+@RequiredArgsConstructor
 public class ScopeGuard {
+
+    private final AdminGroupLeaderRepository leaderRepository;
 
     /**
      * 축 ① 부문 — 서류 평가.
@@ -131,5 +140,95 @@ public class ScopeGuard {
         if (!permissions.contains(required)) {
             throw new CustomException(ErrorCode.ACCESS_DENIED);
         }
+    }
+
+    /**
+     * 축 ② 담당 그룹 — HOST 출결 입력(ATT-67~71의 그룹 조회·제출). 서비스가 그룹·반기를 읽고 그룹·주차 검증(그룹 종류,
+     * 반기·기간 안 주차 등 누가 호출해도 같은 검증)을 한 뒤 부른다. 판정 순서와 실패 응답:
+     * <ol>
+     *   <li>그룹 종류·동작의 담당 그룹 permission({@code ATTENDANCE_*_ENTRY_OWN_GROUP_*})이 없으면 403</li>
+     *   <li>요청 계정의 회원이 이 그룹의 현재 그룹장이 아니면 403(해임된 그룹장, 다른 그룹 그룹장 포함)</li>
+     *   <li>그룹이 삭제됐거나 반기가 ACTIVE가 아니면 403</li>
+     *   <li>(쓰기, ADV 팀만) 리더 입력 시작 주차 전이면 409 {@code LEADER_ENTRY_NOT_OPEN}</li>
+     * </ol>
+     *
+     * <p>명세(ATT-67~71)를 따라 설계 5.3과 다르게 정했다(#285 오너 결정 2026-12-24).
+     * <ul>
+     *   <li>모든 그룹 permission으로 통과시키는 단계가 없다. 리더 경로는 HOST 전용이고 운영진은 운영진 화면(ATT-41·42·48·50)을
+     *       쓴다. 운영진이 그룹장을 겸하면 리더십 파생으로 담당 그룹 permission을 받아 자기 그룹만 통과한다.</li>
+     *   <li>그룹 조건은 반기 ACTIVE다. 스터디 운영 기간이 끝나도 반기가 ACTIVE면 제출할 수 있다(ATT-70·71, 출결 담당 결정
+     *       2026-12-19). 유효 권한의 리더십 파생({@link EffectivePermissions})과 같은 기준이다.</li>
+     *   <li>주차 마감은 막지 않는다. 마감 뒤 제출은 지각 제출로 표시한다(ATT-69·71, 2026-12-09). {@code WEEK_CLOSED}는 없다.</li>
+     *   <li>미래 주차(409 {@code WEEK_NOT_STARTED})·휴강 주차 판정은 제출 서비스가 한다.</li>
+     * </ul>
+     *
+     * <p>ADV 리더 입력 시작 주차는 반기 {@code adv_leader_entry_from_week_no}(ADV 활동 주차 번호)다. 번호가 없거나, 주차의 ADV
+     * 활동 주차 번호가 그보다 작거나, ADV 1주차 전 주차면 막는다. 휴강 주차는 바로 앞 ADV 활동 주차 번호로 판정한다
+     * ({@link SeasonSchedule#isAdvLeaderEntryOpen}, ATT-08·68·69와 같은 기준).
+     *
+     * @param group    서비스가 읽은 대상 그룹
+     * @param season   그 그룹의 반기
+     * @param schedule ADV 팀 쓰기에서만 쓴다. 그 반기의 주차 계산. 그 밖에는 null이어도 된다
+     * @param weekNo   ADV 팀 쓰기에서만 쓴다. 제출 주차의 공통 주차 번호({@code season_week.week_no})
+     */
+    public void checkGroupEntry(Admin admin, Set<Permission> permissions, ActivityGroup group, ActivitySeason season,
+                                AccessAction action, SeasonSchedule schedule, Integer weekNo) {
+        if (!Objects.equals(group.getActivitySeasonId(), season.getId())) {
+            throw new IllegalArgumentException("그룹의 반기가 아님: group=" + group.getId() + ", season=" + season.getId());
+        }
+        if (!permissions.contains(ownGroupPermission(group.getGroupType(), action))) {
+            throw new CustomException(ErrorCode.ACCESS_DENIED);
+        }
+        if (!isCurrentLeader(admin, group.getId())) {
+            throw new CustomException(ErrorCode.ACCESS_DENIED);
+        }
+        if (group.isDeleted() || season.getStatus() != ActivitySeason.Status.ACTIVE) {
+            throw new CustomException(ErrorCode.ACCESS_DENIED);
+        }
+        if (action == AccessAction.WRITE && group.getGroupType() == ActivityGroup.GroupType.ADV_TEAM) {
+            if (schedule == null || weekNo == null) {
+                throw new IllegalArgumentException("ADV 쓰기에는 주차 계산과 주차 번호가 필요함: group=" + group.getId());
+            }
+            if (!schedule.isAdvLeaderEntryOpen(weekNo, season.getAdvLeaderEntryFromWeekNo())) {
+                throw new CustomException(ErrorCode.LEADER_ENTRY_NOT_OPEN);
+            }
+        }
+    }
+
+    /**
+     * 축 ② 제출이 속한 그룹 종류 — 제출 상세 조회·증빙 URL(READ, ATT-44·45), 승인(WRITE, ATT-46). 2층은 ADV·스터디 권한 중
+     * 하나만 있어도 통과시키므로, 오버라이드로 한쪽 권한만 가진 계정이 다른 종류의 제출을 다루지 못하게 여기서 다시 본다.
+     * 담당 그룹 permission은 보지 않는다. 서비스가 반기 공유 잠금 뒤 제출과 그룹을 읽고 부른다.
+     *
+     * @param groupType 서비스가 DB에서 읽은 제출 그룹의 종류. 요청값이 아니다
+     */
+    public void checkSubmissionReview(Set<Permission> permissions, ActivityGroup.GroupType groupType,
+                                      AccessAction action) {
+        if (!permissions.contains(reviewPermission(groupType, action))) {
+            throw new CustomException(ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    private boolean isCurrentLeader(Admin admin, Long groupId) {
+        return admin.getMemberId() != null && leaderRepository.findCurrentLeader(groupId)
+                .map(CurrentGroupLeader::getMemberId)
+                .filter(admin.getMemberId()::equals)
+                .isPresent();
+    }
+
+    private static Permission ownGroupPermission(ActivityGroup.GroupType type, AccessAction action) {
+        return switch (type) {
+            case ADV_TEAM -> action == AccessAction.READ
+                    ? Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ : Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE;
+            case STUDY -> action == AccessAction.READ
+                    ? Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ : Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE;
+        };
+    }
+
+    private static Permission reviewPermission(ActivityGroup.GroupType type, AccessAction action) {
+        return switch (type) {
+            case ADV_TEAM -> action == AccessAction.READ ? Permission.ATTENDANCE_ADV_READ : Permission.ATTENDANCE_ADV_WRITE;
+            case STUDY -> action == AccessAction.READ ? Permission.ATTENDANCE_STUDY_READ : Permission.ATTENDANCE_STUDY_WRITE;
+        };
     }
 }
