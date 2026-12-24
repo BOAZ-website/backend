@@ -51,8 +51,9 @@ class ParallelEligibilityPolicy {
                 .collect(Collectors.toMap(ActivitySeason::getId, Function.identity()));
         Set<Long> blocked = new HashSet<>();
         bySeason.forEach((seasonId, enrollments) -> {
+            // 등록을 읽은 뒤 반기 삭제(ATT-83)가 커밋되면 반기를 찾지 못한다. 지운 반기는 이전 반기로 보지 않는다.
             ActivitySeason previous = seasons.get(seasonId);
-            if (SEASON_ORDER.compare(previous, season) < 0) {
+            if (previous != null && SEASON_ORDER.compare(previous, season) < 0) {
                 blocked.addAll(penalizedMembers(previous, enrollments));
             }
         });
