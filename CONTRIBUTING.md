@@ -22,4 +22,3 @@ BOAZ 공식 홈페이지의 사용자·관리자 API 서버입니다(Java 21, Sp
 
 - PR 전에 `./gradlew test`를 실행합니다. Repository·통합 테스트는 Testcontainers(MySQL)를 쓰므로 Docker가 실행 중이어야 합니다.
 - 엔티티를 바꿨다면 `src/main/resources/db/migration/`에 마이그레이션 파일을 추가합니다.
-- API 응답(DTO)을 바꾸면 frontend의 `pnpm generate:types`로 타입을 다시 만들어야 하므로 PR에 적어 둡니다.
