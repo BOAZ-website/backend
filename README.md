@@ -171,3 +171,9 @@ Developer ──(Push/Merge)──> GitHub Actions ──(Upload Bundle)──> 
 | <img src="https://github.com/wsxchoi.png" width="50" height="50" alt="최우성"/> | 최우성 | [@wsxchoi](https://github.com/wsxchoi) | 27기 엔지니어링 | Member |
 | <img src="https://github.com/galgalrobot.png" width="50" height="50" alt="권준희"/> | 권준희 | [@galgalrobot](https://github.com/galgalrobot) | 27기 엔지니어링 | Member |
 
+
+## 📄 License
+
+Copyright 2026 BOAZ contributors
+
+이 저장소의 코드는 [Apache-2.0](./LICENSE)으로 배포합니다. BOAZ 이름과 로고는 이 라이선스에 포함되지 않습니다.
