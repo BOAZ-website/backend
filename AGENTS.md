@@ -71,3 +71,12 @@
 이 저장소에만 있는 규칙이다. 공통 규칙은 위 "작업별로 먼저 읽을 playbook 문서"를 따른다.
 - 커밋: `type: 설명 (#이슈번호)`(type은 feat fix docs style refactor test chore ci build perf revert), 훅 있음(`commit-msg`. `git config core.hooksPath .githooks`)
 - PR 저장소별 확인: 엔티티 변경 시 마이그레이션 파일과 `./gradlew test`
+
+## 이 저장소
+
+BOAZ 홈페이지와 관리자 콘솔이 쓰는 API 서버(Java 21, Spring Boot 3.4, JPA, MySQL). 설치·환경 변수·실행은 `README.md` "Getting Started"를 본다.
+
+- PR 전 검사: `./gradlew test`. Repository·통합 테스트가 Testcontainers를 쓰므로 Docker를 켜 둔다.
+- `local` 프로필은 시작할 때 테이블을 새로 만들고 `data.sql`로 비운 뒤 초기 데이터를 넣는다. 남겨야 할 데이터를 로컬 DB에 두지 않는다.
+- 엔티티를 바꾸면 `src/main/resources/db/migration`에 마이그레이션 파일을 추가한다. 작성 규칙은 `src/main/resources/db/README.md`를 따른다. `local`은 Flyway를 쓰지 않아 빠뜨려도 로컬에서는 드러나지 않는다.
+- API를 추가하면 `SecurityConfig`의 경로 목록에도 추가한다. 목록에 없는 경로는 모두 거부된다. 관리자 API의 기능별 권한은 컨트롤러의 `@PreAuthorize`로 정한다.
