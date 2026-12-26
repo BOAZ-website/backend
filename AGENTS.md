@@ -69,7 +69,8 @@
 ## 협업 규칙
 
 이 저장소에만 있는 규칙이다. 공통 규칙은 위 "작업별로 먼저 읽을 playbook 문서"를 따른다.
-- 커밋: `type: 설명 (#이슈번호)`(type은 feat fix docs style refactor test chore ci build perf revert), 훅 있음(`commit-msg`. `git config core.hooksPath .githooks`)
+- 커밋: `type: 설명 (#이슈번호)`(type은 feat fix docs style refactor test chore ci build perf revert), 훅 있음(`commit-msg`)
+- 커밋 훅: 클론한 뒤 `git config core.hooksPath .githooks`를 한 번 실행해 켠다. AI 도구는 커밋하기 전에 `git config core.hooksPath`가 `.githooks`인지 확인하고, 아니면 이 명령을 실행한다. 훅은 건너뛰지 않는다.
 - PR 저장소별 확인: 엔티티 변경 시 마이그레이션 파일과 `./gradlew test`
 
 ## 이 저장소
