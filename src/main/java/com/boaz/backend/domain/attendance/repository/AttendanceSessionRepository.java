@@ -22,6 +22,9 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
     List<AttendanceSession> findByActivityTypeAndTrackAndWeekIdIn(AttendanceSession.ActivityType activityType,
                                                                    Track track, Collection<Long> weekIds);
 
+    /** ADV 출석부 조회(ATT-41)가 팀들의 출석부를 한 번에 찾는다. {@code group_id}는 ADV 출석부에만 있다. */
+    List<AttendanceSession> findByGroupIdInAndWeekIdIn(Collection<Long> groupIds, Collection<Long> weekIds);
+
     /**
      * 반기 수정(ATT-04)이 지울 주차를 출석부가 가리키는지 본다. 출석부를 만드는 쪽은 반기를 먼저 공유 잠금하므로
      * ({@code SeasonWriteGuard#lockForWrite}), 반기를 배타 잠금한 뒤의 일반 읽기로 충분하다.

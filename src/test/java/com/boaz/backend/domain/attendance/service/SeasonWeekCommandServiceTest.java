@@ -2,9 +2,11 @@ package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.dto.response.WeekVoidResponse;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
@@ -156,6 +158,28 @@ class SeasonWeekCommandServiceTest extends TestcontainersBase {
 
             setStatus(ActivitySeason.Status.DRAFT);
             assertThat(service.changeVoid(schedule.week(3).getId(), true, false).changed()).isTrue();
+        }
+
+        @Test
+        @DisplayName("TC-015 영향 건수는 그 주차의 제출을 상태별로 센다. 다른 주차 제출은 세지 않고, 휴강으로 바꿔도 제출은 그대로다")
+        void countsSubmissions() {
+            ActivityGroup one = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup two = fx.advTeam(season, "ADV 2팀");
+            ActivityGroup three = fx.advTeam(season, "ADV 3팀");
+            fx.advSubmission(one, schedule.week(3), AttendanceSubmission.Status.PENDING);
+            fx.advSubmission(two, schedule.week(3), AttendanceSubmission.Status.PENDING);
+            fx.advSubmission(three, schedule.week(3), AttendanceSubmission.Status.CONFIRMED);
+            fx.advSubmission(one, schedule.week(4), AttendanceSubmission.Status.CONFIRMED);
+            em.clear();
+
+            WeekVoidResponse result = service.changeVoid(schedule.week(3).getId(), true, false);
+
+            assertThat(result.impact()).isEqualTo(new WeekVoidResponse.Impact(0, 0, 2, 1, 0));
+            assertThat(isVoid(3)).isTrue();
+            assertThat(em.getEntityManager().createQuery("SELECT s.status FROM AttendanceSubmission s ORDER BY s.id",
+                    AttendanceSubmission.Status.class).getResultList()).containsExactly(
+                    AttendanceSubmission.Status.PENDING, AttendanceSubmission.Status.PENDING,
+                    AttendanceSubmission.Status.CONFIRMED, AttendanceSubmission.Status.CONFIRMED);
         }
     }
 }

@@ -8,9 +8,13 @@ import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment.ParallelQuitType;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
@@ -44,7 +48,7 @@ import static org.assertj.core.api.Assertions.tuple;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, RosterCommandService.class, RosterAssembler.class, SeasonWriteGuard.class,
-        MutableClock.Config.class})
+        ParallelEligibilityPolicy.class, ParallelAbsenceCalculator.class, SeasonQueryService.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("반기 명단 쓰기")
 class RosterCommandServiceTest extends TestcontainersBase {
@@ -126,6 +130,11 @@ class RosterCommandServiceTest extends TestcontainersBase {
                     .containsExactly(
                             tuple(jihun.getId(), SeasonRole.ADV, false, Track.ENGINEERING, false, "병행", 0L, false),
                             tuple(yujin.getId(), SeasonRole.COMPLETED, true, null, null, null, 0L, false));
+            assertThat(response.enrollments().get(0).enrollment())
+                    .extracting(RosterResponse.Enrollment::baseSessionPresented, RosterResponse.Enrollment::leaveOn,
+                            RosterResponse.Enrollment::parallelQuitOn, RosterResponse.Enrollment::parallelQuitType,
+                            RosterResponse.Enrollment::parallelQuitReason)
+                    .containsExactly(false, null, null, null, null);
             assertThat(response.enrollments().get(1).enrollment())
                     .extracting(RosterResponse.Enrollment::name, RosterResponse.Enrollment::memberStatus,
                             RosterResponse.Enrollment::groups, RosterResponse.Enrollment::isCancelled)
@@ -134,10 +143,14 @@ class RosterCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-002 취소한 등록이 있으면 같은 행을 되살려 요청 값으로 덮어쓴다. version +1, is_rejoined=true")
+        @DisplayName("TC-002 취소한 등록이 있으면 같은 행을 되살려 요청 값으로 덮어쓴다. 발표·휴동·병행 포기 정보는 비운다. version +1, "
+                + "is_rejoined=true")
         void rejoin() {
             Member jihun = member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE);
             MemberEnrollment old = fx.enroll(jihun, season, SeasonRole.BASE, Track.VISUALIZATION);
+            MemberEnrollment managed = em.find(MemberEnrollment.class, old.getId());
+            managed.changeActivity(true, LocalDate.of(2026, 8, 10), LocalDate.of(2026, 8, 3), ParallelQuitType.GIVE_UP,
+                    "취업으로 참여가 어려움");
             fx.cancel(old);
             long cancelledVersion = reload(old.getId()).getVersion();
 
@@ -154,6 +167,11 @@ class RosterCommandServiceTest extends TestcontainersBase {
                     .extracting(MemberEnrollment::getSeasonRole, MemberEnrollment::getMenmenJoined,
                             MemberEnrollment::getParallelTrack, MemberEnrollment::getNote)
                     .containsExactly(SeasonRole.COMPLETED, true, null, "다시 참여");
+            assertThat(saved)
+                    .extracting(MemberEnrollment::getBaseSessionPresented, MemberEnrollment::getLeaveOn,
+                            MemberEnrollment::getParallelQuitOn, MemberEnrollment::getParallelQuitType,
+                            MemberEnrollment::getParallelQuitReason)
+                    .containsExactly(false, null, null, null, null);
             assertThat(countEnrollments()).isEqualTo(1);
         }
 
@@ -488,6 +506,380 @@ class RosterCommandServiceTest extends TestcontainersBase {
             assertThat(service.updateEnrollment(enrollment.getId(), request).parallelTrack())
                     .isEqualTo(Track.VISUALIZATION);
         }
+
+        private EnrollmentUpdateRequest parallel(Track track) {
+            EnrollmentUpdateRequest request = update(0);
+            ReflectionTestUtils.setField(request, "parallelTrack", JsonNullable.of(track));
+            return request;
+        }
+
+        @Test
+        @DisplayName("TC-018 [예외] 출결 기록 없이 제출 항목만 있어도 구분 변경 → 409 ENROLLMENT_IN_USE(제출 상태와 관계없음)")
+        void inUseBySubmission() {
+            SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+            fx.advSubmission(fx.advTeam(season, "ADV 1팀"), week, AttendanceSubmission.Status.CONFIRMED, enrollment);
+
+            assertThat(errorOf(role(SeasonRole.ADV))).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+        }
+
+        @Test
+        @DisplayName("TC-019 [예외] 병행 부문의 출결 기록이 있으면 병행 부문을 바꾸거나 지울 수 없다 → 409 ENROLLMENT_IN_USE. 같은 "
+                + "값을 보내는 수정은 되고, 본래 부문 기록만 있으면 지울 수 있다")
+        void parallelTrackInUse() {
+            SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+            baseRecord(week, Track.ANALYSIS, enrollment);
+            MemberEnrollment other = fx.enroll(member("최유진", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.BASE, Track.ENGINEERING);
+            baseRecord(week, Track.ENGINEERING, other);
+
+            assertThatThrownBy(() -> service.updateEnrollment(other.getId(), parallel(null)))
+                    .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            assertThatThrownBy(() -> service.updateEnrollment(other.getId(), parallel(Track.VISUALIZATION)))
+                    .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            assertThat(service.updateEnrollment(other.getId(), parallel(Track.ENGINEERING)).parallelTrack())
+                    .isEqualTo(Track.ENGINEERING);
+            assertThat(service.updateEnrollment(enrollment.getId(), parallel(null)).parallelTrack()).isNull();
+        }
+
+        @Test
+        @DisplayName("TC-020 [예외] 병행 부문 팀의 ADV 기록이나 제출 항목이 있어도 병행 부문을 지울 수 없다 → 409 ENROLLMENT_IN_USE. "
+                + "본래 부문 팀의 것만 있으면 지울 수 있다")
+        void parallelTrackInUseByAdvTeam() {
+            SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+            ActivityGroup own = fx.advTeam(season, "ADV 1팀", Track.ANALYSIS);
+            ActivityGroup parallelTeam = fx.advTeam(season, "ADV 1팀", Track.ENGINEERING);
+            MemberEnrollment recorded = fx.enroll(member("최유진", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, Track.ENGINEERING);
+            MemberEnrollment submitted = fx.enroll(member("정하늘", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, Track.ENGINEERING);
+            fx.advRecord(own, week, enrollment, AttendanceRecord.Status.PRESENT);
+            fx.advSubmission(own, week, AttendanceSubmission.Status.PENDING, enrollment);
+            fx.advRecord(parallelTeam, week, recorded, AttendanceRecord.Status.PRESENT);
+            fx.advSubmission(parallelTeam, week, AttendanceSubmission.Status.PENDING, submitted);
+
+            for (MemberEnrollment blocked : List.of(recorded, submitted)) {
+                assertThatThrownBy(() -> service.updateEnrollment(blocked.getId(), parallel(null)))
+                        .extracting(e -> ((CustomException) e).getErrorCode())
+                        .isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            }
+            assertThat(service.updateEnrollment(enrollment.getId(), parallel(null)).parallelTrack()).isNull();
+        }
+
+        // ── 발표·휴동·병행 포기 ───────────────────────────────────────
+
+        /** 이 반기의 기간: 방학 2026-07-06~08-30, 학기 2026-08-31~12-20. */
+        private void seasonPeriods() {
+            fx.schedule(season, LocalDate.of(2026, 7, 6), LocalDate.of(2026, 8, 30),
+                    LocalDate.of(2026, 8, 31), LocalDate.of(2026, 12, 20));
+        }
+
+        private EnrollmentUpdateRequest fields(long version, Object... nameValues) {
+            EnrollmentUpdateRequest request = update(version);
+            for (int i = 0; i < nameValues.length; i += 2) {
+                ReflectionTestUtils.setField(request, (String) nameValues[i], JsonNullable.of(nameValues[i + 1]));
+            }
+            return request;
+        }
+
+        @Test
+        @DisplayName("TC-021 base_session_presented는 ADV만 true로 바꾸고 false로 되돌린다. [예외] null, 수정 뒤 ADV가 아닌데 true → 400")
+        void baseSessionPresented() {
+            MemberEnrollment adv = fx.enroll(member("김민수", Track.ENGINEERING, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, null);
+
+            assertThat(service.updateEnrollment(adv.getId(), fields(0, "baseSessionPresented", true))
+                    .baseSessionPresented()).isTrue();
+            assertThat(reload(adv.getId()).getBaseSessionPresented()).isTrue();
+            assertThatThrownBy(() -> service.updateEnrollment(adv.getId(), fields(1, "seasonRole", SeasonRole.BASE)))
+                    .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(service.updateEnrollment(adv.getId(), fields(1, "seasonRole", SeasonRole.BASE,
+                    "baseSessionPresented", false)).baseSessionPresented()).isFalse();
+
+            assertThat(errorOf(fields(0, "baseSessionPresented", true))).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(errorOf(fields(0, "baseSessionPresented", null))).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        }
+
+        @Test
+        @DisplayName("TC-022 leave_on은 반기 기간의 첫날과 마지막 날까지 받고 null이면 지운다. 회원 상태와 소속은 그대로다. "
+                + "[예외] 기간 밖, 수정 뒤 COMPLETED인데 값이 있음 → 400")
+        void leaveOn() {
+            seasonPeriods();
+            ActivityGroup study = fx.generalStudy(em.getEntityManager().createQuery(
+                    "SELECT p FROM SeasonPeriod p WHERE p.periodType = 'VACATION'", SeasonPeriod.class)
+                    .getSingleResult(), "일반 스터디");
+            fx.addMember(study, enrollment);
+
+            assertThat(errorOf(fields(0, "leaveOn", LocalDate.of(2026, 7, 5)))).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(errorOf(fields(0, "leaveOn", LocalDate.of(2026, 12, 21))))
+                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(errorOf(fields(0, "leaveOn", LocalDate.of(2026, 7, 6)))).isNull();
+            RosterResponse.Enrollment response = service.updateEnrollment(enrollment.getId(),
+                    fields(1, "leaveOn", LocalDate.of(2026, 12, 20)));
+            assertThat(response.leaveOn()).isEqualTo(LocalDate.of(2026, 12, 20));
+            assertThat(response.memberStatus()).isEqualTo(Member.Status.ACTIVE);
+            assertThat(response.groups()).hasSize(1);
+
+            assertThat(errorOf(fields(2, "seasonRole", SeasonRole.COMPLETED, "parallelTrack", null)))
+                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(errorOf(fields(2, "seasonRole", SeasonRole.COMPLETED, "parallelTrack", null, "leaveOn", null)))
+                    .isNull();
+            assertThat(reload(enrollment.getId()).getLeaveOn()).isNull();
+        }
+
+        @Test
+        @DisplayName("TC-023 병행 포기 세 값을 모두 넣으면 저장하고(사유 앞뒤 공백은 뺌) parallel_track은 남는다. 모두 null이면 지운다. "
+                + "일부만 고치는 수정도 된다")
+        void parallelQuit() {
+            seasonPeriods();
+
+            RosterResponse.Enrollment response = service.updateEnrollment(enrollment.getId(),
+                    fields(0, "parallelQuitOn", LocalDate.of(2026, 9, 14), "parallelQuitType", ParallelQuitType.GIVE_UP,
+                            "parallelQuitReason", " 취업으로 참여가 어려움 "));
+
+            assertThat(response).extracting(RosterResponse.Enrollment::parallelTrack,
+                            RosterResponse.Enrollment::parallelQuitOn, RosterResponse.Enrollment::parallelQuitType,
+                            RosterResponse.Enrollment::parallelQuitReason)
+                    .containsExactly(Track.ENGINEERING, LocalDate.of(2026, 9, 14), ParallelQuitType.GIVE_UP,
+                            "취업으로 참여가 어려움");
+            assertThat(service.updateEnrollment(enrollment.getId(), fields(1, "parallelQuitType",
+                    ParallelQuitType.FORCE_MAJEURE)).parallelQuitReason()).isEqualTo("취업으로 참여가 어려움");
+            assertThat(errorOf(fields(2, "parallelQuitOn", null, "parallelQuitType", null, "parallelQuitReason", null)))
+                    .isNull();
+            assertThat(reload(enrollment.getId())).extracting(MemberEnrollment::getParallelQuitOn,
+                            MemberEnrollment::getParallelQuitType, MemberEnrollment::getParallelQuitReason,
+                            MemberEnrollment::getParallelTrack)
+                    .containsExactly(null, null, null, Track.ENGINEERING);
+        }
+
+        @Test
+        @DisplayName("TC-024 [예외] 병행 포기 정보 일부만 있음, 병행 부문 없음, 기간 밖, 사유 형식 오류(글자·숫자 5자 미만, 200자 초과, "
+                + "공백) → 400")
+        void invalidParallelQuit() {
+            seasonPeriods();
+            LocalDate on = LocalDate.of(2026, 9, 14);
+            String reason = "취업으로 참여가 어려움";
+
+            for (EnrollmentUpdateRequest request : List.of(
+                    fields(0, "parallelQuitOn", on),
+                    fields(0, "parallelQuitOn", on, "parallelQuitType", ParallelQuitType.GIVE_UP),
+                    fields(0, "parallelQuitType", ParallelQuitType.GIVE_UP, "parallelQuitReason", reason),
+                    fields(0, "parallelQuitOn", on, "parallelQuitReason", reason),
+                    quit(LocalDate.of(2026, 7, 5), reason), quit(LocalDate.of(2026, 12, 21), reason),
+                    quit(on, "취업!!! 🙂 함"), quit(on, "가".repeat(201)), quit(on, " "),
+                    fields(0, "parallelTrack", null, "parallelQuitOn", on, "parallelQuitType",
+                            ParallelQuitType.GIVE_UP, "parallelQuitReason", reason))) {
+                assertThat(errorOf(request)).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            }
+            assertThat(errorOf(quit(on, "가".repeat(200)))).isNull();
+            assertThat(errorOf(fields(1, "parallelTrack", null))).as("포기 정보를 남긴 채 병행 부문만 지움")
+                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        }
+
+        @Test
+        @DisplayName("TC-025 [예외] ADV 두 팀에 속하면 기록이 없어도 병행 부문을 바꾸거나 지울 수 없다 → 409 ENROLLMENT_IN_USE. 같은 값을 "
+                + "보내는 수정과 포기 정보 입력은 되고, 한 팀만 남으면(삭제한 팀은 세지 않음) 지울 수 있다")
+        void parallelTrackInTwoTeams() {
+            seasonPeriods();
+            MemberEnrollment adv = fx.enroll(member("최유진", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, Track.ENGINEERING);
+            fx.addMember(fx.advTeam(season, "ADV 1팀", Track.ANALYSIS), adv);
+            ActivityGroup parallelTeam = fx.advTeam(season, "ADV 1팀", Track.ENGINEERING);
+            fx.addMember(parallelTeam, adv);
+
+            for (Track target : Arrays.asList(null, Track.VISUALIZATION)) {
+                assertThatThrownBy(() -> service.updateEnrollment(adv.getId(), parallel(target)))
+                        .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            }
+            assertThat(service.updateEnrollment(adv.getId(), fields(0, "parallelTrack", Track.ENGINEERING,
+                    "parallelQuitOn", LocalDate.of(2026, 9, 14), "parallelQuitType", ParallelQuitType.GIVE_UP,
+                    "parallelQuitReason", "취업으로 참여가 어려움")).parallelQuitType()).isEqualTo(ParallelQuitType.GIVE_UP);
+
+            em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = NOW() WHERE id = :id")
+                    .setParameter("id", parallelTeam.getId()).executeUpdate();
+            em.clear();
+            assertThat(service.updateEnrollment(adv.getId(), fields(1, "parallelTrack", null, "parallelQuitOn", null,
+                    "parallelQuitType", null, "parallelQuitReason", null)).parallelTrack()).isNull();
+        }
+
+        private EnrollmentUpdateRequest quit(LocalDate on, String reason) {
+            return fields(0, "parallelQuitOn", on, "parallelQuitType", ParallelQuitType.GIVE_UP,
+                    "parallelQuitReason", reason);
+        }
+
+        private void baseRecord(SeasonWeek week, Track track, MemberEnrollment target) {
+            AttendanceSession session = em.persistFlushFind(
+                    AttendanceSession.base(season.getId(), week.getId(), track, week.getStartDate()));
+            em.persistFlushFind(AttendanceRecord.builder()
+                    .sessionId(session.getId()).enrollmentId(target.getId())
+                    .status(AttendanceRecord.Status.PRESENT).source(AttendanceRecord.Source.DIRECT)
+                    .build());
+        }
+    }
+
+    /** 이번 반기는 26-2, 이전 반기는 26-1(진행 중)과 25-2(종료)다. */
+    @Nested
+    @DisplayName("ATT-19·21 재병행 금지")
+    class ParallelNotAllowed {
+
+        private ActivitySeason previous;
+        private AttendanceFixtures.Schedule weeks;
+
+        @BeforeEach
+        void previousSeason() {
+            previous = fx.season(2026, ActivitySeason.Half.H1, ActivitySeason.Status.ACTIVE);
+            weeks = fx.schedule(previous, LocalDate.of(2026, 1, 5), LocalDate.of(2026, 3, 1),
+                    LocalDate.of(2026, 3, 2), LocalDate.of(2026, 6, 21));
+        }
+
+        private Member analyst(String name) {
+            return member(name, Track.ANALYSIS, Member.Status.ACTIVE);
+        }
+
+        /** 이전 반기에 엔지니어링을 병행하며 {@code absences}주 연속 결석한 BASE 등록. */
+        private MemberEnrollment absent(Member member, ActivitySeason target, AttendanceFixtures.Schedule schedule,
+                                        int absences) {
+            MemberEnrollment enrollment = fx.enroll(member, target, SeasonRole.BASE, Track.ENGINEERING);
+            for (int weekNo = 2; weekNo < 2 + absences; weekNo++) {
+                SeasonWeek week = schedule.week(weekNo);
+                fx.baseRecord(Track.ENGINEERING, week, week.getStartDate(), enrollment,
+                        AttendanceRecord.Status.UNEXCUSED_ABSENCE);
+            }
+            return enrollment;
+        }
+
+        private ErrorCode addError(Member member, Track parallelTrack) {
+            try {
+                service.addEnrollments(season.getId(), create(
+                        item(member.getId(), SeasonRole.ADV, null, parallelTrack, null)));
+                return null;
+            } catch (CustomException e) {
+                return e.getErrorCode();
+            }
+        }
+
+        @Test
+        @DisplayName("ATT-19 TC-016 [예외] 이전 반기에 병행을 포기(GIVE_UP. 종료 반기 포함)했거나 연속 4주 결석한 회원에게 병행 부문을 "
+                + "보내면 409 PARALLEL_NOT_ALLOWED, data.member_ids에 걸린 회원을 모두 오름차순으로 담는다. 아무도 등록하지 않는다")
+        void addBlocked() {
+            ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H2, ActivitySeason.Status.ARCHIVED);
+            Member quit = analyst("포기");
+            Member absent = analyst("결석");
+            Member ok = analyst("정상");
+            fx.quitParallel(fx.enroll(quit, archived, SeasonRole.BASE, Track.ENGINEERING), LocalDate.of(2025, 9, 1),
+                    ParallelQuitType.GIVE_UP);
+            absent(absent, previous, weeks, 4);
+            absent(ok, previous, weeks, 3);
+            long before = countEnrollments();
+
+            assertThatThrownBy(() -> service.addEnrollments(season.getId(), create(
+                    item(absent.getId(), SeasonRole.ADV, null, Track.VISUALIZATION, null),
+                    item(ok.getId(), SeasonRole.ADV, null, Track.ENGINEERING, null),
+                    item(quit.getId(), SeasonRole.ADV, null, Track.ENGINEERING, null))))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.PARALLEL_NOT_ALLOWED);
+                        assertThat(e.getMessage()).isEqualTo("병행 감점을 받은 회원은 다시 병행할 수 없습니다.");
+                        assertThat(e.getData()).isEqualTo(memberIds(quit.getId(), absent.getId()));
+                    });
+            assertThat(countEnrollments()).isEqualTo(before);
+            assertThat(addError(quit, null)).as("병행 부문 없이는 등록한다").isNull();
+            assertThat(addError(ok, Track.ENGINEERING)).as("연속 3주는 조건에 못 미친다").isNull();
+        }
+
+        @Test
+        @DisplayName("ATT-19 TC-017 막지 않는 경우: 불가항력 포기(FORCE_MAJEURE, 결석 조건에 해당해도), 취소한 등록, 이번보다 뒤 반기의 "
+                + "포기. 종료 반기의 결석 초과는 고정본이 없어 아직 보지 않는다")
+        void addAllowed() {
+            ActivitySeason archived = fx.season(2025, ActivitySeason.Half.H2, ActivitySeason.Status.ARCHIVED);
+            AttendanceFixtures.Schedule archivedWeeks = fx.schedule(archived, LocalDate.of(2025, 7, 7),
+                    LocalDate.of(2025, 8, 31), LocalDate.of(2025, 9, 1), LocalDate.of(2025, 12, 21));
+            ActivitySeason next = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+            Member forced = analyst("불가항력");
+            Member cancelled = analyst("취소");
+            Member later = analyst("다음반기");
+            Member archivedAbsent = analyst("종료반기결석");
+            fx.quitParallel(absent(forced, previous, weeks, 6), LocalDate.of(2026, 6, 1),
+                    ParallelQuitType.FORCE_MAJEURE);
+            MemberEnrollment gaveUp = fx.enroll(cancelled, previous, SeasonRole.BASE, Track.ENGINEERING);
+            fx.quitParallel(gaveUp, LocalDate.of(2026, 3, 2), ParallelQuitType.GIVE_UP);
+            fx.cancel(gaveUp);
+            fx.quitParallel(fx.enroll(later, next, SeasonRole.ADV, Track.ENGINEERING), LocalDate.of(2027, 3, 2),
+                    ParallelQuitType.GIVE_UP);
+            absent(archivedAbsent, archived, archivedWeeks, 6);
+
+            for (Member member : List.of(forced, cancelled, later, archivedAbsent)) {
+                assertThat(addError(member, Track.ENGINEERING)).as(member.getName()).isNull();
+            }
+        }
+
+        @Test
+        @DisplayName("ATT-19 TC-018 [예외] 판정 순서: DUPLICATE_ENROLLMENT → 병행 부문 400 → PARALLEL_NOT_ALLOWED. 취소한 등록의 "
+                + "재참여도 막는다")
+        void addOrder() {
+            Member quit = analyst("포기");
+            fx.quitParallel(fx.enroll(quit, previous, SeasonRole.BASE, Track.ENGINEERING), LocalDate.of(2026, 3, 2),
+                    ParallelQuitType.GIVE_UP);
+
+            assertThat(addError(quit, Track.ANALYSIS)).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            MemberEnrollment current = fx.enroll(quit, season, SeasonRole.ADV, null);
+            assertThat(addError(quit, Track.ENGINEERING)).isEqualTo(ErrorCode.DUPLICATE_ENROLLMENT);
+            fx.cancel(current);
+            assertThat(addError(quit, Track.ENGINEERING)).isEqualTo(ErrorCode.PARALLEL_NOT_ALLOWED);
+        }
+
+        private ErrorCode updateError(MemberEnrollment target, Track parallelTrack) {
+            EnrollmentUpdateRequest request = new EnrollmentUpdateRequest();
+            ReflectionTestUtils.setField(request, "version", 0L);
+            ReflectionTestUtils.setField(request, "parallelTrack", JsonNullable.of(parallelTrack));
+            try {
+                service.updateEnrollment(target.getId(), request);
+                return null;
+            } catch (CustomException e) {
+                return e.getErrorCode();
+            }
+        }
+
+        @Test
+        @DisplayName("ATT-21 TC-027 [예외] 이전 반기에 병행 감점을 받은 회원의 병행 부문을 새로 넣거나 바꾸면 409 PARALLEL_NOT_ALLOWED. "
+                + "같은 값을 보내거나 지우는 수정은 된다. 값 오류 400과 ENROLLMENT_IN_USE가 먼저다")
+        void updateBlocked() {
+            Member none = analyst("병행없음");
+            Member parallel = analyst("병행중");
+            Member inUse = analyst("기록있음");
+            for (Member member : List.of(none, parallel)) {
+                absent(member, previous, weeks, 4);
+            }
+            fx.quitParallel(fx.enroll(inUse, previous, SeasonRole.BASE, Track.ENGINEERING), LocalDate.of(2026, 3, 2),
+                    ParallelQuitType.GIVE_UP);
+            MemberEnrollment noneNow = fx.enroll(none, season, SeasonRole.ADV, null);
+            MemberEnrollment parallelNow = fx.enroll(parallel, season, SeasonRole.ADV, Track.ENGINEERING);
+            MemberEnrollment inUseNow = fx.enroll(inUse, season, SeasonRole.ADV, Track.ENGINEERING);
+            SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+            fx.advRecord(fx.advTeam(season, "ADV 1팀", Track.ENGINEERING), week, inUseNow,
+                    AttendanceRecord.Status.PRESENT);
+
+            assertThat(updateError(noneNow, Track.ENGINEERING)).isEqualTo(ErrorCode.PARALLEL_NOT_ALLOWED);
+            assertThat(updateError(noneNow, Track.ANALYSIS)).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(updateError(parallelNow, Track.VISUALIZATION)).isEqualTo(ErrorCode.PARALLEL_NOT_ALLOWED);
+            assertThat(updateError(inUseNow, Track.VISUALIZATION)).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            assertThat(updateError(inUseNow, Track.ENGINEERING)).isNull();
+            assertThat(updateError(parallelNow, null)).isNull();
+        }
+
+        @Test
+        @DisplayName("ATT-21 TC-028 이번 반기에 병행을 포기한 기록은 재병행 금지에 걸리지 않는다. 포기 정보를 지우며 부문을 바꿀 수 있다")
+        void currentSeasonQuit() {
+            MemberEnrollment current = fx.enroll(analyst("이번반기포기"), season, SeasonRole.ADV, Track.ENGINEERING);
+            fx.quitParallel(current, LocalDate.of(2026, 9, 14), ParallelQuitType.GIVE_UP);
+            EnrollmentUpdateRequest request = new EnrollmentUpdateRequest();
+            ReflectionTestUtils.setField(request, "version", 1L);
+            ReflectionTestUtils.setField(request, "parallelTrack", JsonNullable.of(Track.VISUALIZATION));
+            for (String field : List.of("parallelQuitOn", "parallelQuitType", "parallelQuitReason")) {
+                ReflectionTestUtils.setField(request, field, JsonNullable.of(null));
+            }
+
+            assertThat(service.updateEnrollment(current.getId(), request).parallelTrack())
+                    .isEqualTo(Track.VISUALIZATION);
+        }
     }
 
     @Nested
@@ -619,6 +1011,19 @@ class RosterCommandServiceTest extends TestcontainersBase {
 
             assertThat(response.enrollments().get(0).enrollment().enrollmentId()).isEqualTo(enrollment.getId());
             assertThat(response.enrollments().get(0).isRejoined()).isTrue();
+        }
+
+        @Test
+        @DisplayName("TC-017 [예외] 출결 기록 없이 제출 항목만 있어도 취소 → 409 ENROLLMENT_IN_USE. 등록은 그대로다")
+        void inUseBySubmission() {
+            MemberEnrollment target = fx.enroll(member("정하늘", Track.ENGINEERING, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, null);
+            SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
+            fx.advSubmission(fx.advTeam(season, "ADV 1팀"), week, AttendanceSubmission.Status.PENDING, target);
+
+            assertThatThrownBy(() -> service.cancelEnrollment(target.getId(), 0L))
+                    .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+            assertThat(reload(target.getId()).getDeletedAt()).isNull();
         }
     }
 }

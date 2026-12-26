@@ -6,14 +6,19 @@ import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.EnrollmentCreateResponse;
 import com.boaz.backend.domain.attendance.dto.response.RosterResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment.ParallelQuitType;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentState;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.RosterRow;
+import com.boaz.backend.domain.attendance.repository.SeasonPeriodRepository;
+import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.domain.member.repository.MemberRepository;
 import com.boaz.backend.global.common.enums.Track;
@@ -27,6 +32,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -39,12 +45,13 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 반기 명단 쓰기(ATT-19 추가, ATT-21 수정, ATT-22 취소).
  *
  * <p><b>잠금 순서.</b> {@link SeasonWriteGuard}의 전역 순서를 따른다: 반기({@code FOR SHARE}) → 회원({@code FOR SHARE},
- * id 오름차순) → 반기 등록({@code FOR UPDATE}, 등록 id 오름차순) → 출결 기록·그룹장 이력 확인({@code FOR SHARE}).
+ * id 오름차순) → 반기 등록({@code FOR UPDATE}, 등록 id 오름차순) → 출결 기록·제출 항목·그룹장 이력 확인({@code FOR SHARE}).
  * 재참여도 등록 id 오름차순으로 잠근다. 출결 기록 쓰기가 등록을 id 오름차순 {@code FOR SHARE}로 잠그므로, 회원 id
  * 순서로 잠그면 두 요청이 서로의 잠금을 기다리는 교착 상태가 된다.
  *
@@ -60,10 +67,16 @@ import java.util.stream.Collectors;
  * </ul>
  *
  * <p><b>그룹 소속.</b> 수정은 ADV 팀·멘멘 소속이 있으면 그 소속과 맞지 않게 바꾸지 못하고(409), 취소는 소속을 함께
- * 지운다. 소속을 넣거나 지우는 그룹 쓰기(ATT-26·29·30)도 등록 행을 먼저 잠그므로 등록 잠금으로 줄 선다.
+ * 지운다. 병행 회원이 ADV 두 팀에 속하면 병행 부문을 바꾸거나 지우지 못한다. 소속을 넣거나 지우는 그룹 쓰기(ATT-26·29·30)도 등록 행을 먼저 잠그므로 등록 잠금으로 줄 선다.
  *
- * <p><b>아직 하지 않는 검사.</b> 제출 항목(submission_item)·행사 참여(event_participation) 테이블이 없어, 제출에 따른
- * 제한과 취소 때 행사 참여를 함께 정리하는 일은 테이블이 생기면 더한다.
+ * <p><b>출결과 제출.</b> 출결 기록이나 제출 항목이 있으면 구분을 바꾸거나 취소하지 못한다. 병행 부문은 그 부문의 기록이나
+ * 제출 항목이 있을 때만 바꾸거나 지우지 못한다. 병행을 지워 감점을 피하는 일을 막기 위해서다(출결 담당 결정 2026-12-22).
+ *
+ * <p><b>재병행 금지.</b> 이전 반기에 병행 감점을 받은 회원에게는 병행 부문을 새로 넣거나 바꾸지 못한다
+ * ({@link ParallelEligibilityPolicy}). 이전 반기의 등록과 출결은 잠그지 않고 읽는다.
+ *
+ * <p><b>아직 하지 않는 일.</b> 행사 참여(event_participation) 테이블이 없어, 취소 때 행사 참여를 함께 정리하는 일은 테이블이
+ * 생기면 더한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -79,8 +92,11 @@ public class RosterCommandService {
     private final MemberRepository memberRepository;
     private final MemberEnrollmentRepository enrollmentRepository;
     private final AttendanceRecordRepository attendanceRecordRepository;
+    private final SubmissionItemRepository submissionItemRepository;
     private final AdminGroupLeaderRepository adminGroupLeaderRepository;
     private final GroupMembershipRepository membershipRepository;
+    private final SeasonPeriodRepository periodRepository;
+    private final ParallelEligibilityPolicy parallelEligibilityPolicy;
     private final RosterAssembler rosterAssembler;
     private final Clock clock;
 
@@ -89,7 +105,7 @@ public class RosterCommandService {
         List<EnrollmentCreateRequest.Item> items = request.getEnrollments();
         validateItems(items);
 
-        seasonWriteGuard.lockForWrite(seasonId);
+        ActivitySeason season = seasonWriteGuard.lockForWrite(seasonId);
         Set<Long> requested = items.stream().map(EnrollmentCreateRequest.Item::getMemberId)
                 .collect(Collectors.toSet());
         Map<Long, Member> members = memberRepository.findAllLiveByIdInForShare(requested).stream()
@@ -109,6 +125,10 @@ public class RosterCommandService {
         for (EnrollmentCreateRequest.Item item : items) {
             checkParallelTrack(item.getSeasonRole(), item.getParallelTrack(), members.get(item.getMemberId()));
         }
+        Set<Long> blocked = parallelEligibilityPolicy.findBlockedMembers(season, items.stream()
+                .filter(item -> item.getParallelTrack() != null)
+                .map(EnrollmentCreateRequest.Item::getMemberId).toList());
+        rejectMembers(ErrorCode.PARALLEL_NOT_ALLOWED, requested, blocked::contains);
 
         Map<Long, MemberEnrollment> saved = new HashMap<>();
         Set<Long> rejoined = new HashSet<>();
@@ -146,17 +166,19 @@ public class RosterCommandService {
     }
 
     /**
-     * ATT-21. 생략한 필드는 유지한다. READ COMMITTED로 실행한다: 소속은 등록을 배타 잠금한 뒤의 일반 읽기로 확인하므로,
+     * ATT-21. 생략한 필드는 유지한다. 값 오류 400 → 409 {@code ENROLLMENT_IN_USE} → 409 {@code PARALLEL_NOT_ALLOWED} 순서로
+     * 판정한다. READ COMMITTED로 실행한다: 소속은 등록을 배타 잠금한 뒤의 일반 읽기로 확인하므로,
      * 잠금을 기다리는 동안 커밋된 배정(ATT-26·29)까지 봐야 한다. 소속 확인은 그룹 행을 잠그지 않는다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RosterResponse.Enrollment updateEnrollment(Long enrollmentId, EnrollmentUpdateRequest request) {
-        if (isExplicitNull(request.getSeasonRole()) || isExplicitNull(request.getMenmenJoined())) {
+        if (isExplicitNull(request.getSeasonRole()) || isExplicitNull(request.getMenmenJoined())
+                || isExplicitNull(request.getBaseSessionPresented())) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         EnrollmentKey key = enrollmentRepository.findLiveKey(enrollmentId)
                 .orElseThrow(() -> new CustomException(ErrorCode.ENROLLMENT_NOT_FOUND));
-        seasonWriteGuard.lockForWrite(key.getActivitySeasonId());
+        ActivitySeason season = seasonWriteGuard.lockForWrite(key.getActivitySeasonId());
         Member member = memberRepository.findLiveByIdForShare(key.getMemberId())
                 .orElseThrow(() -> new CustomException(ErrorCode.MEMBER_NOT_FOUND));
         MemberEnrollment enrollment = lockLive(enrollmentId, request.getVersion());
@@ -165,10 +187,24 @@ public class RosterCommandService {
         Boolean menmenJoined = valueOr(request.getMenmenJoined(), enrollment.getMenmenJoined());
         Track parallelTrack = valueOr(request.getParallelTrack(), enrollment.getParallelTrack());
         String note = valueOr(request.getNote(), enrollment.getNote());
+        Boolean presented = valueOr(request.getBaseSessionPresented(), enrollment.getBaseSessionPresented());
+        LocalDate leaveOn = valueOr(request.getLeaveOn(), enrollment.getLeaveOn());
+        LocalDate quitOn = valueOr(request.getParallelQuitOn(), enrollment.getParallelQuitOn());
+        ParallelQuitType quitType = valueOr(request.getParallelQuitType(), enrollment.getParallelQuitType());
+        String quitReason = valueOr(request.getParallelQuitReason(), enrollment.getParallelQuitReason());
         checkParallelTrack(role, parallelTrack, member);
+        if (presented && role != SeasonRole.ADV || leaveOn != null && role == SeasonRole.COMPLETED) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        checkParallelQuit(parallelTrack, quitOn, quitType, quitReason);
+        checkInSeason(key.getActivitySeasonId(), request.getLeaveOn(), request.getParallelQuitOn());
 
-        if (role != enrollment.getSeasonRole()
-                && !attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
+        if (role != enrollment.getSeasonRole() && hasAttendance(enrollmentId)) {
+            throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
+        }
+        if (enrollment.getParallelTrack() != null && parallelTrack != enrollment.getParallelTrack()
+                && (countGroups(enrollmentId, ActivityGroup.Kind.ADV_TEAM) > 1
+                || hasAttendanceIn(enrollmentId, enrollment.getParallelTrack()))) {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
         }
         if (role != enrollment.getSeasonRole() && role != SeasonRole.ADV
@@ -179,7 +215,12 @@ public class RosterCommandService {
                 && belongsTo(enrollmentId, ActivityGroup.Kind.MENMEN)) {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
         }
+        if (parallelTrack != null && parallelTrack != enrollment.getParallelTrack()
+                && !parallelEligibilityPolicy.findBlockedMembers(season, List.of(member.getId())).isEmpty()) {
+            throw new CustomException(ErrorCode.PARALLEL_NOT_ALLOWED);
+        }
         enrollment.change(role, menmenJoined, parallelTrack, note);
+        enrollment.changeActivity(presented, leaveOn, quitOn, quitType, quitReason == null ? null : quitReason.strip());
         enrollmentRepository.flush();
         return rosterAssembler.toResponse(new RosterRow(enrollment, member));
     }
@@ -196,7 +237,7 @@ public class RosterCommandService {
         seasonWriteGuard.lockForWrite(key.getActivitySeasonId());
         MemberEnrollment enrollment = lockLive(enrollmentId, version);
 
-        if (!attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()) {
+        if (hasAttendance(enrollmentId)) {
             throw CustomException.withMessage(ErrorCode.ENROLLMENT_IN_USE, IN_USE_ON_CANCEL);
         }
         // 소속은 배정일 뿐이라 막지 않고 함께 지운다. 그룹장 이력 확인(잠금 읽기)보다 먼저 지운다. 인덱스로 지우면 다른
@@ -211,8 +252,24 @@ public class RosterCommandService {
         enrollmentRepository.flush();
     }
 
+    /** 등록에 출결 기록이나 제출 항목이 있는지. 등록 행을 배타 잠금한 뒤 부른다. */
+    private boolean hasAttendance(Long enrollmentId) {
+        return !attendanceRecordRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty()
+                || !submissionItemRepository.lockAnyByEnrollmentForShare(enrollmentId).isEmpty();
+    }
+
+    /** 등록에 그 부문의 출결 기록이나 제출 항목이 있는지. 등록 행을 배타 잠금한 뒤 READ COMMITTED로 부른다. */
+    private boolean hasAttendanceIn(Long enrollmentId, Track track) {
+        return !attendanceRecordRepository.lockAnyByEnrollmentAndTrackForShare(enrollmentId, track.name()).isEmpty()
+                || !submissionItemRepository.lockAnyByEnrollmentAndTrackForShare(enrollmentId, track.name()).isEmpty();
+    }
+
     private boolean belongsTo(Long enrollmentId, ActivityGroup.Kind kind) {
-        return !membershipRepository.findSameKind(List.of(enrollmentId), kind).isEmpty();
+        return countGroups(enrollmentId, kind) > 0;
+    }
+
+    private int countGroups(Long enrollmentId, ActivityGroup.Kind kind) {
+        return membershipRepository.findSameKind(List.of(enrollmentId), kind).size();
     }
 
     private static void validateItems(List<EnrollmentCreateRequest.Item> items) {
@@ -238,6 +295,33 @@ public class RosterCommandService {
             return;
         }
         if (role == SeasonRole.COMPLETED || parallelTrack == Track.ALL || parallelTrack == member.getTrack()) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+    }
+
+    /** 병행 포기 세 값은 모두 있거나 모두 null이고, 병행 부문이 있는 등록에만 넣는다. */
+    private static void checkParallelQuit(Track parallelTrack, LocalDate quitOn, ParallelQuitType quitType,
+                                          String quitReason) {
+        if (quitOn == null && quitType == null && quitReason == null) {
+            return;
+        }
+        if (parallelTrack == null || quitOn == null || quitType == null
+                || !AttendanceRecordService.isValidReason(quitReason)) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+    }
+
+    /** 요청에 온 날짜가 반기 기간(방학 시작일~학기 종료일) 안인지. 저장돼 있던 날짜는 다시 보지 않는다. */
+    @SafeVarargs
+    private void checkInSeason(Long seasonId, JsonNullable<LocalDate>... requested) {
+        List<LocalDate> dates = Stream.of(requested).filter(JsonNullable::isPresent).map(JsonNullable::get)
+                .filter(Objects::nonNull).toList();
+        if (dates.isEmpty()) {
+            return;
+        }
+        List<SeasonPeriod> periods = periodRepository.findByActivitySeasonIdOrderByStartDateAsc(seasonId);
+        if (periods.isEmpty() || dates.stream().anyMatch(date -> date.isBefore(periods.get(0).getStartDate())
+                || date.isAfter(periods.get(periods.size() - 1).getEndDate()))) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
     }

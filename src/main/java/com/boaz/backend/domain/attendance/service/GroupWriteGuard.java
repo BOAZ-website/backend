@@ -1,6 +1,7 @@
 package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
@@ -30,12 +31,27 @@ class GroupWriteGuard {
     private final ActivityGroupRepository groupRepository;
     private final EntityManager entityManager;
 
+    /** 잠근 그룹과 그 반기. */
+    record LockedGroup(ActivitySeason season, ActivityGroup group) {
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     ActivityGroup lock(Long groupId, Long version) {
+        ActivityGroup group = lock(groupId).group();
+        if (!Objects.equals(group.getVersion(), version)) {
+            throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        return group;
+    }
+
+    /** 그룹을 고치지 않고 그 그룹의 출결을 쓰는 요청(ADV 직접 입력 ATT-42)용. version을 받지 않으므로 비교하지 않는다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    LockedGroup lock(Long groupId) {
         Long seasonId = groupRepository.findLiveSeasonIdById(groupId)
                 .orElseThrow(() -> new CustomException(ErrorCode.GROUP_NOT_FOUND));
+        ActivitySeason season;
         try {
-            seasonWriteGuard.lockForWrite(seasonId);
+            season = seasonWriteGuard.lockForWrite(seasonId);
         } catch (CustomException e) {
             if (e.getErrorCode() == ErrorCode.SEASON_NOT_FOUND) {
                 throw new CustomException(ErrorCode.GROUP_NOT_FOUND);
@@ -45,10 +61,7 @@ class GroupWriteGuard {
         ActivityGroup group = groupRepository.findByIdForUpdate(groupId)
                 .filter(g -> !g.isDeleted())
                 .orElseThrow(() -> new CustomException(ErrorCode.GROUP_NOT_FOUND));
-        if (!Objects.equals(group.getVersion(), version)) {
-            throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
-        }
-        return group;
+        return new LockedGroup(season, group);
     }
 
     /**

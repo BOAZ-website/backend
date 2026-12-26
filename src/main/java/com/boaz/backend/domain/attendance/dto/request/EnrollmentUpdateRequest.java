@@ -11,9 +11,12 @@ import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import org.openapitools.jackson.nullable.JsonNullable;
 
+import java.time.LocalDate;
+
 /**
- * 반기 등록 수정(ATT-21). 생략한 필드는 유지한다. {@code parallel_track}·{@code note}에 null을 보내면 지운다.
- * 필수 항목({@code season_role}, {@code menmen_joined})에 보낸 null은 서비스에서 거부한다.
+ * 반기 등록 수정(ATT-21). 생략한 필드는 유지한다. 선택 항목({@code leave_on}, {@code parallel_track},
+ * 병행 포기 세 값, {@code note})에 null을 보내면 지운다. 필수 항목({@code season_role}, {@code menmen_joined},
+ * {@code base_session_presented})에 보낸 null은 서비스에서 거부한다.
  */
 @Getter
 public class EnrollmentUpdateRequest extends BaseRequest {
@@ -32,9 +35,31 @@ public class EnrollmentUpdateRequest extends BaseRequest {
     private JsonNullable<Boolean> menmenJoined = JsonNullable.undefined();
 
     @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "BASE 세션 발표 여부. ADV만 true. 생략=유지, null 불가", example = "true")
+    private JsonNullable<Boolean> baseSessionPresented = JsonNullable.undefined();
+
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "휴동 시작일. 반기 기간 안. COMPLETED는 안 됨. 생략=유지, null=지움", example = "2026-08-10",
+            nullable = true)
+    private JsonNullable<LocalDate> leaveOn = JsonNullable.undefined();
+
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
     @Schema(description = "병행 부문 하나. 생략=유지, null=지움", nullable = true,
             allowableValues = {"ANALYSIS", "VISUALIZATION", "ENGINEERING"})
     private JsonNullable<Track> parallelTrack = JsonNullable.undefined();
+
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "병행 포기일. 반기 기간 안. 포기 세 값은 모두 있거나 모두 null. 생략=유지, null=지움",
+            example = "2026-09-14", nullable = true)
+    private JsonNullable<LocalDate> parallelQuitOn = JsonNullable.undefined();
+
+    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
+    @Schema(description = "병행 포기 종류. 생략=유지, null=지움", nullable = true)
+    private JsonNullable<MemberEnrollment.ParallelQuitType> parallelQuitType = JsonNullable.undefined();
+
+    @Schema(description = "병행 포기 사유. 200자 이하, 공백·특수기호·이모지를 뺀 5자 이상. 생략=유지, null=지움",
+            example = "취업으로 분석 세션 참여가 어려움", nullable = true)
+    private JsonNullable<String> parallelQuitReason = JsonNullable.undefined();
 
     @Pattern(regexp = EnrollmentCreateRequest.NOT_BLANK_IF_PRESENT, message = "note는 빈 문자열일 수 없습니다.")
     @Size(max = 500, message = "note는 500자 이하여야 합니다.")

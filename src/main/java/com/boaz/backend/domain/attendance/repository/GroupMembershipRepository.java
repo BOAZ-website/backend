@@ -3,6 +3,7 @@ package com.boaz.backend.domain.attendance.repository;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.global.common.enums.Track;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -42,7 +43,7 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
     }
 
     @Query("""
-            SELECT gm.enrollmentId AS enrollmentId, m.name AS name, m.nameSuffix AS nameSuffix
+            SELECT gm.enrollmentId AS enrollmentId, m.name AS name, m.nameSuffix AS nameSuffix, g.track AS track
             FROM GroupMembership gm
             JOIN ActivityGroup g ON g.id = gm.groupId AND g.deletedAt IS NULL
             JOIN MemberEnrollment e ON e.id = gm.enrollmentId
@@ -61,6 +62,9 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
         String getName();
 
         String getNameSuffix();
+
+        /** 소속 그룹의 부문. */
+        Track getTrack();
 
         /** 명단(ATT-18)과 같은 표기: 이름 뒤에 동명이인 표시. */
         default String displayName() {
@@ -96,11 +100,11 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
     int deleteByGroupIdIn(@Param("groupIds") Collection<Long> groupIds);
 
     /**
-     * 등록들이 속한 살아 있는 그룹(ATT-18 {@code groups[]}). 정렬은 호출하는 쪽이 한다. 삭제 표시한 그룹은 뺀다.
+     * 등록들이 속한 살아 있는 그룹(ATT-18 {@code groups[]}, 병행 결석 계산). 정렬은 호출하는 쪽이 한다. 삭제 표시한 그룹은 뺀다.
      */
     @Query("""
             SELECT gm.enrollmentId AS enrollmentId, g.id AS groupId, g.name AS name, g.groupType AS groupType,
-                   g.studyKind AS studyKind
+                   g.studyKind AS studyKind, g.track AS track
             FROM GroupMembership gm
             JOIN ActivityGroup g ON g.id = gm.groupId AND g.deletedAt IS NULL
             WHERE gm.enrollmentId IN :enrollmentIds
@@ -117,6 +121,8 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
         ActivityGroup.GroupType getGroupType();
 
         ActivityGroup.StudyKind getStudyKind();
+
+        Track getTrack();
     }
 
     /** 그룹 구성원과 회원 이름·기수·구분(ATT-25). 정렬은 호출하는 쪽이 한다. */
@@ -129,6 +135,21 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
             WHERE gm.groupId = :groupId
             """)
     List<MemberRow> findMembers(@Param("groupId") Long groupId);
+
+    /** {@link #findMembers}를 여러 그룹에 한 번에 한다(ATT-41·42, {@code AdvRosterPolicy}). */
+    @Query("""
+            SELECT gm.groupId AS groupId, gm.id AS membershipId, e.id AS enrollmentId, m.id AS memberId,
+                   m.name AS name, m.nameSuffix AS nameSuffix, m.term AS term, e.seasonRole AS seasonRole
+            FROM GroupMembership gm
+            JOIN MemberEnrollment e ON e.id = gm.enrollmentId
+            JOIN Member m ON m.id = e.memberId
+            WHERE gm.groupId IN :groupIds
+            """)
+    List<TeamMemberRow> findMembersByGroupIdIn(@Param("groupIds") Collection<Long> groupIds);
+
+    interface TeamMemberRow extends MemberRow {
+        Long getGroupId();
+    }
 
     interface MemberRow {
         Long getMembershipId();

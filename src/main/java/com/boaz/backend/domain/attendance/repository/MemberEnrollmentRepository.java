@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -65,7 +66,7 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
     /** 병행 수료 계산용. 회원들의 살아 있는 BASE·ADV 등록과 그 반기 상태. */
     @Query("""
             SELECT e.memberId AS memberId, e.seasonRole AS seasonRole, e.parallelTrack AS parallelTrack,
-                   s.status AS seasonStatus
+                   e.parallelQuitOn AS parallelQuitOn, s.status AS seasonStatus
             FROM MemberEnrollment e
             JOIN ActivitySeason s ON s.id = e.activitySeasonId
             WHERE e.memberId IN :memberIds AND e.deletedAt IS NULL
@@ -81,8 +82,19 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
 
         Track getParallelTrack();
 
+        LocalDate getParallelQuitOn();
+
         ActivitySeason.Status getSeasonStatus();
     }
+
+    /** 재병행 금지(ATT-19·21) 확인용. 회원들의 다른 반기 병행 등록. 취소한 등록은 뺀다. 이전 반기인지는 호출하는 쪽이 본다. */
+    @Query("""
+            SELECT e FROM MemberEnrollment e
+            WHERE e.memberId IN :memberIds AND e.activitySeasonId <> :seasonId AND e.deletedAt IS NULL
+              AND e.parallelTrack IS NOT NULL
+            """)
+    List<MemberEnrollment> findLiveParallelEnrollmentsInOtherSeasons(@Param("memberIds") Collection<Long> memberIds,
+                                                                     @Param("seasonId") Long seasonId);
 
     /**
      * 명단 추가(ATT-19)가 회원별 기존 등록(살아 있음·취소됨)을 고르는 잠금 없는 읽기. 없는 행을 잠그면 갭 잠금이 걸려

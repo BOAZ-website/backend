@@ -6,12 +6,14 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.ScoreRule;
 import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
+import com.boaz.backend.domain.attendance.entity.SubmissionItem;
 import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule;
 import com.boaz.backend.domain.member.entity.Member;
@@ -176,6 +178,15 @@ public class AttendanceFixtures {
         em.clear();
     }
 
+    /** 병행 포기 정보 입력(ATT-21). version도 1 오른다. */
+    public void quitParallel(MemberEnrollment enrollment, LocalDate quitOn, MemberEnrollment.ParallelQuitType type) {
+        MemberEnrollment managed = em.find(MemberEnrollment.class, enrollment.getId());
+        managed.changeActivity(managed.getBaseSessionPresented(), managed.getLeaveOn(), quitOn, type,
+                "취업으로 세션 참여가 어려움");
+        em.flush();
+        em.clear();
+    }
+
     /** 등록에 BASE 출결 기록 하나를 남긴다. 반기의 방학 기간·1주차·출석부를 함께 만든다. */
     public AttendanceRecord record(ActivitySeason season, MemberEnrollment enrollment) {
         SeasonWeek week = week(period(season, SeasonPeriod.Type.VACATION), 1);
@@ -226,10 +237,68 @@ public class AttendanceFixtures {
     }
 
     public ActivityGroup advTeam(ActivitySeason season, String name) {
+        return advTeam(season, name, Track.ENGINEERING);
+    }
+
+    public ActivityGroup advTeam(ActivitySeason season, String name, Track track) {
         return em.persistFlushFind(ActivityGroup.builder()
                 .activitySeasonId(season.getId())
                 .groupType(ActivityGroup.GroupType.ADV_TEAM)
-                .name(name).track(Track.ENGINEERING)
+                .name(name).track(track)
+                .build());
+    }
+
+    /** 팀·주차의 ADV 제출. 제출 API(출결-05 #283) 없이 행을 바로 넣는다. 회원마다 출석 항목을 하나씩 넣는다. */
+    public AttendanceSubmission advSubmission(ActivityGroup team, SeasonWeek week, AttendanceSubmission.Status status,
+                                              MemberEnrollment... members) {
+        AttendanceSubmission submission = em.persistFlushFind(AttendanceSubmission.builder()
+                .groupId(team.getId()).weekId(week.getId()).status(status)
+                .submittedBy(ruleCreatorId()).submittedAt(LocalDateTime.of(2026, 8, 1, 21, 10))
+                .build());
+        for (MemberEnrollment member : members) {
+            em.persistAndFlush(SubmissionItem.builder()
+                    .submissionId(submission.getId()).slotKey(SubmissionItem.ADV_SLOT_KEY)
+                    .enrollmentId(member.getId()).status(AttendanceRecord.Status.PRESENT)
+                    .build());
+        }
+        return submission;
+    }
+
+    /** 일반 스터디 {@code roundNo}회차 제출과 {@code heldOn}에 출석한 회원 항목 하나. */
+    public AttendanceSubmission studySubmission(ActivityGroup study, SeasonWeek week, int roundNo, LocalDate heldOn,
+                                                AttendanceSubmission.Status status, MemberEnrollment member) {
+        AttendanceSubmission submission = em.persistFlushFind(AttendanceSubmission.builder()
+                .groupId(study.getId()).weekId(week.getId()).roundNo(roundNo).status(status)
+                .submittedBy(ruleCreatorId()).submittedAt(LocalDateTime.of(2026, 8, 1, 21, 10))
+                .build());
+        em.persistAndFlush(SubmissionItem.builder()
+                .submissionId(submission.getId()).slotKey("R" + roundNo + ":GENERAL").roundNo(roundNo).heldOn(heldOn)
+                .studyRow(AttendanceSession.StudyRow.GENERAL)
+                .enrollmentId(member.getId()).status(AttendanceRecord.Status.PRESENT)
+                .build());
+        return submission;
+    }
+
+    /** 부문·주차 BASE 출석부의 공식 기록. 출석부가 없으면 {@code heldOn} 진행일로 만든다. */
+    public AttendanceRecord baseRecord(Track track, SeasonWeek week, LocalDate heldOn, MemberEnrollment member,
+                                       AttendanceRecord.Status status) {
+        return record(AttendanceSession.base(week.getActivitySeasonId(), week.getId(), track, heldOn), member, status);
+    }
+
+    /** 팀·주차 ADV 출석부의 공식 기록. 출석부가 없으면 만든다. */
+    public AttendanceRecord advRecord(ActivityGroup team, SeasonWeek week, MemberEnrollment member,
+                                      AttendanceRecord.Status status) {
+        return record(AttendanceSession.adv(team.getActivitySeasonId(), week.getId(), team.getId()), member, status);
+    }
+
+    private AttendanceRecord record(AttendanceSession draft, MemberEnrollment member, AttendanceRecord.Status status) {
+        AttendanceSession session = em.getEntityManager()
+                .createQuery("SELECT s FROM AttendanceSession s WHERE s.sessionKey = :key", AttendanceSession.class)
+                .setParameter("key", draft.key()).getResultStream().findFirst()
+                .orElseGet(() -> em.persistFlushFind(draft));
+        return em.persistFlushFind(AttendanceRecord.builder()
+                .sessionId(session.getId()).enrollmentId(member.getId())
+                .status(status).source(AttendanceRecord.Source.DIRECT)
                 .build());
     }
 
