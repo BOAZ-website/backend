@@ -79,7 +79,7 @@ http://localhost:8080/swagger-ui.html
 git config core.hooksPath .githooks
 ```
 > - 예: `feat: 로그인 API 구현 (#12)` — 허용 type: `feat` `fix` `docs` `style` `refactor` `test` `chore` `ci` `build` `perf` `revert`
-> - 부득이한 경우에만 `git commit --no-verify` 로 건너뛸 수 있습니다.
+> - AI 공동 작성자·생성 도구 표기가 있어도 커밋이 거부됩니다. 훅은 건너뛰지 않습니다(`--no-verify` 금지).
 
 <br>
 
