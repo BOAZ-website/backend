@@ -35,7 +35,7 @@ jobs:
         run: ./gradlew bootJar -x test
 
       - name: AWS 자격증명 설정 (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: arn:aws:iam::156312218841:role/role-prod-github-actions
           aws-region: ap-northeast-2
