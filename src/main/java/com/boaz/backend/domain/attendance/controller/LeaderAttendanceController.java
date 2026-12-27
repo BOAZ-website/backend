@@ -1,0 +1,68 @@
+package com.boaz.backend.domain.attendance.controller;
+
+import com.boaz.backend.domain.attendance.dto.response.AdvLeaderWeekResponse;
+import com.boaz.backend.domain.attendance.dto.response.LeaderGroupResponse;
+import com.boaz.backend.domain.attendance.service.AdvLeaderWeekQueryService;
+import com.boaz.backend.domain.attendance.service.LeaderGroupQueryService;
+import com.boaz.backend.global.common.ApiResponse;
+import com.boaz.backend.global.security.AdminUserDetails;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * HOST(그룹장)의 리더 입력(출결-05). {@code @PreAuthorize}는 담당 그룹 권한이 있는지만 본다. 요청 계정이 그 그룹의 현재
+ * 그룹장인지는 서비스가 본다.
+ */
+@Tag(name = "Attendance Leader", description = "HOST 리더 입력 API")
+@SecurityRequirement(name = "bearerAuth")
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/api/v1/admin/attendance/leader")
+public class LeaderAttendanceController {
+
+    static final String LEADER_READ = "hasAnyAuthority('ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ',"
+            + "'ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ')";
+    static final String ADV_LEADER_READ = "hasAuthority('ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ')";
+
+    private final LeaderGroupQueryService leaderGroupQueryService;
+    private final AdvLeaderWeekQueryService advLeaderWeekQueryService;
+
+    @Operation(summary = "담당 그룹 목록 조회 (ATT-67)",
+            description = "요청 계정이 지금 그룹장인 ACTIVE 반기의 그룹. 종류(ADV_TEAM → STUDY) → 이름 순, 없으면 []. ADV 팀은 이번 주 "
+                    + "입력 대상(current_target)을 넣는다. 이번 주가 기간 사이 빈 주면 null이다. 스터디의 current_target과 "
+                    + "suggested_round_no는 아직 null이다.")
+    @PreAuthorize(LEADER_READ)
+    @GetMapping("/groups")
+    public ResponseEntity<ApiResponse<List<LeaderGroupResponse>>> getGroups(
+            @AuthenticationPrincipal AdminUserDetails userDetails
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(leaderGroupQueryService.getGroups(userDetails.getAdmin().getId())));
+    }
+
+    @Operation(summary = "ADV 주차 입력 화면 조회 (ATT-68)",
+            description = "담당 ADV 팀의 주차 제출, 현재 팀원, 현재 증빙(5분 조회 URL). 리더 입력 시작 전·미래 주차·승인된 제출은 200으로 "
+                    + "주고 can_submit=false와 blocked_reason(LEADER_ENTRY_NOT_OPEN, WEEK_NOT_STARTED, "
+                    + "SUBMISSION_ALREADY_CONFIRMED)으로 알린다. 휴강·마감 주차는 막지 않는다. 담당 팀이 아니거나 반기가 ACTIVE가 "
+                    + "아니면 403, 주차가 없거나 다른 반기 주차면 404 WEEK_NOT_FOUND.")
+    @PreAuthorize(ADV_LEADER_READ)
+    @GetMapping("/groups/{groupId}/weeks/{weekId}/submission")
+    public ResponseEntity<ApiResponse<AdvLeaderWeekResponse>> getAdvWeek(
+            @PathVariable Long groupId,
+            @PathVariable Long weekId,
+            @AuthenticationPrincipal AdminUserDetails userDetails
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                advLeaderWeekQueryService.getWeek(userDetails.getAdmin().getId(), groupId, weekId)));
+    }
+}

@@ -12,6 +12,9 @@ import java.util.List;
 /** 제출 항목. 항목을 넣고 지우는 쪽은 대상 등록을 먼저 공유 잠금한다({@code SeasonWriteGuard} 잠금 순서). */
 public interface SubmissionItemRepository extends JpaRepository<SubmissionItem, Long> {
 
+    /** HOST 주차 입력 화면(ATT-68)이 제출 항목을 읽는다. */
+    List<SubmissionItem> findBySubmissionId(Long submissionId);
+
     /**
      * 반기 등록에 제출 항목이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 호출하는 쪽은 등록 행을 먼저 배타
      * 잠금한다. 이유는 {@link AttendanceRecordRepository#lockAnyByEnrollmentForShare}와 같다.

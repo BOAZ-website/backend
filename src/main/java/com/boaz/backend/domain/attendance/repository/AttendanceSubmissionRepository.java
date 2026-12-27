@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 리더 제출. 제출을 만들고 고치는 쪽(출결-05 #283)은 반기를 공유 잠금하고 그룹을 배타 잠금한 뒤 쓴다
@@ -17,6 +18,9 @@ public interface AttendanceSubmissionRepository extends JpaRepository<Attendance
     /** ADV 출석부 조회(ATT-41)가 팀들의 ADV 제출을 한 번에 찾는다. 스터디 제출({@code round_no} 있음)은 뺀다. */
     List<AttendanceSubmission> findByGroupIdInAndWeekIdInAndRoundNoIsNull(Collection<Long> groupIds,
                                                                           Collection<Long> weekIds);
+
+    /** HOST 주차 입력 화면(ATT-68)이 팀·주차의 ADV 제출을 찾는다. */
+    Optional<AttendanceSubmission> findByGroupIdAndWeekIdAndRoundNoIsNull(Long groupId, Long weekId);
 
     /** 직접 입력(ATT-42)이 그룹을 배타 잠금한 뒤 같은 팀·주차의 ADV 제출이 승인 대기인지 본다. */
     boolean existsByGroupIdAndWeekIdAndRoundNoIsNullAndStatus(Long groupId, Long weekId,
