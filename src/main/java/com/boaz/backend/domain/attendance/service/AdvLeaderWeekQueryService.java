@@ -6,17 +6,14 @@ import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
-import com.boaz.backend.domain.attendance.entity.SubmissionEvidence;
 import com.boaz.backend.domain.attendance.entity.SubmissionItem;
 import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.TeamMemberRow;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
-import com.boaz.backend.domain.attendance.repository.SubmissionEvidenceRepository;
 import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Week;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
-import com.boaz.backend.global.util.S3Service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,7 +25,6 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -47,7 +43,6 @@ public class AdvLeaderWeekQueryService {
     private final SeasonWeekRepository weekRepository;
     private final AttendanceSubmissionRepository submissionRepository;
     private final SubmissionItemRepository itemRepository;
-    private final SubmissionEvidenceRepository evidenceRepository;
     private final AdvRosterPolicy rosterPolicy;
     private final SubmissionEvidenceStorage evidenceStorage;
     private final Clock clock;
@@ -84,7 +79,7 @@ public class AdvLeaderWeekQueryService {
                 toSubmission(submission.orElse(null), week),
                 rosterPolicy.membersOf(List.of(team.getId())).getOrDefault(team.getId(), List.of()).stream()
                         .map(row -> toMember(row, items.get(row.getEnrollmentId()))).toList(),
-                toEvidences(submission.orElse(null)));
+                evidenceStorage.currentEvidences(submission.map(AttendanceSubmission::getId).orElse(null)));
     }
 
     private AdvLeaderWeekResponse.Submission toSubmission(AttendanceSubmission submission, Week week) {
@@ -99,26 +94,6 @@ public class AdvLeaderWeekQueryService {
     private static AdvLeaderWeekResponse.Member toMember(TeamMemberRow row, AttendanceRecord.Status itemStatus) {
         return new AdvLeaderWeekResponse.Member(row.getEnrollmentId(), row.getMemberId(), row.getName(),
                 row.getNameSuffix(), row.getTerm(), itemStatus == null ? null : new AdvLeaderWeekResponse.Item(itemStatus));
-    }
-
-    private AdvLeaderWeekResponse.Evidences toEvidences(AttendanceSubmission submission) {
-        if (submission == null) {
-            return new AdvLeaderWeekResponse.Evidences(null, null);
-        }
-        Map<SubmissionEvidence.EvidenceType, SubmissionEvidence> current = evidenceRepository
-                .findBySubmissionIdAndReplacedAtIsNull(submission.getId()).stream()
-                .collect(Collectors.toMap(SubmissionEvidence::getEvidenceType, Function.identity()));
-        return new AdvLeaderWeekResponse.Evidences(toEvidence(current.get(SubmissionEvidence.EvidenceType.PHOTO)),
-                toEvidence(current.get(SubmissionEvidence.EvidenceType.PDF)));
-    }
-
-    private AdvLeaderWeekResponse.Evidence toEvidence(SubmissionEvidence evidence) {
-        if (evidence == null) {
-            return null;
-        }
-        S3Service.PresignedUrl url = evidenceStorage.presign(evidence);
-        return new AdvLeaderWeekResponse.Evidence(evidence.getId(), evidence.getContentType(), evidence.getFileSize(),
-                url.url(), url.expiresAt());
     }
 
     /** 저장된 시각은 Asia/Seoul 기준이다. 오프셋을 붙여 준다. */

@@ -3,6 +3,7 @@ package com.boaz.backend.domain.attendance.repository;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.SubmissionItem;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -14,6 +15,15 @@ public interface SubmissionItemRepository extends JpaRepository<SubmissionItem, 
 
     /** HOST 주차 입력 화면(ATT-68)이 제출 항목을 읽는다. */
     List<SubmissionItem> findBySubmissionId(Long submissionId);
+
+    /** HOST 재제출(ATT-69)이 지울 항목의 등록을 먼저 공유 잠금하려고 읽는다. */
+    @Query("SELECT i.enrollmentId FROM SubmissionItem i WHERE i.submissionId = :submissionId")
+    List<Long> findEnrollmentIdsBySubmissionId(@Param("submissionId") Long submissionId);
+
+    /** HOST 재제출(ATT-69)이 항목을 새로 넣기 전에 지운다. 대상 등록을 공유 잠금한 뒤 부른다. */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM SubmissionItem i WHERE i.submissionId = :submissionId")
+    int deleteBySubmissionId(@Param("submissionId") Long submissionId);
 
     /**
      * 반기 등록에 제출 항목이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 호출하는 쪽은 등록 행을 먼저 배타

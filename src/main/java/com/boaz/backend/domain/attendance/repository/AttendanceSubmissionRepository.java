@@ -1,10 +1,14 @@
 package com.boaz.backend.domain.attendance.repository;
 
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -21,6 +25,26 @@ public interface AttendanceSubmissionRepository extends JpaRepository<Attendance
 
     /** HOST 주차 입력 화면(ATT-68)이 팀·주차의 ADV 제출을 찾는다. */
     Optional<AttendanceSubmission> findByGroupIdAndWeekIdAndRoundNoIsNull(Long groupId, Long weekId);
+
+    /**
+     * HOST 제출(ATT-69)이 그룹을 배타 잠금한 뒤 팀·주차의 ADV 제출을 배타 잠금한다. UNIQUE인 {@code submission_key}로 찾아
+     * 그 행만 잠근다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM AttendanceSubmission s WHERE s.submissionKey = :key")
+    Optional<AttendanceSubmission> findBySubmissionKeyForUpdate(@Param("key") String key);
+
+    default Optional<AttendanceSubmission> findAdvForUpdate(Long groupId, Long weekId) {
+        return findBySubmissionKeyForUpdate("ADV:" + groupId + ":" + weekId);
+    }
+
+    /**
+     * HOST 재제출(ATT-69). 제출 시각을 바꾸고 version을 1 올린다. 시각이 같아도 version이 오르도록 직접 UPDATE한다. 제출 행을
+     * 배타 잠금한 쓰기만 부르고, 부른 뒤 엔티티를 다시 읽는다.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE AttendanceSubmission s SET s.submittedAt = :now, s.version = s.version + 1 WHERE s.id = :id")
+    int resubmit(@Param("id") Long id, @Param("now") LocalDateTime now);
 
     /** 직접 입력(ATT-42)이 그룹을 배타 잠금한 뒤 같은 팀·주차의 ADV 제출이 승인 대기인지 본다. */
     boolean existsByGroupIdAndWeekIdAndRoundNoIsNullAndStatus(Long groupId, Long weekId,

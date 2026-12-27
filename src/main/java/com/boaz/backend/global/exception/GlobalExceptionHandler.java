@@ -27,7 +27,7 @@ import org.springframework.web.ErrorResponse;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    static final String UPLOAD_SIZE_EXCEEDED_MESSAGE = "파일 크기는 5MB를 초과할 수 없습니다.";
+    public static final String UPLOAD_SIZE_EXCEEDED_MESSAGE = "파일 크기는 5MB를 초과할 수 없습니다.";
 
     @ExceptionHandler(CustomException.class)
     public ResponseEntity<ApiResponse<Object>> handleCustomException(CustomException e) {

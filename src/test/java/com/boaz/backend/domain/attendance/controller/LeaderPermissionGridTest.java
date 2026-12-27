@@ -1,6 +1,7 @@
 package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.attendance.service.AdvLeaderSubmissionService;
 import com.boaz.backend.domain.attendance.service.AdvLeaderWeekQueryService;
 import com.boaz.backend.domain.attendance.service.LeaderGroupQueryService;
 import com.boaz.backend.global.config.JacksonConfig;
@@ -16,6 +17,9 @@ import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfi
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -23,6 +27,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -30,11 +35,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * HOST 리더 입력 API의 {@code @PreAuthorize}(2층)만 본다. 기대값은 명세서(ATT-67·68)의 "필요한 permission"·"기본으로 가진
+ * HOST 리더 입력 API의 {@code @PreAuthorize}(2층)만 본다. 기대값은 명세서(ATT-67~69)의 "필요한 permission"·"기본으로 가진
  * 계정"에서 옮겼다. 담당 그룹 권한은 기본 세트에 없고 현재 그룹장에게 파생되므로(#285), 기본 세트만 가진 계정은 모두 403이다.
  */
 @ActiveProfiles("test")
@@ -52,6 +58,7 @@ class LeaderPermissionGridTest {
 
     @MockitoBean LeaderGroupQueryService leaderGroupQueryService;
     @MockitoBean AdvLeaderWeekQueryService advLeaderWeekQueryService;
+    @MockitoBean AdvLeaderSubmissionService advLeaderSubmissionService;
 
     private record Endpoint(String label, Supplier<MockHttpServletRequestBuilder> request) {
 
@@ -64,7 +71,12 @@ class LeaderPermissionGridTest {
     private static final List<Endpoint> ENDPOINTS = List.of(
             new Endpoint("ATT-67 GET /leader/groups", () -> get(BASE + "/groups")),
             new Endpoint("ATT-68 GET /leader/groups/{id}/weeks/{id}/submission",
-                    () -> get(BASE + "/groups/20/weeks/104/submission"))
+                    () -> get(BASE + "/groups/20/weeks/104/submission")),
+            // 권한 검사는 인자를 만든 뒤라 올바른 data 파트를 보낸다.
+            new Endpoint("ATT-69 PUT /leader/groups/{id}/weeks/{id}/submission",
+                    () -> multipart(HttpMethod.PUT, BASE + "/groups/20/weeks/104/submission")
+                            .file(new MockMultipartFile("data", "", MediaType.APPLICATION_JSON_VALUE,
+                                    "{\"version\": null, \"items\": []}".getBytes())))
     );
 
     /** 2xx면 "통과", 403이면 "거부", 그 밖이면 상태 코드. */
@@ -80,7 +92,7 @@ class LeaderPermissionGridTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(value = Admin.TeamName.class)
-    @DisplayName("TC-001 기본 세트만 가진 계정은 팀과 관계없이 두 API 모두 403이다(MASTER 포함)")
+    @DisplayName("TC-001 기본 세트만 가진 계정은 팀과 관계없이 세 API 모두 403이다(MASTER 포함)")
     void defaultsDenied(Admin.TeamName team) throws Exception {
         List<UsernamePasswordAuthenticationToken> subjects = List.of(
                 AuthFixtures.adminAuth(1L, Admin.Role.MASTER, team),
@@ -94,25 +106,31 @@ class LeaderPermissionGridTest {
                         .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
             }
         }
-        verifyNoInteractions(leaderGroupQueryService, advLeaderWeekQueryService);
+        verifyNoInteractions(leaderGroupQueryService, advLeaderWeekQueryService, advLeaderSubmissionService);
     }
 
     @Test
-    @DisplayName("TC-002 권한 하나만 가진 계정: ADV 담당 그룹 조회는 두 API, 스터디 담당 그룹 조회는 ATT-67만 통과한다. 담당 그룹 쓰기와 "
-            + "운영진 출결 조회 권한으로는 둘 다 못 한다")
+    @DisplayName("TC-002 권한 하나만 가진 계정: ADV 담당 그룹 조회는 ATT-67·68, 스터디 담당 그룹 조회는 ATT-67, ADV 담당 그룹 쓰기는 "
+            + "ATT-69만 통과한다. 스터디 담당 그룹 쓰기와 운영진 출결 권한으로는 모두 못 한다")
     void singlePermission() throws Exception {
+        Map<String, List<String>> passes = Map.of(
+                "ATT-67", List.of("ADV_READ", "STUDY_READ"),
+                "ATT-68", List.of("ADV_READ"),
+                "ATT-69", List.of("ADV_WRITE"));
+        Map<String, Set<Permission>> subjects = Map.of(
+                "ADV_READ", Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ),
+                "STUDY_READ", Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ),
+                "ADV_WRITE", Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE),
+                "STUDY_WRITE", Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE),
+                "STAFF", Set.of(Permission.ATTENDANCE_ADV_READ, Permission.ATTENDANCE_STUDY_READ,
+                        Permission.ATTENDANCE_ADV_WRITE, Permission.ATTENDANCE_STUDY_WRITE));
         for (Endpoint endpoint : ENDPOINTS) {
-            boolean isGroups = endpoint.label().startsWith("ATT-67");
-            assertThat(outcomeOf(endpoint, host(Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ))))
-                    .as("ADV 담당 그룹 조회 %s", endpoint).isEqualTo("통과");
-            assertThat(outcomeOf(endpoint, host(Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ))))
-                    .as("스터디 담당 그룹 조회 %s", endpoint).isEqualTo(isGroups ? "통과" : "거부");
-            assertThat(outcomeOf(endpoint, host(Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE,
-                    Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE))))
-                    .as("담당 그룹 쓰기 %s", endpoint).isEqualTo("거부");
-            assertThat(outcomeOf(endpoint, host(Set.of(Permission.ATTENDANCE_ADV_READ,
-                    Permission.ATTENDANCE_STUDY_READ))))
-                    .as("운영진 출결 조회 %s", endpoint).isEqualTo("거부");
+            List<String> allowed = passes.get(endpoint.label().substring(0, 6));
+            for (Map.Entry<String, Set<Permission>> subject : subjects.entrySet()) {
+                assertThat(outcomeOf(endpoint, host(subject.getValue())))
+                        .as("%s %s", subject.getKey(), endpoint)
+                        .isEqualTo(allowed.contains(subject.getKey()) ? "통과" : "거부");
+            }
         }
     }
 
@@ -123,6 +141,6 @@ class LeaderPermissionGridTest {
             mockMvc.perform(endpoint.request().get())
                     .andExpect(status().isUnauthorized());
         }
-        verifyNoInteractions(leaderGroupQueryService, advLeaderWeekQueryService);
+        verifyNoInteractions(leaderGroupQueryService, advLeaderWeekQueryService, advLeaderSubmissionService);
     }
 }

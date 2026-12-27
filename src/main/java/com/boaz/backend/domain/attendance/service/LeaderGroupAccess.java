@@ -26,6 +26,17 @@ class LeaderGroupAccess {
     }
 
     /**
+     * 요청 계정이 그룹의 현재 그룹장인지. 쓰기(ATT-69)가 그룹을 배타 잠금한 뒤 다시 본다. 그룹장 교체(ATT-31)도 그룹을 배타
+     * 잠금하므로 잠근 뒤의 읽기는 최신 그룹장이다. 그룹 종류·삭제·반기 상태는 부르는 쪽이 잠근 행으로 본다.
+     */
+    boolean isCurrentLeader(Long adminId, Long groupId) {
+        return leaderRepository.findCurrentLeader(groupId)
+                .map(AdminGroupLeaderRepository.CurrentGroupLeader::getAdminId)
+                .filter(adminId::equals)
+                .isPresent();
+    }
+
+    /**
      * 요청 계정이 지금 그룹장인 ADV 팀. 아니면 403이다. 다른 그룹이 있는지 알려 주지 않도록, 없는 그룹·삭제된 그룹·ACTIVE가 아닌
      * 반기의 그룹·스터디도 모두 403이다.
      */
