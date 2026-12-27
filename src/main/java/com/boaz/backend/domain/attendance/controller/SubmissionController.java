@@ -1,24 +1,30 @@
 package com.boaz.backend.domain.attendance.controller;
 
+import com.boaz.backend.domain.attendance.dto.request.SubmissionApproveRequest;
 import com.boaz.backend.domain.attendance.dto.response.EvidenceUrlResponse;
+import com.boaz.backend.domain.attendance.dto.response.SubmissionApproveResponse;
 import com.boaz.backend.domain.attendance.dto.response.SubmissionDetailResponse;
+import com.boaz.backend.domain.attendance.service.SubmissionApprovalService;
 import com.boaz.backend.domain.attendance.service.SubmissionQueryService;
 import com.boaz.backend.global.common.ApiResponse;
 import com.boaz.backend.global.security.AdminUserDetails;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 운영진의 리더 제출 확인(출결-05). {@code @PreAuthorize}는 ADV·스터디 출결 권한 중 하나가 있는지만 보고, 실제 제출 그룹의 종류에
+ * 운영진의 리더 제출 확인·승인(출결-05). {@code @PreAuthorize}는 ADV·스터디 출결 권한(조회는 READ, 승인은 WRITE) 중 하나가 있는지만 보고, 실제 제출 그룹의 종류에
  * 맞는 권한은 서비스가 본다.
  */
 @Tag(name = "Attendance Submission", description = "리더 제출 확인 API")
@@ -29,8 +35,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class SubmissionController {
 
     static final String SUBMISSION_READ = "hasAnyAuthority('ATTENDANCE_ADV_READ','ATTENDANCE_STUDY_READ')";
+    static final String SUBMISSION_WRITE = "hasAnyAuthority('ATTENDANCE_ADV_WRITE','ATTENDANCE_STUDY_WRITE')";
 
     private final SubmissionQueryService submissionQueryService;
+    private final SubmissionApprovalService submissionApprovalService;
 
     @Operation(summary = "제출 상세 조회 (ATT-44)",
             description = "제출 항목, 같은 위치의 현재 공식 기록과 직접 입력 충돌(has_direct_conflict, direct_conflict_count), "
@@ -60,5 +68,23 @@ public class SubmissionController {
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
                 submissionQueryService.getEvidenceUrl(submissionId, evidenceId, userDetails.getPermissions())));
+    }
+
+    @Operation(summary = "제출 승인 (ATT-46)",
+            description = "제출 항목을 공식 출결로 반영하고 제출을 CONFIRMED로 바꾼다. 지금은 ADV 제출만 승인한다. 같은 칸의 직접 입력 "
+                    + "기록과 상태가 다르면 overwrite=true가 아닐 때 409 SESSION_HAS_DIRECT_RECORDS, 상태가 같으면 그 기록을 그대로 "
+                    + "둔다. 기존 공식 기록의 상태가 바뀌면 reason 필수(없거나 형식 오류면 400 INVALID_INPUT_VALUE). 제출이 없으면 404 "
+                    + "SUBMISSION_NOT_FOUND, 제출 그룹이 ADV 팀이면 ATTENDANCE_ADV_WRITE, 스터디면 ATTENDANCE_STUDY_WRITE가 없을 때 "
+                    + "403, 종료된 반기는 409 SEASON_ARCHIVED, 승인 대기가 아니면 409 SUBMISSION_NOT_PENDING, version이 다르면 409 "
+                    + "OPTIMISTIC_LOCK_CONFLICT, 현재 사진이 없으면 400 SUBMISSION_EVIDENCE_REQUIRED.")
+    @PreAuthorize(SUBMISSION_WRITE)
+    @PatchMapping("/{submissionId}/approve")
+    public ResponseEntity<ApiResponse<SubmissionApproveResponse>> approve(
+            @PathVariable Long submissionId,
+            @Valid @RequestBody SubmissionApproveRequest request,
+            @AuthenticationPrincipal AdminUserDetails userDetails
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(submissionApprovalService.approve(submissionId, request,
+                userDetails.getAdmin().getId(), userDetails.getPermissions())));
     }
 }

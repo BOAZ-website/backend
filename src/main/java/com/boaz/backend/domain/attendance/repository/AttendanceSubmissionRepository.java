@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.repository;
 
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -37,6 +38,28 @@ public interface AttendanceSubmissionRepository extends JpaRepository<Attendance
     default Optional<AttendanceSubmission> findAdvForUpdate(Long groupId, Long weekId) {
         return findBySubmissionKeyForUpdate("ADV:" + groupId + ":" + weekId);
     }
+
+    /**
+     * 제출 승인(ATT-46)이 잠그기 전에 제출의 그룹과 그룹 종류를 찾는다. 엔티티를 읽지 않아, 잠근 뒤 다시 읽을 때 영속성
+     * 컨텍스트에 남은 옛 값을 받지 않는다.
+     */
+    @Query("""
+            SELECT s.groupId AS groupId, g.groupType AS groupType
+            FROM AttendanceSubmission s JOIN ActivityGroup g ON g.id = s.groupId
+            WHERE s.id = :id
+            """)
+    Optional<Target> findTargetById(@Param("id") Long id);
+
+    interface Target {
+        Long getGroupId();
+
+        ActivityGroup.GroupType getGroupType();
+    }
+
+    /** 제출 승인(ATT-46)이 그룹을 배타 잠금한 뒤 제출을 배타 잠금해 다시 읽는다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM AttendanceSubmission s WHERE s.id = :id")
+    Optional<AttendanceSubmission> findByIdForUpdate(@Param("id") Long id);
 
     /**
      * HOST 재제출(ATT-69). 제출 시각을 바꾸고 version을 1 올린다. 시각이 같아도 version이 오르도록 직접 UPDATE한다. 제출 행을

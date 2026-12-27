@@ -93,4 +93,11 @@ public class AttendanceSubmission {
         this.reviewedBy = reviewedBy;
         this.reviewedAt = reviewedAt;
     }
+
+    /** 승인(ATT-46). 호출하는 쪽이 잠근 행이 PENDING인지 먼저 확인한다. version은 flush할 때 1 오른다. */
+    public void confirm(Long reviewerId, LocalDateTime now) {
+        this.status = Status.CONFIRMED;
+        this.reviewedBy = reviewerId;
+        this.reviewedAt = now;
+    }
 }

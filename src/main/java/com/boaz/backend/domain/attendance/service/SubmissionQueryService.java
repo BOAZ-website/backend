@@ -128,7 +128,7 @@ public class SubmissionQueryService {
     /** 제출 그룹. 삭제된 그룹의 제출도 보여 준다. */
     private ActivityGroup checkedGroup(AttendanceSubmission submission, Set<Permission> permissions) {
         ActivityGroup group = groupRepository.findById(submission.getGroupId()).orElseThrow();
-        SubmissionReviewAccess.checkRead(permissions, group);
+        SubmissionReviewAccess.checkRead(permissions, group.getGroupType());
         return group;
     }
 
