@@ -78,6 +78,11 @@ class SubmissionEvidenceStorage {
                 url.url(), url.expiresAt());
     }
 
+    /** 파일 객체가 남아 있는지. 보관 기간이 지나 정리됐으면 false다. 버킷 목록 조회 권한이 없으면 S3가 403을 줘 예외가 난다. */
+    boolean exists(SubmissionEvidence evidence) {
+        return s3Service.exists(attendanceBucket, evidence.getS3Key());
+    }
+
     /** 브라우저에서 바로 열리는 조회 URL과 만료 시각. */
     S3Service.PresignedUrl presign(SubmissionEvidence evidence) {
         return s3Service.createPresignedGetUrl(attendanceBucket, evidence.getS3Key(), evidence.getContentType(),

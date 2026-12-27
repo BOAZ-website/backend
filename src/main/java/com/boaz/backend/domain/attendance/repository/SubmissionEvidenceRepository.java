@@ -8,12 +8,16 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 /** 제출 증빙 파일. */
 public interface SubmissionEvidenceRepository extends JpaRepository<SubmissionEvidence, Long> {
 
     /** 제출의 현재 파일(교체되지 않은 행). 종류마다 하나다({@code current_evidence_type} UNIQUE). */
     List<SubmissionEvidence> findBySubmissionIdAndReplacedAtIsNull(Long submissionId);
+
+    /** 증빙 URL 다시 받기(ATT-45). 교체된 파일도 그 제출의 것이면 찾는다. */
+    Optional<SubmissionEvidence> findByIdAndSubmissionId(Long id, Long submissionId);
 
     /** HOST 재제출(ATT-69)이 사진 파트를 생략해도 되는지 본다. */
     boolean existsBySubmissionIdAndEvidenceTypeAndReplacedAtIsNull(Long submissionId,
