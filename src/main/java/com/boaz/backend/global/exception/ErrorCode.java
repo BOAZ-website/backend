@@ -152,6 +152,22 @@ public enum ErrorCode {
     /** 기본 메시지는 그룹 삭제(ATT-28)용. 구성원 해제(ATT-30)는 메시지를 바꿔 던진다. */
     GROUP_HAS_PENDING_SUBMISSIONS(HttpStatus.CONFLICT, "GROUP_HAS_PENDING_SUBMISSIONS",
             "승인 대기 중인 제출이 있어 삭제할 수 없습니다."),
+    SUBMISSION_NOT_FOUND(HttpStatus.NOT_FOUND, "SUBMISSION_NOT_FOUND", "제출을 찾을 수 없습니다."),
+    /** HOST 제출(ATT-69). 팀 구성원이 아닌 회원의 항목이 있다. */
+    SUBMISSION_ITEM_NOT_MEMBER(HttpStatus.BAD_REQUEST, "SUBMISSION_ITEM_NOT_MEMBER", "팀 구성원이 아닌 회원이 있습니다."),
+    /** 기본 메시지는 승인(ATT-46)용. HOST 제출(ATT-69)은 메시지를 바꿔 던진다. */
+    SUBMISSION_EVIDENCE_REQUIRED(HttpStatus.BAD_REQUEST, "SUBMISSION_EVIDENCE_REQUIRED", "증빙 파일이 필요합니다."),
+    /** HOST 제출(ATT-69). ADV 리더 입력 시작 주차 전이거나 시작 주차가 정해지지 않았다. */
+    LEADER_ENTRY_NOT_OPEN(HttpStatus.CONFLICT, "LEADER_ENTRY_NOT_OPEN", "이 주차는 운영지원팀이 직접 입력합니다."),
+    /** HOST 제출(ATT-69). 주차 시작일이 Asia/Seoul 기준 오늘보다 뒤다. */
+    WEEK_NOT_STARTED(HttpStatus.CONFLICT, "WEEK_NOT_STARTED", "아직 시작하지 않은 주차입니다."),
+    SUBMISSION_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "SUBMISSION_ALREADY_CONFIRMED", "이미 승인된 제출은 수정할 수 없습니다."),
+    SUBMISSION_NOT_PENDING(HttpStatus.CONFLICT, "SUBMISSION_NOT_PENDING", "검토 대기 중인 제출이 아닙니다."),
+    /** 제출 승인(ATT-46). {@code overwrite=false}인데 반영할 칸에 운영진이 직접 입력한 기록이 있다. */
+    SESSION_HAS_DIRECT_RECORDS(HttpStatus.CONFLICT, "SESSION_HAS_DIRECT_RECORDS", "직접 입력한 기록이 있습니다. 덮어쓸까요?"),
+    EVIDENCE_NOT_FOUND(HttpStatus.NOT_FOUND, "EVIDENCE_NOT_FOUND", "증빙 파일을 찾을 수 없습니다."),
+    /** 증빙 조회 URL 발급(ATT-45). 보관 기간이 지나 저장소에 파일이 없다. */
+    EVIDENCE_EXPIRED(HttpStatus.GONE, "EVIDENCE_EXPIRED", "보관 기간이 지나 파일을 볼 수 없습니다."),
     SEASON_NOT_ACTIVE(HttpStatus.CONFLICT, "SEASON_NOT_ACTIVE", "진행 중인 반기에서만 입력할 수 있습니다."),
     BASE_NOT_STARTED(HttpStatus.CONFLICT, "BASE_NOT_STARTED", "BASE 활동이 시작되기 전 주차에는 출결을 입력할 수 없습니다."),
     SEASON_WEEK_VOIDED(HttpStatus.CONFLICT, "SEASON_WEEK_VOIDED",
