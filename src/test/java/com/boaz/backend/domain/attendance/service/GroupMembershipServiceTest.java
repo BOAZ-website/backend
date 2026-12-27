@@ -239,6 +239,38 @@ class GroupMembershipServiceTest extends TestcontainersBase {
         }
 
         @Test
+        @DisplayName("TC-024 [예외] 그룹에 승인 대기 제출이 있으면 409 GROUP_HAS_PENDING_SUBMISSIONS(배정 문구, version 409 뒤)이고 "
+                + "소속과 version은 그대로다. 승인한 제출만 있거나 다른 그룹에만 승인 대기 제출이 있으면 배정한다")
+        void pendingSubmission() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup other = fx.advTeam(season, "ADV 2팀");
+            MemberEnrollment submitted = enroll("박지훈", 27, Track.ENGINEERING);
+            MemberEnrollment newcomer = enroll("이서연", 27, Track.ENGINEERING);
+            MemberEnrollment otherMember = enroll("정하늘", 27, Track.ENGINEERING);
+            fx.addMember(adv, submitted);
+            fx.addMember(other, otherMember);
+            AttendanceSubmission pending = fx.advSubmission(adv, schedule.week(1), AttendanceSubmission.Status.PENDING,
+                    submitted);
+            fx.advSubmission(adv, schedule.week(2), AttendanceSubmission.Status.CONFIRMED, submitted);
+            fx.advSubmission(other, schedule.week(1), AttendanceSubmission.Status.PENDING, otherMember);
+
+            assertError(() -> service.assign(adv.getId(), request(newcomer.getId(), 1L)),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            assertError(() -> service.assign(adv.getId(), request(newcomer.getId(), 0L)),
+                    ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS, "승인 대기 중인 제출이 있어 구성원을 추가할 수 없습니다. 먼저 검토해 주세요.");
+            em.clear();
+            assertThat(em.find(ActivityGroup.class, adv.getId()).getVersion()).isZero();
+            assertThat(em.getEntityManager().createQuery("SELECT COUNT(m) FROM GroupMembership m WHERE m.groupId = :id",
+                    Long.class).setParameter("id", adv.getId()).getSingleResult()).isEqualTo(1L);
+
+            em.getEntityManager().createQuery("UPDATE AttendanceSubmission s SET s.status = :v WHERE s.id = :id")
+                    .setParameter("v", AttendanceSubmission.Status.CONFIRMED).setParameter("id", pending.getId())
+                    .executeUpdate();
+            em.clear();
+            assertThat(service.assign(adv.getId(), request(newcomer.getId(), 0L)).memberCount()).isEqualTo(2);
+        }
+
+        @Test
         @DisplayName("TC-009 삭제한 그룹의 소속은 같은 유형 중복 검사에서 뺀다")
         void ignoresDeletedGroup() {
             ActivityGroup deleted = fx.advTeam(season, "ADV 1팀");

@@ -150,7 +150,7 @@ public enum ErrorCode {
     GROUP_IN_USE(HttpStatus.CONFLICT, "GROUP_IN_USE", "이미 출결이 있어 바꿀 수 없습니다."),
     /** ADV 직접 입력(ATT-42). 같은 팀·주차에 승인 대기 제출이 있다. */
     SUBMISSION_PENDING(HttpStatus.CONFLICT, "SUBMISSION_PENDING", "승인 대기 중인 제출이 있습니다. 먼저 검토해 주세요."),
-    /** 기본 메시지는 그룹 삭제(ATT-28)용. 구성원 해제(ATT-30)는 메시지를 바꿔 던진다. */
+    /** 기본 메시지는 그룹 삭제(ATT-28)용. 구성원 배정(ATT-29)·해제(ATT-30)는 메시지를 바꿔 던진다. */
     GROUP_HAS_PENDING_SUBMISSIONS(HttpStatus.CONFLICT, "GROUP_HAS_PENDING_SUBMISSIONS",
             "승인 대기 중인 제출이 있어 삭제할 수 없습니다."),
     SUBMISSION_NOT_FOUND(HttpStatus.NOT_FOUND, "SUBMISSION_NOT_FOUND", "제출을 찾을 수 없습니다."),
