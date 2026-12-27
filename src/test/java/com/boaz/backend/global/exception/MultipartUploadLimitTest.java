@@ -109,6 +109,6 @@ class MultipartUploadLimitTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody())
                 .contains("\"error_code\":\"FILE_SIZE_EXCEEDED\"")
-                .contains(ErrorCode.FILE_SIZE_EXCEEDED.getMessage());
+                .contains("\"message\":\"파일 크기는 5MB를 초과할 수 없습니다.\"");
     }
 }
