@@ -133,4 +133,13 @@ class SubmissionPermissionGridTest {
             assertThat(statusOf(APPROVE, auth)).as("%s 승인", entry.getKey()).isEqualTo(entry.getValue().get(1));
         }
     }
+
+    @Test
+    @DisplayName("TC-018 [예외] 토큰 없음 → 조회(ATT-44·45)와 승인(ATT-46) 모두 401이고 서비스를 부르지 않는다")
+    void unauthenticated() throws Exception {
+        for (Supplier<MockHttpServletRequestBuilder> request : Stream.concat(READS.stream(), Stream.of(APPROVE)).toList()) {
+            mockMvc.perform(request.get()).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(submissionQueryService, submissionApprovalService);
+    }
 }
