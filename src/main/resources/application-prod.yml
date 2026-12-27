@@ -41,6 +41,7 @@ spring:
       s3:
         recruitment-bucket: ${S3_RECRUITMENT_BUCKET_NAME}
         archiving-bucket: ${S3_ARCHIVING_BUCKET_NAME}
+        attendance-bucket: ${S3_ATTENDANCE_BUCKET_NAME}
       region:
         static: ap-northeast-2
 

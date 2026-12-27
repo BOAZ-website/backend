@@ -52,7 +52,7 @@ cd backend
 | 환경 변수 | 설명 | 필수 |
 |---|---|:---:|
 | `JWT_SECRET` | JWT 서명 시크릿 | ✅ |
-| `S3_RECRUITMENT_BUCKET_NAME` / `S3_ARCHIVING_BUCKET_NAME` | S3 버킷명 | ✅ |
+| `S3_RECRUITMENT_BUCKET_NAME` / `S3_ARCHIVING_BUCKET_NAME` / `S3_ATTENDANCE_BUCKET_NAME` | S3 버킷명 | ✅ |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth 자격 증명 | ✅ |
 | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | DB 접속 정보 (미설정 시 로컬 기본값 사용) <br>단, MySQL 인스턴스는 필요 | |
 | `KAKAO_*` / `NAVER_*` | 카카오·네이버 소셜 로그인 (해당 기능 사용 시 설정) | |
