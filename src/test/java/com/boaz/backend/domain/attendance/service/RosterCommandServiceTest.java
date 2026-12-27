@@ -811,6 +811,39 @@ class RosterCommandServiceTest extends TestcontainersBase {
             }
         }
 
+        /** {@code target} 반기의 ADV 병행 팀(엔지니어링)에 배정됐고, 1주차부터인 리더 입력 구간에 제출이 하나도 없는 ADV 등록. */
+        private MemberEnrollment missingSubmissions(Member member, ActivitySeason target) {
+            em.getEntityManager()
+                    .createQuery("UPDATE ActivitySeason s SET s.advLeaderEntryFromWeekNo = 1 WHERE s.id = :id")
+                    .setParameter("id", target.getId()).executeUpdate();
+            MemberEnrollment enrollment = fx.enroll(member, target, SeasonRole.ADV, Track.ENGINEERING);
+            fx.addMember(fx.advTeam(target, "ADV 병행팀", Track.ENGINEERING), enrollment);
+            return enrollment;
+        }
+
+        @Test
+        @DisplayName("ATT-19 TC-019 이전 반기가 준비 중(DRAFT)이면 마감 뒤 미제출 결석을 세지 않아 병행 등록을 막지 않는다. 같은 "
+                + "조건에서 진행 중(ACTIVE)이면 409 PARALLEL_NOT_ALLOWED. 병행 포기(GIVE_UP)는 DRAFT 반기여도 막는다")
+        void draftSeasonAbsencesNotCounted() {
+            ActivitySeason draft = fx.season(2025, ActivitySeason.Half.H2, ActivitySeason.Status.DRAFT);
+            // ADV 시작일(2025-07-06)이 든 주부터 주차를 둔다.
+            fx.schedule(draft, LocalDate.of(2025, 6, 30), LocalDate.of(2025, 8, 31), LocalDate.of(2025, 9, 1),
+                    LocalDate.of(2025, 12, 21));
+            Member draftAbsent = analyst("준비반기미제출");
+            Member activeAbsent = analyst("진행반기미제출");
+            Member draftQuit = analyst("준비반기포기");
+            missingSubmissions(draftAbsent, draft);
+            missingSubmissions(activeAbsent, previous);
+            fx.quitParallel(fx.enroll(draftQuit, draft, SeasonRole.BASE, Track.ENGINEERING), LocalDate.of(2025, 9, 1),
+                    ParallelQuitType.GIVE_UP);
+            em.flush();
+            em.clear();
+
+            assertThat(addError(draftAbsent, Track.ENGINEERING)).isNull();
+            assertThat(addError(activeAbsent, Track.ENGINEERING)).isEqualTo(ErrorCode.PARALLEL_NOT_ALLOWED);
+            assertThat(addError(draftQuit, Track.ENGINEERING)).isEqualTo(ErrorCode.PARALLEL_NOT_ALLOWED);
+        }
+
         @Test
         @DisplayName("ATT-19 TC-018 [예외] 판정 순서: DUPLICATE_ENROLLMENT → 병행 부문 400 → PARALLEL_NOT_ALLOWED. 취소한 등록의 "
                 + "재참여도 막는다")

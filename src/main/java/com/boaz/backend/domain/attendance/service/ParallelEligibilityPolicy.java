@@ -25,8 +25,10 @@ import java.util.stream.Collectors;
  * ({@code GIVE_UP}) 병행 결석 조건에 해당하면({@link ParallelAbsenceCalculator}) 막는다. 불가항력으로 인정한 포기
  * ({@code FORCE_MAJEURE})는 결석 조건에 해당해도 막지 않는다.
  *
- * <p>종료({@code ARCHIVED})된 반기의 결석 조건은 점수 고정본의 {@code PARALLEL_ABSENCE}로 봐야 하는데 고정본이 아직 없어
- * 보지 않는다. 반기 종료(ATT-11)를 만들 때 더한다. 지금은 반기를 ARCHIVED로 바꾸는 API가 없다.
+ * <p>결석 조건은 이전 반기가 진행 중({@code ACTIVE})일 때만 본다. 준비 중({@code DRAFT}) 반기는 직접 입력과 HOST 제출을 할 수
+ * 없고 점수도 계산하지 않으므로(ATT-72) 마감 뒤 미제출을 결석으로 세지 않는다. 종료({@code ARCHIVED})된 반기의 결석 조건은 점수
+ * 고정본의 {@code PARALLEL_ABSENCE}로 봐야 하는데 고정본이 아직 없어 보지 않는다. 반기 종료(ATT-11)를 만들 때 더한다. 지금은
+ * 반기를 ARCHIVED로 바꾸는 API가 없다. 병행 포기({@code GIVE_UP})는 반기 상태와 관계없이 본다.
  */
 @Component
 @RequiredArgsConstructor
@@ -62,8 +64,8 @@ class ParallelEligibilityPolicy {
 
     private Set<Long> penalizedMembers(ActivitySeason season, List<MemberEnrollment> enrollments) {
         List<MemberEnrollment> notQuit = enrollments.stream().filter(e -> e.getParallelQuitOn() == null).toList();
-        Map<Long, ParallelAbsence> absences = season.getStatus() == ActivitySeason.Status.ARCHIVED ? Map.of()
-                : absenceCalculator.calculate(season, notQuit);
+        Map<Long, ParallelAbsence> absences = season.getStatus() == ActivitySeason.Status.ACTIVE
+                ? absenceCalculator.calculate(season, notQuit) : Map.of();
         return enrollments.stream()
                 .filter(e -> e.getParallelQuitType() == ParallelQuitType.GIVE_UP
                         || absences.containsKey(e.getId()) && absences.get(e.getId()).isExceeded())
