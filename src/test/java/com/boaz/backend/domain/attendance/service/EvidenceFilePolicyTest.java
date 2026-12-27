@@ -83,4 +83,15 @@ class EvidenceFilePolicyTest {
                 .isInstanceOfSatisfying(CustomException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE));
     }
+
+    @Test
+    @DisplayName("TC-037 [예외] 시그니처 일부만 맞는 파일(RIFF지만 WEBP가 아님, 시그니처보다 짧음)은 400 INVALID_FILE_TYPE")
+    void partialSignature() {
+        byte[] wav = {'R', 'I', 'F', 'F', 36, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' '};
+        assertError(() -> photo(wav), ErrorCode.INVALID_FILE_TYPE, TYPE_MESSAGE);
+        assertError(() -> photo("RIFF".getBytes()), ErrorCode.INVALID_FILE_TYPE, TYPE_MESSAGE);
+        assertError(() -> photo(new byte[]{(byte) 0xFF, (byte) 0xD8}), ErrorCode.INVALID_FILE_TYPE, TYPE_MESSAGE);
+        assertError(() -> EvidenceFilePolicy.single(file("r.pdf", "application/pdf", "%PDF".getBytes()),
+                EvidenceType.PDF), ErrorCode.INVALID_FILE_TYPE, TYPE_MESSAGE);
+    }
 }

@@ -54,6 +54,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -440,5 +441,25 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
         assertThat(evidences(pending.getId())).isEmpty();
         assertThat(items(pending.getId())).extracting(SubmissionItem::getStatus)
                 .containsExactly(Status.PRESENT, Status.PRESENT);
+    }
+
+    @Test
+    @DisplayName("TC-036 [예외] 올린 파일을 지우는 것까지 실패해도 원래 에러를 그대로 주고, 남은 파일도 이어서 지운다")
+    void cleanupFailureKeepsOriginalError() {
+        doAnswer(call -> {
+            em.getEntityManager().createQuery("UPDATE AdminGroupLeader l SET l.revokedAt = :now WHERE l.id = :id")
+                    .setParameter("now", LocalDateTime.of(2026, 8, 12, 12, 0)).setParameter("id", leader.getId())
+                    .executeUpdate();
+            em.clear();
+            return null;
+        }).when(s3Service).uploadFile(eq(BUCKET), anyString(), any(), eq("application/pdf"));
+        doThrow(new CustomException(ErrorCode.S3_DELETE_FAILED)).when(s3Service).deleteFile(eq(BUCKET), anyString());
+
+        assertError(() -> submit(6, both(null, Status.PRESENT, Status.PRESENT), photo(), pdf()),
+                ErrorCode.ACCESS_DENIED);
+
+        ArgumentCaptor<String> uploaded = ArgumentCaptor.forClass(String.class);
+        verify(s3Service, times(2)).uploadFile(eq(BUCKET), uploaded.capture(), any(), anyString());
+        uploaded.getAllValues().forEach(key -> verify(s3Service).deleteFile(BUCKET, key));
     }
 }

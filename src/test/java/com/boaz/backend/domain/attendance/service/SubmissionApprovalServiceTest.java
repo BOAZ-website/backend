@@ -366,4 +366,46 @@ class SubmissionApprovalServiceTest extends TestcontainersBase {
 
         assertError(() -> approve(submission, request(0, null, null)), ErrorCode.SUBMISSION_NOT_PENDING);
     }
+
+    @Test
+    @DisplayName("TC-010 모든 칸의 직접 입력 기록이 제출과 같은 상태면 사유·덮어쓰기 없이 승인한다. 기록은 바꾸지 않고 반영·덮어쓴 수는 0이며 "
+            + "제출만 CONFIRMED가 된다")
+    void allSameStatusDirect() {
+        AttendanceSubmission submission = submission(team, 4, Status.PRESENT, Status.LATE);
+        fx.advRecord(team, s.week(4), jihun, Status.PRESENT);
+        fx.advRecord(team, s.week(4), seoyeon, Status.LATE);
+
+        SubmissionApproveResponse response = approve(submission, request(0, null, null));
+
+        assertThat(response.status()).isEqualTo(AttendanceSubmission.Status.CONFIRMED);
+        assertThat(response.appliedRecordCount()).isZero();
+        assertThat(response.overwrittenRecordCount()).isZero();
+        assertThat(response.sessions()).hasSize(1);
+        assertThat(records(team, 4).values()).hasSize(2).allSatisfy(r -> {
+            assertThat(r.getSource()).isEqualTo(AttendanceRecord.Source.DIRECT);
+            assertThat(r.getVersion()).isZero();
+            assertThat(history(r)).isEmpty();
+        });
+        assertThat(reload(submission).getVersion()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("TC-011 [예외] 직접 입력 기록이 한 칸은 같고 한 칸은 다르면 다른 칸 때문에 409 SESSION_HAS_DIRECT_RECORDS다. 덮어쓰면 "
+            + "다른 칸만 바꾸고 같은 칸은 직접 입력 기록으로 남는다")
+    void mixedDirect() {
+        AttendanceSubmission submission = submission(team, 4, Status.PRESENT, Status.LATE);
+        fx.advRecord(team, s.week(4), jihun, Status.PRESENT);
+        fx.advRecord(team, s.week(4), seoyeon, Status.UNEXCUSED_ABSENCE);
+
+        assertError(() -> approve(submission, request(0, false, REASON)), ErrorCode.SESSION_HAS_DIRECT_RECORDS);
+        SubmissionApproveResponse response = approve(submission, request(0, true, REASON));
+
+        assertThat(response.appliedRecordCount()).isEqualTo(1);
+        assertThat(response.overwrittenRecordCount()).isEqualTo(1);
+        Map<Long, AttendanceRecord> records = records(team, 4);
+        assertThat(records.get(jihun.getId()).getSource()).isEqualTo(AttendanceRecord.Source.DIRECT);
+        assertThat(history(records.get(jihun.getId()))).isEmpty();
+        assertThat(records.get(seoyeon.getId()).getSource()).isEqualTo(AttendanceRecord.Source.SUBMISSION);
+        assertThat(records.get(seoyeon.getId()).getStatus()).isEqualTo(Status.LATE);
+    }
 }

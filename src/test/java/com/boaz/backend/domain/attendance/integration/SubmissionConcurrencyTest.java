@@ -6,6 +6,7 @@ import com.boaz.backend.domain.admin.repository.AdminRepository;
 import com.boaz.backend.domain.attendance.SeasonRequests;
 import com.boaz.backend.domain.attendance.dto.request.AdvLeaderSubmissionRequest;
 import com.boaz.backend.domain.attendance.dto.request.AdvRecordsRequest;
+import com.boaz.backend.domain.attendance.dto.request.BaseRecordsRequest;
 import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
@@ -88,16 +89,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.BDDMockito.given;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -234,6 +237,29 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
         }
     }
 
+    /** 모든 요청이 출발선에 모인 뒤 함께 시작한다. 결과는 요청 순서대로다. */
+    private List<Outcome> runAtOnce(List<Callable<?>> requests) throws Exception {
+        ExecutorService pool = threads.pool(requests.size());
+        CyclicBarrier start = new CyclicBarrier(requests.size());
+        threads.onClose(start::reset);
+        try {
+            List<Future<Outcome>> futures = new ArrayList<>();
+            for (Callable<?> request : requests) {
+                futures.add(pool.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    return outcomeOf(request).call();
+                }));
+            }
+            List<Outcome> outcomes = new ArrayList<>();
+            for (Future<Outcome> future : futures) {
+                outcomes.add(future.get(30, TimeUnit.SECONDS));
+            }
+            return outcomes;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     private static Callable<Outcome> outcomeOf(Callable<?> action) {
         return () -> {
             try {
@@ -326,6 +352,57 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
             }
         }
         throw new AssertionError("나중 요청이 잠금을 기다리지 않았다");
+    }
+
+    /**
+     * 이 요청을 InnoDB 교착의 희생자로 만든다. 다른 연결이 제출 행을 먼저 잠그고, 요청이 그룹을 잠근 채 제출 행을 기다리면 그
+     * 연결이 그룹 잠금을 요청해 순환 대기를 만든다. InnoDB는 바꾼 행이 적은 쪽을 되돌리므로, 다른 연결은 주차 행을 미리 여러 개 바꿔
+     * 둔다. 운영 코드는 잠금 순서를 지켜 이런 순환이 없으니 순서를 어긴 다른 트랜잭션을 흉내 낸 것이다. 바꾼 값은 모두 롤백한다.
+     */
+    private Throwable deadlockVictim(Team team, Long submissionId, Callable<?> request) throws Exception {
+        ExecutorService pool = threads.pool(1);
+        try (Connection other = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
+                MYSQL.getPassword()); Statement statement = other.createStatement()) {
+            other.setAutoCommit(false);
+            statement.executeUpdate("UPDATE season_week SET is_void = NOT is_void WHERE activity_season_id = " + seasonId);
+            statement.executeQuery("SELECT id FROM attendance_submission WHERE id = " + submissionId + " FOR UPDATE")
+                    .close();
+            Future<?> pending = pool.submit(request);
+            awaitLockWait();
+            statement.executeQuery("SELECT id FROM activity_group WHERE id = " + team.id() + " FOR UPDATE").close();
+            Throwable failure = catchThrowable(() -> pending.get(30, TimeUnit.SECONDS));
+            other.rollback();
+            return failure == null ? null : failure.getCause();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** 교착으로 되돌려진 요청의 응답은 409 {@code CONCURRENT_REQUEST_CONFLICT}다. */
+    private static void assertDeadlockIs409(Throwable failure) {
+        assertThat(failure).isInstanceOfSatisfying(PessimisticLockingFailureException.class, e -> {
+            assertThat(e.getMostSpecificCause()).isInstanceOfSatisfying(SQLException.class,
+                    sql -> assertThat(sql.getErrorCode()).as("ER_LOCK_DEADLOCK").isEqualTo(1213));
+            var response = new GlobalExceptionHandler().handlePessimisticLockingFailure(e);
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(response.getBody().getErrorCode()).isEqualTo("CONCURRENT_REQUEST_CONFLICT");
+        });
+    }
+
+    /** 반기 행을 배타 잠금하고 종료(ARCHIVED)로 바꾸는 트랜잭션이 커밋하기 전에 요청이 와서 기다리게 한다. */
+    private Outcome whileSeasonArchives(Callable<?> request) throws Exception {
+        ExecutorService pool = threads.pool(1);
+        try (Connection other = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(),
+                MYSQL.getPassword()); Statement statement = other.createStatement()) {
+            other.setAutoCommit(false);
+            statement.executeUpdate("UPDATE activity_season SET status = 'ARCHIVED' WHERE id = " + seasonId);
+            Future<Outcome> pending = pool.submit(outcomeOf(request));
+            awaitLockWait();
+            other.commit();
+            return pending.get(30, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     // ── 도우미: 준비 ─────────────────────────────────────────────────
@@ -440,8 +517,7 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
     private Callable<AdvRecordsResponse> direct(Team team, int weekNo, Long enrollmentId, Status status, Long recordId,
                                                 Long version, String reason) {
         return () -> {
-            com.boaz.backend.domain.attendance.dto.request.BaseRecordsRequest.Cell cell =
-                    new com.boaz.backend.domain.attendance.dto.request.BaseRecordsRequest.Cell();
+            BaseRecordsRequest.Cell cell = new BaseRecordsRequest.Cell();
             ReflectionTestUtils.setField(cell, "enrollmentId", enrollmentId);
             ReflectionTestUtils.setField(cell, "status", JsonNullable.of(status));
             ReflectionTestUtils.setField(cell, "recordId", JsonNullable.of(recordId));
@@ -561,6 +637,15 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
         return jdbc.queryForList("SELECT h.action FROM attendance_record_history h"
                 + " JOIN attendance_session s ON s.id = h.session_id WHERE s.group_id = ? AND s.week_id = ?"
                 + " ORDER BY h.id", String.class, team.id(), weekId(weekNo));
+    }
+
+    /** 제출에 저장된 항목. 등록 id → 상태. */
+    private Map<Long, Status> submittedItems(Long submissionId) {
+        Map<Long, Status> items = new HashMap<>();
+        jdbc.query("SELECT enrollment_id, status FROM submission_item WHERE submission_id = ?", rs -> {
+            items.put(rs.getLong(1), Status.valueOf(rs.getString(2)));
+        }, submissionId);
+        return items;
     }
 
     private List<String> currentEvidenceKeys(Long submissionId) {
@@ -875,6 +960,100 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
         assertThat(submitFirst.get(0).succeeded()).isTrue();
         assertThat(submitFirst.get(1).code()).isEqualTo(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS);
         assertThat(membersOf(second)).containsExactly(haneul);
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-032 같은 병행 회원이 든 두 팀의 첫 제출과 재제출이 각각 동시에 오면, 두 요청이 등록 공유 잠금을 함께 쥔 채 항목을 "
+            + "지우고 넣어도 교착 없이 둘 다 성공한다. 항목과 증빙은 팀마다 따로다")
+    void parallelMemberTwoTeamsSubmit() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Long haneul = enroll("정하늘", null);
+        Long parallel = enroll("최유진", Track.ENGINEERING);
+        Team engineering = team("ADV 1팀", Track.ENGINEERING, minsu, parallel);
+        Team analysis = team("ADV 2팀", Track.ANALYSIS, haneul, parallel);
+
+        meetAfterRosterLock();
+        List<Outcome> firsts = runConcurrently(
+                submit(engineering, 2, null, items(minsu, Status.PRESENT, parallel, Status.PRESENT)),
+                submit(analysis, 2, null, items(haneul, Status.PRESENT, parallel, Status.REMOTE)));
+        meetAfterRosterLock();
+        List<Outcome> resubmits = runConcurrently(
+                submit(engineering, 2, 0L, items(minsu, Status.LATE, parallel, Status.LATE)),
+                submit(analysis, 2, 0L, items(haneul, Status.PRESENT, parallel, Status.EARLY_LEAVE)));
+
+        assertThat(firsts).extracting(Outcome::code).containsExactly(null, null);
+        assertThat(resubmits).extracting(Outcome::code).containsExactly(null, null);
+        Long engineeringId = resubmits.get(0).value(AdvLeaderSubmissionResponse.class).submissionId();
+        Long analysisId = resubmits.get(1).value(AdvLeaderSubmissionResponse.class).submissionId();
+        assertThat(submittedItems(engineeringId)).isEqualTo(items(minsu, Status.LATE, parallel, Status.LATE));
+        assertThat(submittedItems(analysisId)).isEqualTo(items(haneul, Status.PRESENT, parallel, Status.EARLY_LEAVE));
+        assertThat(currentEvidenceKeys(engineeringId)).singleElement().asString()
+                .startsWith("adv/" + engineering.id() + "/");
+        assertThat(currentEvidenceKeys(analysisId)).singleElement().asString().startsWith("adv/" + analysis.id() + "/");
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-033 재제출과 그 제출에 든 회원의 해제(ATT-30)가 겹치면, 승인 대기 제출이 이미 있어 어느 쪽이 먼저든 해제는 409 "
+            + "GROUP_HAS_PENDING_SUBMISSIONS이고 재제출은 성공한다")
+    void resubmitAndRelease() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Long jihun = enroll("박지훈", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu, jihun);
+        Long submissionId = submitNow(team, 2, null, items(minsu, Status.PRESENT, jihun, Status.PRESENT))
+                .submissionId();
+
+        CountDownLatch releaseLocked = holdAfterGroupLock();
+        List<Outcome> releaseFirst = runConcurrently(release(team.id(), jihun),
+                after(releaseLocked, submit(team, 2, 0L, items(minsu, Status.PRESENT, jihun, Status.LATE))));
+        CountDownLatch submitLocked = holdAfterRosterLock();
+        List<Outcome> submitFirst = runConcurrently(
+                submit(team, 2, 1L, items(minsu, Status.PRESENT, jihun, Status.REMOTE)),
+                after(submitLocked, release(team.id(), jihun)));
+
+        assertThat(releaseFirst).extracting(Outcome::code)
+                .containsExactly(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS, null);
+        assertThat(submitFirst).extracting(Outcome::code)
+                .containsExactly(null, ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS);
+        assertThat(membersOf(team)).containsExactly(minsu, jihun);
+        assertThat(submittedItems(submissionId)).isEqualTo(items(minsu, Status.PRESENT, jihun, Status.REMOTE));
+        assertThat(submissionVersion(submissionId)).isEqualTo(2L);
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-034 [예외] 사전 검사를 통과하고 파일을 올린 사이 반기가 종료되면, 반기 잠금을 기다렸다가 403 ACCESS_DENIED이고 "
+            + "제출을 만들지 않으며 올린 파일을 지운다")
+    void seasonArchivedWhileSubmitting() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+
+        Outcome outcome = whileSeasonArchives(submit(team, 2, null, items(minsu, Status.PRESENT)));
+
+        assertThat(outcome.code()).isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThat(submissions(team)).isZero();
+        verifyUploadsDeleted(team);
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-035 [예외] 재제출이 교착으로 되돌려지면 409 CONCURRENT_REQUEST_CONFLICT이고 항목·증빙·version이 그대로이며 "
+            + "올린 파일을 지운다. 같은 version으로 다시 보내면 성공한다")
+    void resubmitDeadlockVictim() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+        Long submissionId = submitNow(team, 2, null, items(minsu, Status.PRESENT)).submissionId();
+        List<String> firstPhoto = currentEvidenceKeys(submissionId);
+
+        Throwable failure = deadlockVictim(team, submissionId, submit(team, 2, 0L, items(minsu, Status.LATE)));
+
+        assertDeadlockIs409(failure);
+        assertThat(submittedItems(submissionId)).isEqualTo(items(minsu, Status.PRESENT));
+        assertThat(submissionVersion(submissionId)).isZero();
+        assertThat(currentEvidenceKeys(submissionId)).isEqualTo(firstPhoto);
+        String lost = uploadedKeys().stream().filter(key -> !firstPhoto.contains(key)).findFirst().orElseThrow();
+        verify(s3Service).deleteFile(BUCKET, lost);
+        verify(s3Service, never()).deleteFile(BUCKET, firstPhoto.get(0));
+
+        submitNow(team, 2, 0L, items(minsu, Status.LATE));
+        assertThat(submittedItems(submissionId)).isEqualTo(items(minsu, Status.LATE));
     }
 
     // ── ATT-46 승인 ─────────────────────────────────────────────────
@@ -1313,9 +1492,154 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record WHERE enrollment_id IN (?, ?)",
                 Integer.class, minsu, jihun)).isZero();
 
-        org.mockito.Mockito.reset(adminRepository);
+        reset(adminRepository);
         approve(submissionId, 0L).call();
         assertThat(records(team, 2)).hasSize(2);
         assertThat(history(team, 2)).containsExactly("CREATE", "CREATE");
+    }
+
+    @Test
+    @DisplayName("ATT-46 TC-034 직접 입력 기록을 덮어쓰는 승인 두 건이 겹치면 하나만 덮어쓰고 이력도 한 번만 남는다. 나중 요청은 409 "
+            + "SUBMISSION_NOT_PENDING이다")
+    void overwriteTwice() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+        direct(team, 2, minsu, Status.UNEXCUSED_ABSENCE, null, null, null).call();
+        Long submissionId = submitNow(team, 2, null, items(minsu, Status.PRESENT)).submissionId();
+
+        CountDownLatch locked = holdAfterRosterLock();
+        List<Outcome> outcomes = runConcurrently(approve(submissionId, 0L, true, REASON),
+                after(locked, approve(submissionId, 0L, true, REASON)));
+
+        assertThat(outcomes.get(0).value(SubmissionApproveResponse.class).overwrittenRecordCount()).isEqualTo(1);
+        assertThat(outcomes.get(1).code()).isEqualTo(ErrorCode.SUBMISSION_NOT_PENDING);
+        assertThat(records(team, 2)).containsOnly(Map.entry(minsu, "PRESENT/SUBMISSION"));
+        assertThat(history(team, 2)).containsExactly("CREATE", "UPDATE");
+    }
+
+    @Test
+    @DisplayName("ATT-46 TC-035 승인이 직접 입력 기록을 덮어쓰는 사이 옛 기록 version으로 정정(ATT-42)이 오면, 정정은 기다렸다가 그 칸이 "
+            + "CONFLICT다. 승인 값을 잃지 않는다")
+    void staleCorrectionAfterOverwrite() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+        direct(team, 2, minsu, Status.UNEXCUSED_ABSENCE, null, null, null).call();
+        Long recordId = recordId(team, 2, minsu);
+        Long submissionId = submitNow(team, 2, null, items(minsu, Status.PRESENT)).submissionId();
+
+        CountDownLatch locked = holdAfterRosterLock();
+        List<Outcome> outcomes = runConcurrently(approve(submissionId, 0L, true, REASON),
+                after(locked, direct(team, 2, minsu, Status.LATE, recordId, 0L, REASON)));
+
+        assertThat(outcomes.get(0).succeeded()).isTrue();
+        assertThat(outcomes.get(1).value(AdvRecordsResponse.class).results()).singleElement()
+                .extracting(r -> r.result()).isEqualTo(Result.CONFLICT);
+        assertThat(records(team, 2)).containsOnly(Map.entry(minsu, "PRESENT/SUBMISSION"));
+        assertThat(history(team, 2)).containsExactly("CREATE", "UPDATE");
+    }
+
+    @Test
+    @DisplayName("ATT-46 TC-036 [예외] 반기를 종료하는 트랜잭션이 커밋하기 전에 승인이 오면, 반기 잠금을 기다렸다가 409 SEASON_ARCHIVED이고 "
+            + "아무것도 반영하지 않는다")
+    void seasonArchivedWhileApproving() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+        Long submissionId = submitNow(team, 2, null, items(minsu, Status.PRESENT)).submissionId();
+
+        Outcome outcome = whileSeasonArchives(approve(submissionId, 0L));
+
+        assertThat(outcome.code()).isEqualTo(ErrorCode.SEASON_ARCHIVED);
+        assertThat(submissionStatus(submissionId)).isEqualTo("PENDING");
+        assertThat(sessions(team, 2)).isZero();
+    }
+
+    @Test
+    @DisplayName("ATT-46 TC-037 [예외] 승인이 교착으로 되돌려지면 409 CONCURRENT_REQUEST_CONFLICT이고 아무것도 반영하지 않는다. 같은 "
+            + "version으로 다시 승인하면 한 번만 반영된다")
+    void approveDeadlockVictim() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+        Long submissionId = submitNow(team, 2, null, items(minsu, Status.PRESENT)).submissionId();
+
+        Throwable failure = deadlockVictim(team, submissionId, approve(submissionId, 0L));
+
+        assertDeadlockIs409(failure);
+        assertThat(submissionStatus(submissionId)).isEqualTo("PENDING");
+        assertThat(submissionVersion(submissionId)).isZero();
+        assertThat(sessions(team, 2)).isZero();
+
+        approve(submissionId, 0L).call();
+        assertThat(records(team, 2)).containsOnly(Map.entry(minsu, "PRESENT/SUBMISSION"));
+        assertThat(history(team, 2)).containsExactly("CREATE");
+    }
+
+    @Test
+    @DisplayName("ATT-46 TC-041 재제출이 커밋하기 전에 그 재제출의 version으로 승인이 오면, 승인은 기다렸다가 새로 커밋된 항목을 읽어 재제출 "
+            + "값을 반영한다(기다리기 전에 본 옛 항목을 반영하지 않는다)")
+    void approveReadsItemsCommittedWhileWaiting() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+        Long submissionId = submitNow(team, 2, null, items(minsu, Status.PRESENT)).submissionId();
+
+        CountDownLatch locked = holdAfterRosterLock();
+        List<Outcome> outcomes = runConcurrently(submit(team, 2, 0L, items(minsu, Status.LATE)),
+                after(locked, approve(submissionId, 1L)));
+
+        assertThat(outcomes).extracting(Outcome::code).containsExactly(null, null);
+        assertThat(records(team, 2)).containsOnly(Map.entry(minsu, "LATE/SUBMISSION"));
+        assertThat(submissionVersion(submissionId)).isEqualTo(2L);
+    }
+
+    @Test
+    @DisplayName("ATT-46 TC-038 같은 version의 승인 3건·재제출 3건과 직접 입력 2건이 한꺼번에 몰려도 승인·재제출 중 정확히 하나만 반영된다. "
+            + "순서와 관계없이 교착·500이 없고, 출석부는 비어 있거나 승인한 제출 값과 같다")
+    void burst() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Long jihun = enroll("박지훈", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu, jihun);
+        Map<Long, Status> before = items(minsu, Status.PRESENT, jihun, Status.LATE);
+        Map<Long, Status> after = items(minsu, Status.REMOTE, jihun, Status.REMOTE);
+
+        // 순서가 정해지지 않은 겹침이라 주차를 바꿔 가며 되풀이하고, 어떤 순서로 끝나도 지켜야 할 것만 본다.
+        for (int weekNo = 2; weekNo <= 9; weekNo++) {
+            Long submissionId = submitNow(team, weekNo, null, before).submissionId();
+            Callable<?> approve = approve(submissionId, 0L);
+            Callable<?> resubmit = submit(team, weekNo, 0L, after);
+            Callable<?> direct = direct(team, weekNo, jihun, Status.UNEXCUSED_ABSENCE, null, null, null);
+            List<Callable<?>> requests = List.of(approve, resubmit, direct, approve, resubmit, direct, approve, resubmit);
+
+            List<Outcome> outcomes = runAtOnce(requests);
+
+            List<Outcome> approvals = List.of(outcomes.get(0), outcomes.get(3), outcomes.get(6));
+            List<Outcome> resubmits = List.of(outcomes.get(1), outcomes.get(4), outcomes.get(7));
+            long approved = approvals.stream().filter(Outcome::succeeded).count();
+            long resubmitted = resubmits.stream().filter(Outcome::succeeded).count();
+            assertThat(approved + resubmitted).as("%d주차에 반영된 승인·재제출", weekNo).isEqualTo(1);
+            assertThat(approvals).extracting(Outcome::code).isSubsetOf(null, ErrorCode.SUBMISSION_NOT_PENDING,
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            assertThat(resubmits).extracting(Outcome::code).isSubsetOf(null, ErrorCode.SUBMISSION_ALREADY_CONFIRMED,
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            for (Outcome entry : List.of(outcomes.get(2), outcomes.get(5))) {
+                if (entry.succeeded()) {
+                    assertThat(entry.value(AdvRecordsResponse.class).results()).singleElement()
+                            .extracting(r -> r.result()).isEqualTo(Result.CONFLICT);
+                } else {
+                    assertThat(entry.code()).isEqualTo(ErrorCode.SUBMISSION_PENDING);
+                }
+            }
+            assertThat(submissionVersion(submissionId)).isEqualTo(1L);
+            assertThat(submittedItems(submissionId)).isEqualTo(approved == 1 ? before : after);
+            assertThat(currentEvidenceKeys(submissionId)).hasSize(1);
+            if (approved == 1) {
+                assertThat(submissionStatus(submissionId)).isEqualTo("CONFIRMED");
+                assertThat(sessions(team, weekNo)).isEqualTo(1);
+                assertThat(records(team, weekNo)).containsOnly(Map.entry(minsu, "PRESENT/SUBMISSION"),
+                        Map.entry(jihun, "LATE/SUBMISSION"));
+                assertThat(history(team, weekNo)).containsExactly("CREATE", "CREATE");
+            } else {
+                assertThat(submissionStatus(submissionId)).isEqualTo("PENDING");
+                assertThat(records(team, weekNo)).isEmpty();
+            }
+        }
     }
 }
