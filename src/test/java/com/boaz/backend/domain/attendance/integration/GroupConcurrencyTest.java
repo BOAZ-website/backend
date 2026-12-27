@@ -54,6 +54,7 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -581,6 +582,32 @@ class GroupConcurrencyTest extends TestcontainersBase {
                 .isInstanceOfSatisfying(CustomException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.GROUP_IN_USE));
         assertThat(groupRow(groupId)).containsEntry("version", 0L);
+    }
+
+    @Test
+    @DisplayName("ATT-27 TC-021 부문 변경이 구성원 목록을 읽은 뒤 등록을 잠그기 전에 등록 취소(ATT-22)가 커밋되면, 취소된 등록은 "
+            + "구성원으로 보지 않는다. 병행을 포기한 회원이 취소돼 있으면 그 병행 부문으로 바꾸는 첫 요청이 성공한다")
+    void trackChangeAfterCancelCommitted() throws Exception {
+        Long quit = enroll("포기회원", Track.ANALYSIS);
+        jdbc.update("UPDATE member_enrollment SET parallel_quit_on = ?, parallel_quit_type = 'GIVE_UP',"
+                + " parallel_quit_reason = '개인 사정' WHERE id = ?", LocalDate.of(2026, 7, 20), quit);
+        Long groupId = groupService.create(seasonId, advTeam("ADV 1팀", enroll("그룹장A"), quit)).id();
+        // 응답을 만들 때 구성원 목록을 다시 읽으므로 첫 읽기 뒤에만 취소를 커밋한다.
+        Answer<?> real = mockingDetails(membershipRepository).getMockCreationSettings().getDefaultAnswer();
+        AtomicBoolean cancelled = new AtomicBoolean();
+        doAnswer(inv -> {
+            Object result = real.answer(inv);
+            if (cancelled.compareAndSet(false, true)) {
+                threads.pool(1).submit(() -> cancel(quit).call()).get(10, TimeUnit.SECONDS);
+            }
+            return result;
+        }).when(membershipRepository).findMembers(anyLong());
+
+        GroupDetailResponse response = changeTrack(groupId, Track.ANALYSIS).call();
+
+        assertThat(response.track()).isEqualTo(Track.ANALYSIS);
+        assertThat(isCancelled(quit)).isTrue();
+        assertThat(groupsOf(quit)).isEmpty();
     }
 
     @Test

@@ -225,9 +225,11 @@ public class GroupMembershipService {
      * ATT-27: ADV 팀 부문을 {@code track}으로 바꿔도 구성원마다 배정 규칙({@link #canJoinAdvTeam})이 지켜지는지. 이 팀을 뺀
      * 살아 있는 ADV 팀 소속으로 새 부문에 다시 배정하는 것처럼 본다. 병행 회원의 두 팀이 둘 다 병행 부문이 되거나 둘 다 아니게
      * 되면, 또는 병행을 포기한 회원의 팀이 병행 부문이 되면 409 {@code DUPLICATE_GROUP_MEMBERSHIP}이다. {@link #lockAdvMembers}로
-     * 잠근 등록을 넘긴다.
+     * 잠근 등록을 넘긴다. 구성원 목록을 읽은 뒤 등록을 잠그기 전에 등록 취소(ATT-22)가 커밋되면 취소된 등록도 넘어온다. 취소는
+     * 그 등록의 소속을 함께 지우므로 이미 구성원이 아니어서 보지 않는다.
      */
-    void checkAdvTrackChange(Long groupId, Track track, List<MemberEnrollment> members) {
+    void checkAdvTrackChange(Long groupId, Track track, List<MemberEnrollment> lockedMembers) {
+        List<MemberEnrollment> members = lockedMembers.stream().filter(e -> !e.isCancelled()).toList();
         if (members.isEmpty()) {
             return;
         }
