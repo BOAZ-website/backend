@@ -77,6 +77,9 @@ class AdvLeaderSubmissionWriter {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     AdvLeaderSubmissionResponse save(Long adminId, Long groupId, Long weekId, AdvLeaderSubmissionRequest request,
                                      List<UploadedEvidence> uploaded) {
+        // 요청 하나가 영속성 컨텍스트를 계속 쓰므로(open-in-view) 사전 검사 때 읽은 엔티티가 남아 있다. 비우지 않으면 잠금 읽기가 그
+        // 옛 엔티티를 돌려줘, 파일을 올리는 사이 끝난 승인·재제출·반기 종료를 놓친다.
+        entityManager.clear();
         ActivitySeason season = lockOwnTeam(adminId, groupId);
         Optional<AttendanceSubmission> existing = submissionRepository.findAdvForUpdate(groupId, weekId);
         // 지울 항목과 넣을 항목의 등록을 먼저 공유 잠금한다(SeasonWriteGuard 잠금 순서).
