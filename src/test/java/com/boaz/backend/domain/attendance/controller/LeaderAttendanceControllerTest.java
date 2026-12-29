@@ -84,7 +84,7 @@ class LeaderAttendanceControllerTest {
         return argThat(admin -> admin != null && Long.valueOf(901L).equals(admin.getId()));
     }
 
-    /** 박지훈(HOST 901). 담당 그룹 권한은 #285 전까지 파생되지 않아 직접 넣는다. */
+    /** 박지훈(HOST 901). 컨트롤러 테스트는 유효 권한 계산(리더십 파생)을 거치지 않아 담당 그룹 권한을 직접 넣는다. */
     private static UsernamePasswordAuthenticationToken host() {
         return AuthFixtures.adminAuth(AuthFixtures.admin(901L, Admin.Role.HOST, Admin.TeamName.그룹리더),
                 Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ));
@@ -220,7 +220,7 @@ class LeaderAttendanceControllerTest {
                   {"enrollment_id": 204, "status": "REMOTE"}]}
                 """;
 
-        /** 박지훈(HOST 901). 담당 그룹 쓰기 권한도 #285 전까지 직접 넣는다. */
+        /** 박지훈(HOST 901). 담당 그룹 쓰기 권한도 직접 넣는다. */
         private static UsernamePasswordAuthenticationToken writer() {
             return AuthFixtures.adminAuth(AuthFixtures.admin(901L, Admin.Role.HOST, Admin.TeamName.그룹리더),
                     Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE));
