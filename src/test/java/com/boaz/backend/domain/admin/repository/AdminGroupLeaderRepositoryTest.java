@@ -29,7 +29,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 현재 그룹장 조회와 HOST 계정 정리 조회를 그룹 생성 API 없이 테스트 데이터({@link AttendanceFixtures})로 실제 MySQL에서 확인한다.
+ * 현재 그룹장 조회와 HOST 계정 유지 판정 조회를 그룹 생성 API 없이 테스트 데이터({@link AttendanceFixtures})로 실제 MySQL에서 확인한다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -257,44 +257,6 @@ class AdminGroupLeaderRepositoryTest extends TestcontainersBase {
                     .executeUpdate();
 
             assertThat(keeps(null)).isFalse();
-        }
-    }
-
-    @Nested
-    @DisplayName("findLiveHostAdminIdsLedInSeason — 반기 종료 정리 후보(#285)")
-    class FindLiveHostAdminIdsLedInSeason {
-
-        @Test
-        @DisplayName("TC-015 그 반기에 그룹장 행(현재·해임)이 있는 회원의 삭제되지 않은 HOST 계정만 id 오름차순으로 한 번씩 준다. "
-                + "운영진 계정, 삭제된 계정, 다른 반기의 그룹장은 빠진다")
-        void candidates() {
-            Member younghee = fx.member("영희");
-            Admin youngheeAdmin = fx.admin(younghee);
-            MemberEnrollment youngheeEnrollment = fx.enroll(younghee, active);
-            AdminGroupLeader chulsuLeader = fx.assignLeader(sqlStudy, chulsuEnrollment);
-            fx.changeLeader(chulsuLeader, youngheeEnrollment);
-            fx.assignLeader(fx.advTeam(active, "ADV 1팀"), youngheeEnrollment);
-
-            Member operator = fx.member("민수");
-            em.persistFlushFind(Admin.builder().username("op_minsu").password("{noop}pw").role(Admin.Role.TEAM)
-                    .name("민수").track(operator.getTrack()).term(operator.getTerm()).teamName(Admin.TeamName.기획팀)
-                    .memberId(operator.getId()).build());
-            fx.assignLeader(fx.advTeam(active, "ADV 2팀"), fx.enroll(operator, active));
-
-            Member deleted = fx.member("지훈");
-            Admin deletedAdmin = fx.admin(deleted);
-            fx.assignLeader(fx.advTeam(active, "ADV 3팀"), fx.enroll(deleted, active));
-            em.find(Admin.class, deletedAdmin.getId()).softDelete();
-
-            Member other = fx.member("서연");
-            fx.admin(other);
-            ActivitySeason draft = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
-            fx.assignLeader(fx.advTeam(draft, "다음 ADV 1팀"), fx.enroll(other, draft));
-            em.flush();
-            em.clear();
-
-            assertThat(repository.findLiveHostAdminIdsLedInSeason(active.getId()))
-                    .containsExactly(chulsuAdmin.getId(), youngheeAdmin.getId());
         }
     }
 }

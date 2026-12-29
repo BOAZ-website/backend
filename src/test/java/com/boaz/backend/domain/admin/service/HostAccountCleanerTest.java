@@ -21,12 +21,16 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * HOST 계정 정리(#285). 그룹장 교체·그룹 삭제에서의 정리는 {@code GroupLeaderServiceTest}(ATT-31 TC-018·019)와
- * {@code GroupCommandServiceTest}(ATT-28 TC-016·017)가 API 단위로 본다. 여기서는 유지 조건의 경계와 반기 종료 정리를 본다.
+ * {@code GroupCommandServiceTest}(ATT-28 TC-016·017)가 API 단위로 본다. 여기서는 해임 뒤 유지 조건의 경계와, 유지 조건을
+ * 쓰지 않는 반기 종료 정리(ATT-11)를 본다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -105,42 +109,6 @@ class HostAccountCleanerTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-003 반기 종료 정리: 그 반기 그룹장의 HOST 계정 중 남은 그룹이 없는 것만 지우고 refresh token도 지운다. 다음 반기"
-            + "(DRAFT) 그룹장, 운영진, 다른 반기만 맡은 HOST는 그대로다")
-    void cleanupHostAccounts() {
-        Member a = fx.member("최유진");
-        Admin aHost = fx.admin(a);
-        accounts.refreshToken(aHost);
-        leadAdv(a, active, "ADV 1팀");
-
-        Member b = fx.member("박지훈");
-        Admin bHost = fx.admin(b);
-        accounts.refreshToken(bHost);
-        leadAdv(b, active, "ADV 2팀");
-        ActivitySeason draft = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
-        leadAdv(b, draft, "다음 ADV 1팀");
-
-        Member c = fx.member("김민수");
-        Admin cOperator = accounts.operator(c, Admin.TeamName.운영지원팀);
-        leadAdv(c, active, "ADV 3팀");
-
-        Member d = fx.member("이서연");
-        Admin dHost = fx.admin(d);
-        leadAdv(d, draft, "다음 ADV 2팀");
-
-        archive(active);
-        int removed = cleaner.cleanupHostAccounts(active.getId());
-
-        assertThat(removed).isOne();
-        assertThat(accounts.isDeleted(aHost.getId())).isTrue();
-        assertThat(accounts.refreshTokenCount(aHost.getId())).isZero();
-        assertThat(accounts.isDeleted(bHost.getId())).isFalse();
-        assertThat(accounts.refreshTokenCount(bHost.getId())).isOne();
-        assertThat(accounts.isDeleted(cOperator.getId())).isFalse();
-        assertThat(accounts.isDeleted(dHost.getId())).isFalse();
-    }
-
-    @Test
     @DisplayName("TC-004 반기 종료 정리를 다시 불러도 이미 지운 계정은 건드리지 않고 0을 돌려준다")
     void cleanupTwice() {
         Member a = fx.member("최유진");
@@ -152,5 +120,64 @@ class HostAccountCleanerTest extends TestcontainersBase {
         em.flush();
         em.clear();
         assertThat(cleaner.cleanupHostAccounts(active.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("TC-005 반기 종료 정리(ATT-11): 삭제되지 않은 HOST 계정을 모두 지우고 refresh token도 지운다. 다음 반기(DRAFT) "
+            + "그룹장, 그 반기에 그룹장 행이 없는 HOST도 지운다. 운영진 계정(DRAFT 반기 그룹장 겸임 포함)과 이미 지운 계정은 그대로다")
+    void cleanupHostAccountsRemovesAll() {
+        ActivitySeason draft = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
+
+        Member a = fx.member("최유진");
+        Admin aHost = fx.admin(a);
+        accounts.refreshToken(aHost);
+        leadAdv(a, active, "ADV 1팀");
+
+        Member b = fx.member("박지훈");
+        Admin bHost = fx.admin(b);
+        accounts.refreshToken(bHost);
+        leadAdv(b, active, "ADV 2팀");
+        leadAdv(b, draft, "다음 ADV 1팀");
+
+        Member c = fx.member("이서연");
+        Admin cHost = fx.admin(c);
+        leadAdv(c, draft, "다음 ADV 2팀");
+
+        Admin noLeaderHost = fx.admin(fx.member("한지민"));
+
+        Member d = fx.member("김민수");
+        Admin dOperator = accounts.operator(d, Admin.TeamName.운영지원팀);
+        accounts.refreshToken(dOperator);
+        leadAdv(d, active, "ADV 3팀");
+        leadAdv(d, draft, "다음 ADV 3팀");
+
+        Admin deletedHost = fx.admin(fx.member("정다은"));
+        em.find(Admin.class, deletedHost.getId()).softDelete();
+        em.flush();
+        LocalDateTime deletedAt = em.find(Admin.class, deletedHost.getId()).getDeletedAt();
+
+        archive(active);
+        int removed = cleaner.cleanupHostAccounts(active.getId());
+
+        assertThat(removed).isEqualTo(4);
+        for (Admin host : List.of(aHost, bHost, cHost, noLeaderHost)) {
+            assertThat(accounts.isDeleted(host.getId())).as(host.getUsername()).isTrue();
+            assertThat(accounts.refreshTokenCount(host.getId())).as(host.getUsername()).isZero();
+        }
+        assertThat(accounts.isDeleted(dOperator.getId())).isFalse();
+        assertThat(accounts.refreshTokenCount(dOperator.getId())).isOne();
+        assertThat(em.find(Admin.class, deletedHost.getId()).getDeletedAt()).isEqualTo(deletedAt);
+    }
+
+    @Test
+    @DisplayName("TC-006 [예외] 반기를 ARCHIVED로 바꾸기 전에 부르면 호출 순서 오류이고 계정을 지우지 않는다")
+    void cleanupBeforeArchive() {
+        Member a = fx.member("최유진");
+        Admin host = fx.admin(a);
+        leadAdv(a, active, "ADV 1팀");
+
+        assertThatThrownBy(() -> cleaner.cleanupHostAccounts(active.getId()))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(accounts.isDeleted(host.getId())).isFalse();
     }
 }
