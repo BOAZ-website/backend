@@ -2,11 +2,14 @@ package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.global.exception.ErrorCode;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 주차 하나의 ADV 입력 구간과, 그 주차 칸의 미제출 결석·직접 입력 가능 여부. ADV 출석부 조회(ATT-41)와 직접 입력(ATT-42),
@@ -19,6 +22,11 @@ import java.time.LocalDate;
  * @param closed    마감됐는지(오늘이 주차 종료일보다 뒤)
  */
 public record AdvWeekState(EntryMode entryMode, boolean voided, boolean closed) {
+
+    /** HOST가 고를 수 있는 출결 상태(ATT-68·69). ADV 8종에서 운영진이 정하는 인정결석을 뺀다. */
+    public static final List<AttendanceRecord.Status> LEADER_STATUSES =
+            AttendanceSession.ActivityType.ADV.allowedStatuses().stream()
+                    .filter(status -> status != AttendanceRecord.Status.APPROVED_ABSENCE).toList();
 
     public enum EntryMode {
         @Schema(description = "운영지원팀 직접 입력 구간") DIRECT,
@@ -49,6 +57,28 @@ public record AdvWeekState(EntryMode entryMode, boolean voided, boolean closed) 
                                             AttendanceSubmission.Status submissionStatus) {
         return isMissingSubmission(recordStatus, submissionStatus)
                 ? AttendanceRecord.Status.UNEXCUSED_ABSENCE : recordStatus;
+    }
+
+    /**
+     * HOST 제출을 막는 이유. 제출할 수 있으면 null이다. 담당 그룹 목록(ATT-67)·주차 입력 화면(ATT-68)의 표시와 제출(ATT-69)의
+     * 409가 함께 쓴다. 휴강 주차와 마감은 막지 않는다. 마감 뒤 제출은 지각 제출이다.
+     *
+     * @param notStarted       주차 시작일이 오늘(Asia/Seoul)보다 뒤인지
+     * @param submissionStatus 그 팀·주차 제출의 상태. 미제출이면 null
+     */
+    ErrorCode leaderSubmitBlockedReason(boolean notStarted, AttendanceSubmission.Status submissionStatus) {
+        if (entryMode != EntryMode.LEADER_SUBMISSION) {
+            return ErrorCode.LEADER_ENTRY_NOT_OPEN;
+        }
+        if (notStarted) {
+            return ErrorCode.WEEK_NOT_STARTED;
+        }
+        return submissionStatus == AttendanceSubmission.Status.CONFIRMED ? ErrorCode.SUBMISSION_ALREADY_CONFIRMED : null;
+    }
+
+    /** 마감 뒤 제출(지각 제출)인지. 제출 시각이 주차 종료일 다음 날 00:00(Asia/Seoul) 이후다. */
+    static boolean isLateSubmission(LocalDateTime submittedAt, LocalDate weekEndDate) {
+        return submittedAt.toLocalDate().isAfter(weekEndDate);
     }
 
     /** 운영지원팀 직접 입력을 막는 이유. 입력할 수 있으면 null이다. ATT-41의 표시와 ATT-42의 409가 함께 쓴다. */

@@ -1,8 +1,11 @@
 package com.boaz.backend.domain.attendance.repository;
 
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.SubmissionItem;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -11,6 +14,50 @@ import java.util.List;
 
 /** 제출 항목. 항목을 넣고 지우는 쪽은 대상 등록을 먼저 공유 잠금한다({@code SeasonWriteGuard} 잠금 순서). */
 public interface SubmissionItemRepository extends JpaRepository<SubmissionItem, Long> {
+
+    /** HOST 주차 입력 화면(ATT-68)이 제출 항목을 읽는다. */
+    List<SubmissionItem> findBySubmissionId(Long submissionId);
+
+    /** 제출 상세(ATT-44)의 항목과 회원 이름. 정렬은 서비스가 한다. */
+    @Query("""
+            SELECT i.id AS itemId, i.slotKey AS slotKey, i.studyRow AS studyRow, i.heldOn AS heldOn,
+                   i.enrollmentId AS enrollmentId, m.id AS memberId, m.name AS name, m.nameSuffix AS nameSuffix,
+                   i.status AS status
+            FROM SubmissionItem i
+            JOIN MemberEnrollment e ON e.id = i.enrollmentId
+            JOIN Member m ON m.id = e.memberId
+            WHERE i.submissionId = :submissionId
+            """)
+    List<ItemRow> findRowsBySubmissionId(@Param("submissionId") Long submissionId);
+
+    interface ItemRow {
+        Long getItemId();
+
+        String getSlotKey();
+
+        AttendanceSession.StudyRow getStudyRow();
+
+        LocalDate getHeldOn();
+
+        Long getEnrollmentId();
+
+        Long getMemberId();
+
+        String getName();
+
+        String getNameSuffix();
+
+        AttendanceRecord.Status getStatus();
+    }
+
+    /** HOST 재제출(ATT-69)이 지울 항목의 등록을 먼저 공유 잠금하려고 읽는다. */
+    @Query("SELECT i.enrollmentId FROM SubmissionItem i WHERE i.submissionId = :submissionId")
+    List<Long> findEnrollmentIdsBySubmissionId(@Param("submissionId") Long submissionId);
+
+    /** HOST 재제출(ATT-69)이 항목을 새로 넣기 전에 지운다. 대상 등록을 공유 잠금한 뒤 부른다. */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM SubmissionItem i WHERE i.submissionId = :submissionId")
+    int deleteBySubmissionId(@Param("submissionId") Long submissionId);
 
     /**
      * 반기 등록에 제출 항목이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 호출하는 쪽은 등록 행을 먼저 배타

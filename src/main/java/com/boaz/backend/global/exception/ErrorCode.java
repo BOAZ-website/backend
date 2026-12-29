@@ -103,6 +103,7 @@ public enum ErrorCode {
     INVALID_URL_FORMAT(HttpStatus.BAD_REQUEST, "INVALID_URL_FORMAT", "링크 URL 형식이 올바르지 않습니다."),
     FUTURE_DATE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "FUTURE_DATE_NOT_ALLOWED", "미래 날짜는 입력할 수 없습니다."),
     INVALID_FILE_TYPE(HttpStatus.BAD_REQUEST, "INVALID_FILE_TYPE", "허용되지 않는 이미지 파일 형식입니다. (jpg, jpeg, png, webp)"),
+    /** 기본 메시지는 archive 이미지 검사용. 업로드 한도 초과(GlobalExceptionHandler)는 메시지를 바꿔 응답한다. */
     FILE_SIZE_EXCEEDED(HttpStatus.BAD_REQUEST, "FILE_SIZE_EXCEEDED", "이미지 파일 크기는 5MB를 초과할 수 없습니다."),
     S3_DELETE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "S3_DELETE_FAILED", "파일 삭제 중 오류가 발생했습니다."),
 
@@ -149,9 +150,25 @@ public enum ErrorCode {
     GROUP_IN_USE(HttpStatus.CONFLICT, "GROUP_IN_USE", "이미 출결이 있어 바꿀 수 없습니다."),
     /** ADV 직접 입력(ATT-42). 같은 팀·주차에 승인 대기 제출이 있다. */
     SUBMISSION_PENDING(HttpStatus.CONFLICT, "SUBMISSION_PENDING", "승인 대기 중인 제출이 있습니다. 먼저 검토해 주세요."),
-    /** 기본 메시지는 그룹 삭제(ATT-28)용. 구성원 해제(ATT-30)는 메시지를 바꿔 던진다. */
+    /** 기본 메시지는 그룹 삭제(ATT-28)용. 구성원 배정(ATT-29)·해제(ATT-30)는 메시지를 바꿔 던진다. */
     GROUP_HAS_PENDING_SUBMISSIONS(HttpStatus.CONFLICT, "GROUP_HAS_PENDING_SUBMISSIONS",
             "승인 대기 중인 제출이 있어 삭제할 수 없습니다."),
+    SUBMISSION_NOT_FOUND(HttpStatus.NOT_FOUND, "SUBMISSION_NOT_FOUND", "제출을 찾을 수 없습니다."),
+    /** HOST 제출(ATT-69). 팀 구성원이 아닌 회원의 항목이 있다. */
+    SUBMISSION_ITEM_NOT_MEMBER(HttpStatus.BAD_REQUEST, "SUBMISSION_ITEM_NOT_MEMBER", "팀 구성원이 아닌 회원이 있습니다."),
+    /** 기본 메시지는 승인(ATT-46)용. HOST 제출(ATT-69)은 메시지를 바꿔 던진다. */
+    SUBMISSION_EVIDENCE_REQUIRED(HttpStatus.BAD_REQUEST, "SUBMISSION_EVIDENCE_REQUIRED", "증빙 파일이 필요합니다."),
+    /** HOST 제출(ATT-69). ADV 리더 입력 시작 주차 전이거나 시작 주차가 정해지지 않았다. */
+    LEADER_ENTRY_NOT_OPEN(HttpStatus.CONFLICT, "LEADER_ENTRY_NOT_OPEN", "이 주차는 운영지원팀이 직접 입력합니다."),
+    /** HOST 제출(ATT-69). 주차 시작일이 Asia/Seoul 기준 오늘보다 뒤다. */
+    WEEK_NOT_STARTED(HttpStatus.CONFLICT, "WEEK_NOT_STARTED", "아직 시작하지 않은 주차입니다."),
+    SUBMISSION_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "SUBMISSION_ALREADY_CONFIRMED", "이미 승인된 제출은 수정할 수 없습니다."),
+    SUBMISSION_NOT_PENDING(HttpStatus.CONFLICT, "SUBMISSION_NOT_PENDING", "검토 대기 중인 제출이 아닙니다."),
+    /** 제출 승인(ATT-46). {@code overwrite=false}인데 반영할 칸에 운영진이 직접 입력한 기록이 있다. */
+    SESSION_HAS_DIRECT_RECORDS(HttpStatus.CONFLICT, "SESSION_HAS_DIRECT_RECORDS", "직접 입력한 기록이 있습니다. 덮어쓸까요?"),
+    EVIDENCE_NOT_FOUND(HttpStatus.NOT_FOUND, "EVIDENCE_NOT_FOUND", "증빙 파일을 찾을 수 없습니다."),
+    /** 증빙 조회 URL 발급(ATT-45). 보관 기간이 지나 저장소에 파일이 없다. */
+    EVIDENCE_EXPIRED(HttpStatus.GONE, "EVIDENCE_EXPIRED", "보관 기간이 지나 파일을 볼 수 없습니다."),
     SEASON_NOT_ACTIVE(HttpStatus.CONFLICT, "SEASON_NOT_ACTIVE", "진행 중인 반기에서만 입력할 수 있습니다."),
     BASE_NOT_STARTED(HttpStatus.CONFLICT, "BASE_NOT_STARTED", "BASE 활동이 시작되기 전 주차에는 출결을 입력할 수 없습니다."),
     SEASON_WEEK_VOIDED(HttpStatus.CONFLICT, "SEASON_WEEK_VOIDED",

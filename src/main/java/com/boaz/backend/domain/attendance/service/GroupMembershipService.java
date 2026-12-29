@@ -7,6 +7,7 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.MembershipOwner;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
@@ -49,19 +50,30 @@ public class GroupMembershipService {
     static final String THIS_GROUP_MESSAGE = "%s 회원은 이미 이 그룹의 구성원입니다.";
 
     static final String IN_PENDING_SUBMISSION = "승인 대기 중인 제출에 포함된 회원입니다. 먼저 검토해 주세요.";
+    static final String PENDING_ON_ASSIGN = "승인 대기 중인 제출이 있어 구성원을 추가할 수 없습니다. 먼저 검토해 주세요.";
 
     private final GroupWriteGuard groupWriteGuard;
     private final MemberRepository memberRepository;
     private final MemberEnrollmentRepository enrollmentRepository;
     private final GroupMembershipRepository membershipRepository;
     private final SubmissionItemRepository submissionItemRepository;
+    private final AttendanceSubmissionRepository submissionRepository;
     private final AdminGroupLeaderRepository leaderRepository;
     private final GroupAssembler groupAssembler;
 
-    /** ATT-29. 한 명을 배정하고 version을 1 올린다. 판정 순서는 이 그룹 구성원 409가 다른 그룹 소속 409보다 먼저다. */
+    /**
+     * ATT-29. 한 명을 배정하고 version을 1 올린다. 판정 순서는 이 그룹 구성원 409가 다른 그룹 소속 409보다 먼저다.
+     *
+     * <p>그룹에 승인 대기 제출이 있으면 409 {@code GROUP_HAS_PENDING_SUBMISSIONS}(배정 문구)로 거부한다. 새 구성원은 그 제출에 없어
+     * 승인해도 그 칸이 비기 때문이다(출결 담당 결정 2026-12-27). 제출(ATT-69)과 승인(ATT-46)도 그룹을 먼저 배타 잠금하므로 그룹 잠금
+     * 뒤의 일반 읽기(READ COMMITTED)로 본다. 판정은 version 409 뒤, 등록 판정 앞이다.
+     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GroupMembershipResponse assign(Long groupId, GroupMembershipRequest request) {
         ActivityGroup group = groupWriteGuard.lock(groupId, request.getVersion());
+        if (submissionRepository.existsByGroupIdAndStatus(groupId, AttendanceSubmission.Status.PENDING)) {
+            throw CustomException.withMessage(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS, PENDING_ON_ASSIGN);
+        }
         ActivityGroup.Kind kind = group.kind();
         Long enrollmentId = request.getEnrollmentId();
         // 잠그기 전에는 값만 읽는다. 엔티티를 올리면 뒤의 잠금 읽기가 그 옛 엔티티를 돌려준다.
