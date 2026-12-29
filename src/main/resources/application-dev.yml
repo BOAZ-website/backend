@@ -40,6 +40,7 @@ spring:
       s3:
         recruitment-bucket: ${S3_RECRUITMENT_BUCKET_NAME}
         archiving-bucket: ${S3_ARCHIVING_BUCKET_NAME}
+        attendance-bucket: ${S3_ATTENDANCE_BUCKET_NAME}
       region:
         static: ap-northeast-2
 
@@ -82,6 +83,9 @@ spring:
 
 server:
   port: 8080
+  tomcat:
+    # 업로드 한도를 넘은 요청의 남은 본문을 읽고 버리는 크기. 기본 2MB를 넘게 남으면 400 응답 전에 연결을 끊는다
+    max-swallow-size: 50MB
   forward-headers-strategy: native
 
 springdoc:

@@ -103,6 +103,7 @@ public enum ErrorCode {
     INVALID_URL_FORMAT(HttpStatus.BAD_REQUEST, "INVALID_URL_FORMAT", "링크 URL 형식이 올바르지 않습니다."),
     FUTURE_DATE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "FUTURE_DATE_NOT_ALLOWED", "미래 날짜는 입력할 수 없습니다."),
     INVALID_FILE_TYPE(HttpStatus.BAD_REQUEST, "INVALID_FILE_TYPE", "허용되지 않는 이미지 파일 형식입니다. (jpg, jpeg, png, webp)"),
+    /** 기본 메시지는 archive 이미지 검사용. 업로드 한도 초과(GlobalExceptionHandler)는 메시지를 바꿔 응답한다. */
     FILE_SIZE_EXCEEDED(HttpStatus.BAD_REQUEST, "FILE_SIZE_EXCEEDED", "이미지 파일 크기는 5MB를 초과할 수 없습니다."),
     S3_DELETE_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "S3_DELETE_FAILED", "파일 삭제 중 오류가 발생했습니다."),
 
@@ -117,7 +118,7 @@ public enum ErrorCode {
     DUPLICATE_ADV_TERM(HttpStatus.CONFLICT, "DUPLICATE_ADV_TERM", "이미 다른 반기의 ADV 기수입니다."),
     /** 기본 메시지는 수정(ATT-04)용. 활성화(ATT-05)는 메시지를 바꿔 던진다. */
     SEASON_NOT_DRAFT(HttpStatus.CONFLICT, "SEASON_NOT_DRAFT", "예정 상태의 반기만 수정할 수 있습니다."),
-    /** 반기 삭제(ATT-83). DRAFT가 아니거나 출석부·출결 기록이 남은 반기. */
+    /** 반기 삭제(ATT-83). DRAFT가 아니거나 출석부·출결 기록·제출이 남은 반기. */
     SEASON_NOT_DELETABLE(HttpStatus.CONFLICT, "SEASON_NOT_DELETABLE", "예정 상태의 반기만 삭제할 수 있습니다."),
     /** 응답 {@code data}에 현재 ACTIVE 반기의 id·이름을 담는다. */
     ACTIVE_SEASON_EXISTS(HttpStatus.CONFLICT, "ACTIVE_SEASON_EXISTS", "진행 중인 반기가 있습니다. 먼저 종료해 주세요."),
@@ -133,6 +134,8 @@ public enum ErrorCode {
     DUPLICATE_ENROLLMENT(HttpStatus.CONFLICT, "DUPLICATE_ENROLLMENT", "이미 이번 반기에 등록된 회원입니다."),
     MEMBER_WITHDRAWN(HttpStatus.CONFLICT, "MEMBER_WITHDRAWN", "탈퇴한 회원입니다."),
     MEMBER_EXPELLED(HttpStatus.CONFLICT, "MEMBER_EXPELLED", "제명된 회원입니다."),
+    /** 추가(ATT-19)는 응답 {@code data.member_ids}에 걸린 회원 id를 담는다. 수정(ATT-21)은 한 명이라 담지 않는다. */
+    PARALLEL_NOT_ALLOWED(HttpStatus.CONFLICT, "PARALLEL_NOT_ALLOWED", "병행 감점을 받은 회원은 다시 병행할 수 없습니다."),
     DUPLICATE_GROUP_NAME(HttpStatus.CONFLICT, "DUPLICATE_GROUP_NAME", "같은 이름의 그룹이 이미 있습니다."),
     /** 기본 메시지는 명세 에러 표 문구. 생성(ATT-26)·배정(ATT-29)은 충돌한 회원 이름을 넣은 메시지로 바꿔 던진다. */
     DUPLICATE_GROUP_MEMBERSHIP(HttpStatus.CONFLICT, "DUPLICATE_GROUP_MEMBERSHIP",
@@ -145,14 +148,33 @@ public enum ErrorCode {
             "그룹장은 구성원에서 뺄 수 없습니다. 그룹장을 먼저 바꿔 주세요."),
     /** 기본 메시지는 그룹 수정(ATT-27)용. 그룹 삭제(ATT-28)는 메시지를 바꿔 던진다. */
     GROUP_IN_USE(HttpStatus.CONFLICT, "GROUP_IN_USE", "이미 출결이 있어 바꿀 수 없습니다."),
+    /** ADV 직접 입력(ATT-42). 같은 팀·주차에 승인 대기 제출이 있다. */
+    SUBMISSION_PENDING(HttpStatus.CONFLICT, "SUBMISSION_PENDING", "승인 대기 중인 제출이 있습니다. 먼저 검토해 주세요."),
+    /** 기본 메시지는 그룹 삭제(ATT-28)용. 구성원 배정(ATT-29)·해제(ATT-30)는 메시지를 바꿔 던진다. */
+    GROUP_HAS_PENDING_SUBMISSIONS(HttpStatus.CONFLICT, "GROUP_HAS_PENDING_SUBMISSIONS",
+            "승인 대기 중인 제출이 있어 삭제할 수 없습니다."),
+    SUBMISSION_NOT_FOUND(HttpStatus.NOT_FOUND, "SUBMISSION_NOT_FOUND", "제출을 찾을 수 없습니다."),
+    /** HOST 제출(ATT-69). 팀 구성원이 아닌 회원의 항목이 있다. */
+    SUBMISSION_ITEM_NOT_MEMBER(HttpStatus.BAD_REQUEST, "SUBMISSION_ITEM_NOT_MEMBER", "팀 구성원이 아닌 회원이 있습니다."),
+    /** 기본 메시지는 승인(ATT-46)용. HOST 제출(ATT-69)은 메시지를 바꿔 던진다. */
+    SUBMISSION_EVIDENCE_REQUIRED(HttpStatus.BAD_REQUEST, "SUBMISSION_EVIDENCE_REQUIRED", "증빙 파일이 필요합니다."),
+    /** HOST 제출(ATT-69). ADV 리더 입력 시작 주차 전이거나 시작 주차가 정해지지 않았다. */
+    LEADER_ENTRY_NOT_OPEN(HttpStatus.CONFLICT, "LEADER_ENTRY_NOT_OPEN", "이 주차는 운영지원팀이 직접 입력합니다."),
+    /** HOST 제출(ATT-69). 주차 시작일이 Asia/Seoul 기준 오늘보다 뒤다. */
+    WEEK_NOT_STARTED(HttpStatus.CONFLICT, "WEEK_NOT_STARTED", "아직 시작하지 않은 주차입니다."),
+    SUBMISSION_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "SUBMISSION_ALREADY_CONFIRMED", "이미 승인된 제출은 수정할 수 없습니다."),
+    SUBMISSION_NOT_PENDING(HttpStatus.CONFLICT, "SUBMISSION_NOT_PENDING", "검토 대기 중인 제출이 아닙니다."),
+    /** 제출 승인(ATT-46). {@code overwrite=false}인데 반영할 칸에 운영진이 직접 입력한 기록이 있다. */
+    SESSION_HAS_DIRECT_RECORDS(HttpStatus.CONFLICT, "SESSION_HAS_DIRECT_RECORDS", "직접 입력한 기록이 있습니다. 덮어쓸까요?"),
+    EVIDENCE_NOT_FOUND(HttpStatus.NOT_FOUND, "EVIDENCE_NOT_FOUND", "증빙 파일을 찾을 수 없습니다."),
+    /** 증빙 조회 URL 발급(ATT-45). 보관 기간이 지나 저장소에 파일이 없다. */
+    EVIDENCE_EXPIRED(HttpStatus.GONE, "EVIDENCE_EXPIRED", "보관 기간이 지나 파일을 볼 수 없습니다."),
     SEASON_NOT_ACTIVE(HttpStatus.CONFLICT, "SEASON_NOT_ACTIVE", "진행 중인 반기에서만 입력할 수 있습니다."),
     BASE_NOT_STARTED(HttpStatus.CONFLICT, "BASE_NOT_STARTED", "BASE 활동이 시작되기 전 주차에는 출결을 입력할 수 없습니다."),
     SEASON_WEEK_VOIDED(HttpStatus.CONFLICT, "SEASON_WEEK_VOIDED",
             "해당 주차는 공통 휴강으로 지정되어 출결을 입력하거나 승인할 수 없습니다."),
     /** HOST 계정 발급(ATT-81). 요청 {@code enrollment_id}가 경로 그룹의 현재 그룹장 등록과 다르다. */
     LEADER_CHANGED(HttpStatus.CONFLICT, "LEADER_CHANGED", "그룹장이 바뀌었습니다. 새로고침 후 다시 시도해 주세요."),
-    /** ADV HOST 제출(ATT-69). 리더 입력 시작 주차가 없거나 그 전 주차다. 판정은 {@code ScopeGuard#checkGroupEntry}. */
-    LEADER_ENTRY_NOT_OPEN(HttpStatus.CONFLICT, "LEADER_ENTRY_NOT_OPEN", "이 주차는 운영지원팀이 직접 입력합니다."),
     SCORE_RULE_SET_NOT_FOUND(HttpStatus.NOT_FOUND,"SCORE_RULE_SET_NOT_FOUND", "점수 규칙 버전을 찾을 수 없습니다."),
     /** 응답 {@code data.missing_rule_keys}에 빠진 필수 키({@code scope}, {@code rule_key})를 담는다. 명세에 없어 #281에서 정했다. */
     SCORE_RULE_SET_INCOMPLETE(HttpStatus.CONFLICT, "SCORE_RULE_SET_INCOMPLETE", "필수 점수 규칙이 빠진 버전입니다.");

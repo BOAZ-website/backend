@@ -69,5 +69,19 @@
 ## 협업 규칙
 
 이 저장소에만 있는 규칙이다. 공통 규칙은 위 "작업별로 먼저 읽을 playbook 문서"를 따른다.
-- 커밋: `type: 설명 (#이슈번호)`(type은 feat fix docs style refactor test chore ci build perf revert), 훅 있음(`commit-msg`. `git config core.hooksPath .githooks`)
+- 커밋: `type: 설명 (#이슈번호)`(type은 feat fix docs style refactor test chore ci build perf revert), 훅 있음(`commit-msg`)
+- 커밋 훅: 클론한 뒤 `git config core.hooksPath .githooks`를 한 번 실행해 켠다. AI 도구는 커밋하기 전에 `git config core.hooksPath`가 `.githooks`인지 확인하고, 아니면 이 명령을 실행한다. 훅은 건너뛰지 않는다.
 - PR 저장소별 확인: 엔티티 변경 시 마이그레이션 파일과 `./gradlew test`
+
+## 이 저장소
+
+BOAZ 홈페이지와 관리자 콘솔이 쓰는 API 서버(Java 21, Spring Boot 3.4, JPA, MySQL). 설치·환경 변수·실행은 `README.md` "Getting Started"를 본다.
+
+- PR 전 검사: `./gradlew test`. Repository·통합 테스트가 Testcontainers를 쓰므로 Docker를 켜 둔다.
+- `local` 프로필은 시작할 때 테이블을 새로 만들고 `data.sql`로 비운 뒤 초기 데이터를 넣는다. 남겨야 할 데이터를 로컬 DB에 두지 않는다.
+- 엔티티를 바꾸면 `src/main/resources/db/migration`에 마이그레이션 파일을 추가한다. 작성 규칙은 `src/main/resources/db/README.md`를 따른다. `local`은 Flyway를 쓰지 않아 빠뜨려도 로컬에서는 드러나지 않는다.
+- API, 로그인·인증, 권한을 만들거나 고치기 전에 비공개 저장소 backend-docs의 해당 명세(`specs/`)를 읽는다. 같은 상위 폴더에 없으면 클론하고, 접근 권한이 없으면 PM에게 요청한다.
+  - 이미 구현된 API의 요청·응답은 Swagger가 기준이다. 명세와 다르면 임의로 맞추지 않고 명세 작성자에게 확인한다.
+- backend-docs의 명세 내용을 이 저장소의 PR 본문, 이슈, 코드 주석, 문서에 적지 않는다. 요약도 금지한다. backend-docs는 비공개이고 이 저장소는 공개이기 때문이다. PR에는 확인한 명세의 기능 ID만 적는다.
+- backend-docs는 입력을 학습에 쓰지 않도록 설정한 AI 도구로만 읽는다.
+- API를 추가하면 `SecurityConfig`의 경로 목록에도 추가한다. 목록에 없는 경로는 모두 거부된다. 관리자 API의 기능별 권한은 컨트롤러의 `@PreAuthorize`로 정한다.

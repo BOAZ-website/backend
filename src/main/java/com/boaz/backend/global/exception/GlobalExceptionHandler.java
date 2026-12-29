@@ -15,6 +15,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -25,6 +26,8 @@ import org.springframework.web.ErrorResponse;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    public static final String UPLOAD_SIZE_EXCEEDED_MESSAGE = "파일 크기는 5MB를 초과할 수 없습니다.";
 
     @ExceptionHandler(CustomException.class)
     public ResponseEntity<ApiResponse<Object>> handleCustomException(CustomException e) {
@@ -59,6 +62,29 @@ public class GlobalExceptionHandler {
                         400,
                         ErrorCode.MISSING_PARAMETER.getCode(),
                         ErrorCode.MISSING_PARAMETER.getMessage()
+                ));
+    }
+
+    /**
+     * 업로드 한도({@code spring.servlet.multipart.max-file-size}·{@code max-request-size}) 초과. 파일 하나가 넘든
+     * 요청 전체가 넘든 요청을 읽는 단계에서 이 예외가 난다. 서비스의 파일 크기 검사와 같은 400 {@code FILE_SIZE_EXCEEDED}로 응답한다.
+     *
+     * <p>이 예외는 {@code ErrorResponse}라서 이 핸들러가 없으면 아래 {@code Exception} 핸들러가 413으로 응답한다.
+     *
+     * <p>기본 메시지는 이미지 전용이라 사진·PDF 모두에 맞는 문구로 바꾼다. 5MB는 {@code max-file-size} 설정값이다.
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException e) {
+        ErrorCode errorCode = ErrorCode.FILE_SIZE_EXCEEDED;
+        // 원인 예외 메시지에는 한도 값만 있지만 다른 핸들러와 맞춰 예외 종류만 남긴다.
+        log.warn("MaxUploadSizeExceededException: cause={}",
+                e.getMostSpecificCause().getClass().getSimpleName());
+        return ResponseEntity
+                .status(errorCode.getHttpStatus())
+                .body(ApiResponse.error(
+                        errorCode.getHttpStatus().value(),
+                        errorCode.getCode(),
+                        UPLOAD_SIZE_EXCEEDED_MESSAGE
                 ));
     }
 

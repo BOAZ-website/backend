@@ -82,14 +82,19 @@ class RosterAssembler {
         Member member = row.member();
         return new RosterResponse.Enrollment(enrollment.getId(), member.getId(), member.getName(),
                 member.getNameSuffix(), member.getTerm(), member.getTrack(), member.getStatus(),
-                enrollment.getSeasonRole(), enrollment.getMenmenJoined(), enrollment.getParallelTrack(),
+                enrollment.getSeasonRole(), enrollment.getMenmenJoined(),
+                enrollment.getBaseSessionPresented(), enrollment.getLeaveOn(), enrollment.getParallelTrack(),
+                enrollment.getParallelQuitOn(), enrollment.getParallelQuitType(), enrollment.getParallelQuitReason(),
                 isParallelCompleted(enrollment.getParallelTrack(), member, termEnrollments), enrollment.getNote(),
                 groups, enrollment.isCancelled(), enrollment.getVersion());
     }
 
     /**
      * 병행 수료 여부. 병행하지 않으면 null이다. 같은 회원의 BASE·ADV 등록이 모두 같은 병행 부문으로 있고, 두 반기가 모두
-     * ARCHIVED이며, 회원이 COMPLETED이면 true다.
+     * ARCHIVED이며, 회원이 COMPLETED이면 true다. 두 등록 가운데 하나라도 병행을 포기했으면 false다.
+     *
+     * <p>병행 결석 초과 감점({@code PARALLEL_ABSENCE})을 받은 반기도 false여야 하지만, 점수 고정본이 아직 없어 보지 않는다.
+     * 반기 종료(ATT-11)를 만들 때 더한다. 지금은 반기를 ARCHIVED로 바꾸는 API가 없다.
      */
     static Boolean isParallelCompleted(Track parallelTrack, Member member, List<TermEnrollment> termEnrollments) {
         if (parallelTrack == null) {
@@ -103,6 +108,7 @@ class RosterAssembler {
     private static boolean hasArchived(List<TermEnrollment> termEnrollments, SeasonRole role, Track parallelTrack) {
         return termEnrollments.stream().anyMatch(e -> e.getSeasonRole() == role
                 && e.getParallelTrack() == parallelTrack
+                && e.getParallelQuitOn() == null
                 && e.getSeasonStatus() == ActivitySeason.Status.ARCHIVED);
     }
 }

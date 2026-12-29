@@ -86,7 +86,7 @@ public record BaseSheetResponse(
             @Schema(description = "기록 id", example = "601") Long recordId,
             @Schema(description = "출결 상태", example = "LATE") AttendanceRecord.Status status,
             @Schema(description = "입력 경로", example = "DIRECT") AttendanceRecord.Source source,
-            @Schema(description = "동시 수정 값. ATT-38에 보낸다", example = "1") Long version
+            @Schema(description = "동시 수정 값. BASE는 ATT-38, ADV는 ATT-42에 보낸다", example = "1") Long version
     ) {
     }
 }

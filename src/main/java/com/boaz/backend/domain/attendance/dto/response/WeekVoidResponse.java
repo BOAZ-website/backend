@@ -22,9 +22,9 @@ public record WeekVoidResponse(
     public record Impact(
             @Schema(description = "이 주차의 BASE·ADV 출석부 수", example = "3") Integer sessionCount,
             @Schema(description = "위 출석부의 출결 기록 수", example = "12") Integer recordCount,
-            @Schema(description = "이 주차 PENDING 제출 수. 제출 테이블이 아직 없어 0", example = "0")
+            @Schema(description = "이 주차의 승인 대기(PENDING) 제출 수", example = "1")
             Integer pendingSubmissionCount,
-            @Schema(description = "이 주차 CONFIRMED 제출 수. 제출 테이블이 아직 없어 0", example = "0")
+            @Schema(description = "이 주차의 승인(CONFIRMED) 제출 수", example = "0")
             Integer confirmedSubmissionCount,
             @Schema(description = "진행일이 이 주차 안인 스터디 회차 수. 회차 테이블이 아직 없어 0", example = "0")
             Integer studyRoundCount

@@ -332,7 +332,8 @@ class BaseRecordConcurrencyTest extends TestcontainersBase {
 
     @Test
     @DisplayName("ATT-38 TC-015 명단 수정(ATT-21)의 병행 부문 변경과 그 부문 입력이 같은 등록에 오면 등록 잠금 순서대로 처리한다. "
-            + "수정이 먼저면 입력은 잠금 읽기한 병행 부문으로 명단 밖이라 INVALID, 입력이 먼저면 수정은 기다렸다가 기록이 있어도 성공한다")
+            + "수정이 먼저면 입력은 잠금 읽기한 병행 부문으로 명단 밖이라 INVALID, 입력이 먼저면 수정은 기다렸다가 그 부문 기록을 보고 409 "
+            + "ENROLLMENT_IN_USE")
     void parallelTrackChange() throws Exception {
         activate();
         Long first = enroll("최유진", Track.ANALYSIS, Track.ENGINEERING);
@@ -353,10 +354,10 @@ class BaseRecordConcurrencyTest extends TestcontainersBase {
         assertThat(updateFirst.get(1).onlyResult()).isEqualTo(Result.INVALID);
         assertThat(records(first)).isZero();
         assertThat(saveFirst.get(0).onlyResult()).isEqualTo(Result.CREATED);
-        assertThat(saveFirst.get(1).error()).isNull();
+        assertThat(saveFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
         assertThat(records(second)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT parallel_track FROM member_enrollment WHERE id = ?", String.class,
-                second)).isEqualTo("VISUALIZATION");
+                second)).isEqualTo("ENGINEERING");
     }
 
     @Test

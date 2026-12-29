@@ -52,7 +52,7 @@ cd backend
 | 환경 변수 | 설명 | 필수 |
 |---|---|:---:|
 | `JWT_SECRET` | JWT 서명 시크릿 | ✅ |
-| `S3_RECRUITMENT_BUCKET_NAME` / `S3_ARCHIVING_BUCKET_NAME` | S3 버킷명 | ✅ |
+| `S3_RECRUITMENT_BUCKET_NAME` / `S3_ARCHIVING_BUCKET_NAME` / `S3_ATTENDANCE_BUCKET_NAME` | S3 버킷명 | ✅ |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth 자격 증명 | ✅ |
 | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | DB 접속 정보 (미설정 시 로컬 기본값 사용) <br>단, MySQL 인스턴스는 필요 | |
 | `KAKAO_*` / `NAVER_*` | 카카오·네이버 소셜 로그인 (해당 기능 사용 시 설정) | |
@@ -79,7 +79,7 @@ http://localhost:8080/swagger-ui.html
 git config core.hooksPath .githooks
 ```
 > - 예: `feat: 로그인 API 구현 (#12)` — 허용 type: `feat` `fix` `docs` `style` `refactor` `test` `chore` `ci` `build` `perf` `revert`
-> - 부득이한 경우에만 `git commit --no-verify` 로 건너뛸 수 있습니다.
+> - AI 공동 작성자·생성 도구 표기가 있어도 커밋이 거부됩니다. 훅은 건너뛰지 않습니다(`--no-verify` 금지).
 
 <br>
 
@@ -171,3 +171,9 @@ Developer ──(Push/Merge)──> GitHub Actions ──(Upload Bundle)──> 
 | <img src="https://github.com/wsxchoi.png" width="50" height="50" alt="최우성"/> | 최우성 | [@wsxchoi](https://github.com/wsxchoi) | 27기 엔지니어링 | Member |
 | <img src="https://github.com/galgalrobot.png" width="50" height="50" alt="권준희"/> | 권준희 | [@galgalrobot](https://github.com/galgalrobot) | 27기 엔지니어링 | Member |
 
+
+## 📄 License
+
+Copyright 2026 BOAZ contributors
+
+이 저장소의 코드는 [Apache-2.0](./LICENSE)으로 배포합니다. BOAZ 이름과 로고는 이 라이선스에 포함되지 않습니다.

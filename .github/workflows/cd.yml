@@ -19,10 +19,10 @@ jobs:
 
     steps:
       - name: 코드 체크아웃
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: JDK 21 설정
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -35,7 +35,7 @@ jobs:
         run: ./gradlew bootJar -x test
 
       - name: AWS 자격증명 설정 (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::156312218841:role/role-prod-github-actions
           aws-region: ap-northeast-2
@@ -49,6 +49,19 @@ jobs:
           cp systemd/* deploy-bundle/systemd/
           chmod +x deploy-bundle/scripts/*.sh
           cd deploy-bundle && zip -r ../deploy-bundle.zip .
+
+      # 예전 실행을 Re-run하면 처음 커밋을 배포해 그 뒤의 hotfix가 운영에서 사라지므로, 운영을 바꾸기 전에 멈춘다 (#377)
+      - name: 최신 main 커밋인지 확인
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" \
+            || { echo "::error::main 최신 커밋을 확인하지 못해 배포를 멈춥니다. 잠시 뒤 다시 실행하세요."; exit 1; }
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo "::error::실행 커밋($GITHUB_SHA)이 main 최신 커밋($latest)이 아니어서 배포를 멈춥니다. 이 실행은 Re-run하지 말고 최신 main 커밋의 실행으로 배포하세요."
+            exit 1
+          fi
 
       - name: S3에 번들 업로드
         run: |
