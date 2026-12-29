@@ -1,32 +1,16 @@
 package com.boaz.backend.domain.attendance.service;
 
-import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
-import com.boaz.backend.domain.attendance.entity.ActivitySeason;
-import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
-import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.StudyRound;
-import com.boaz.backend.domain.attendance.service.StudyBoard.DisplayStatus;
 import com.boaz.backend.domain.attendance.service.StudyBoard.Round;
-import com.boaz.backend.domain.attendance.service.StudyBoard.StudyResult;
-import com.boaz.backend.global.common.enums.Track;
-import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
-import com.boaz.backend.support.MutableClock;
-import com.boaz.backend.support.TestcontainersBase;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
-import org.springframework.context.annotation.Import;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.time.LocalDate;
 
@@ -36,73 +20,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * 스터디 회차 현황 계산({@link StudyBoard}·{@link StudyCalendar}). 실제 MySQL에 회차·제출·기록을 저장해 {@link StudyBoardLoader}로 읽는다.
- *
- * <p>반기 26-2: 방학 2026-07-06~08-23(1~7주차), 학기 08-31~12-13(8~22주차), 방학 스터디 시작 07-20(3주차), 학기 스터디 시작
- * 09-07(9주차), 휴강 5주차(08-03~08-09). 멘멘은 엔지니어링이라 수요일이다. 기본 오늘은 2026-08-01(4주차)다.
- */
-@DataJpaTest
-@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({JpaConfig.class, StudyBoardLoader.class, AdvRosterPolicy.class, SeasonQueryService.class,
-        MutableClock.Config.class})
-@ActiveProfiles("test")
+/** 스터디 회차 현황 계산({@link StudyBoard}·{@link StudyCalendar}). 회차·제출·기록을 저장해 {@link StudyBoardLoader}로 읽는다. */
 @DisplayName("스터디 회차 현황 계산")
-class StudyBoardTest extends TestcontainersBase {
+class StudyBoardTest extends StudyServiceTestBase {
 
-    @Autowired TestEntityManager em;
     @Autowired StudyBoardLoader loader;
-    @Autowired SeasonQueryService seasonQueryService;
-    @Autowired MutableClock clock;
-
-    private AttendanceFixtures fx;
-    private ActivitySeason season;
-    private AttendanceFixtures.Schedule s;
-    private ActivityGroup general;
-    private ActivityGroup menmen;
-    private MemberEnrollment jihun;
-    private MemberEnrollment seoyeon;
-
-    @BeforeEach
-    void setUp() {
-        fx = new AttendanceFixtures(em);
-        clock.setToday(LocalDate.of(2026, 8, 1));
-        season = fx.season(ActivitySeason.builder()
-                .name("26-2").baseTerm(28).advTerm(27)
-                .baseStartOn(LocalDate.of(2026, 7, 6)).advStartOn(LocalDate.of(2026, 7, 13))
-                .vacationStudyStartOn(LocalDate.of(2026, 7, 20)).semesterStudyStartOn(LocalDate.of(2026, 9, 7))
-                .year(2026).half(ActivitySeason.Half.H2).status(ActivitySeason.Status.ACTIVE)
-                .scoreRuleSetId(fx.ruleSetId())
-                .build());
-        s = fx.schedule(season, LocalDate.of(2026, 7, 6), LocalDate.of(2026, 8, 23),
-                LocalDate.of(2026, 8, 31), LocalDate.of(2026, 12, 13), 5);
-        fx.baseWeekdays(season);
-        general = fx.generalStudy(s.period(SeasonPeriod.Type.VACATION), "SQL 스터디");
-        menmen = fx.menmen(s.period(SeasonPeriod.Type.VACATION), "멘멘 1조", Track.ENGINEERING);
-        jihun = fx.enroll(fx.member("박지훈"), season);
-        seoyeon = fx.enroll(fx.member("이서연"), season);
-        for (ActivityGroup study : new ActivityGroup[]{general, menmen}) {
-            fx.addMember(study, jihun);
-            fx.addMember(study, seoyeon);
-        }
-    }
 
     private StudyBoard board(ActivityGroup study) {
-        em.flush();
-        em.clear();
+        flushAndClear();
         return loader.load(seasonQueryService.load(seasonQueryService.findSeason(season.getId())), study);
-    }
-
-    /** 두 구성원의 GENERAL 기록이 모두 있는 직접 입력 회차. */
-    private void direct(int roundNo, LocalDate heldOn, AttendanceRecord.Status jihunStatus) {
-        StudyRound round = fx.studyRound(general, roundNo, heldOn);
-        fx.studyRecord(general, round, StudyRow.GENERAL, jihun, jihunStatus);
-        fx.studyRecord(general, round, StudyRow.GENERAL, seoyeon, PRESENT);
-    }
-
-    private void updateSubmission(AttendanceSubmission submission, String set) {
-        em.getEntityManager().createQuery("UPDATE AttendanceSubmission s SET " + set + " WHERE s.id = :id")
-                .setParameter("id", submission.getId()).executeUpdate();
     }
 
     @Test
@@ -155,8 +81,8 @@ class StudyBoardTest extends TestcontainersBase {
 
         StudyBoard board = board(general);
 
-        assertThat(board.rounds()).extracting(Round::displayStatus).startsWith(DisplayStatus.CONFIRMED,
-                DisplayStatus.PENDING, DisplayStatus.DIRECT_COMPLETED, DisplayStatus.DIRECT_PARTIAL, DisplayStatus.PLANNED);
+        assertThat(board.rounds()).extracting(Round::displayStatus).startsWith(StudyDisplayStatus.CONFIRMED,
+                StudyDisplayStatus.PENDING, StudyDisplayStatus.DIRECT_COMPLETED, StudyDisplayStatus.DIRECT_PARTIAL, StudyDisplayStatus.PLANNED);
         assertThat(board.round(2).heldOn()).isEqualTo(LocalDate.of(2026, 7, 28));
         assertThat(board.confirmedRoundCount()).isEqualTo(2);
         assertThat(board.suggestedRoundNo()).isEqualTo(5);
@@ -168,15 +94,15 @@ class StudyBoardTest extends TestcontainersBase {
         StudyRound first = fx.studyRound(menmen, 1, LocalDate.of(2026, 7, 22));
         fx.studyRecord(menmen, first, StudyRow.CHINBA, jihun, PRESENT);
         fx.studyRecord(menmen, first, StudyRow.CHINBA, seoyeon, PRESENT);
-        assertThat(board(menmen).round(1).displayStatus()).isEqualTo(DisplayStatus.DIRECT_PARTIAL);
+        assertThat(board(menmen).round(1).displayStatus()).isEqualTo(StudyDisplayStatus.DIRECT_PARTIAL);
 
         fx.studyRecord(menmen, first, StudyRow.MENMEN, jihun, PRESENT);
         fx.studyRecord(menmen, first, StudyRow.MENMEN, seoyeon, ABSENT_STUDY);
-        assertThat(board(menmen).round(1).displayStatus()).isEqualTo(DisplayStatus.DIRECT_COMPLETED);
+        assertThat(board(menmen).round(1).displayStatus()).isEqualTo(StudyDisplayStatus.DIRECT_COMPLETED);
 
         clock.setToday(LocalDate.of(2026, 8, 3));
         StudyBoard board = board(menmen);
-        assertThat(board.round(2).displayStatus()).isEqualTo(DisplayStatus.NOT_SUBMITTED);
+        assertThat(board.round(2).displayStatus()).isEqualTo(StudyDisplayStatus.NOT_SUBMITTED);
         assertThat(board.isMissingSubmission(board.round(2), StudyRow.MENMEN, jihun.getId())).isTrue();
         assertThat(board.missingSubmissionCount(jihun.getId())).isEqualTo(1);
         assertThat(board.absentCount(jihun.getId())).isEqualTo(1);
@@ -195,7 +121,7 @@ class StudyBoardTest extends TestcontainersBase {
 
         updateSubmission(corrected, "s.reviewedAt = CURRENT_TIMESTAMP");
         StudyBoard board = board(general);
-        assertThat(board.round(1).displayStatus()).isEqualTo(DisplayStatus.PENDING);
+        assertThat(board.round(1).displayStatus()).isEqualTo(StudyDisplayStatus.PENDING);
         assertThat(board.presentCount(jihun.getId())).isEqualTo(1);
         assertThat(board.confirmedRoundCount()).isEqualTo(1);
     }

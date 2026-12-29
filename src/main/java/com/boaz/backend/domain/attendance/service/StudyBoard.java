@@ -11,7 +11,6 @@ import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.T
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Week;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
-import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDate;
 import java.util.Collection;
@@ -34,22 +33,6 @@ import java.util.stream.IntStream;
  * {@code reviewed_at}이 남아 있어 구분된다.
  */
 final class StudyBoard {
-
-    enum DisplayStatus {
-        @Schema(description = "예정. 마감 전이고 제출·기록 없음") PLANNED,
-        @Schema(description = "마감 뒤 제출·기록 없음") NOT_SUBMITTED,
-        @Schema(description = "승인 대기") PENDING,
-        @Schema(description = "제출 승인") CONFIRMED,
-        @Schema(description = "직접 입력, 전원 완료") DIRECT_COMPLETED,
-        @Schema(description = "직접 입력, 일부만") DIRECT_PARTIAL
-    }
-
-    enum StudyResult {
-        @Schema(description = "판정 전") NOT_EVALUATED,
-        @Schema(description = "개근") PERFECT,
-        @Schema(description = "이수") COMPLETE,
-        @Schema(description = "미이수") FAIL
-    }
 
     /** 놓일 주차가 없는 멘멘 회차의 {@code blocked_reason}. 에러 코드가 아니다. */
     static final String ROUND_WEEK_NOT_ASSIGNED = "ROUND_WEEK_NOT_ASSIGNED";
@@ -75,7 +58,7 @@ final class StudyBoard {
      */
     record Round(int roundNo, StudyRound studyRound, AttendanceSubmission submission, LocalDate pendingHeldOn,
                  LocalDate heldOn, Week week, boolean closed, Map<StudyRow, AttendanceSession> sessions,
-                 Map<StudyRow, Map<Long, AttendanceRecord>> records, boolean official, DisplayStatus displayStatus) {
+                 Map<StudyRow, Map<Long, AttendanceRecord>> records, boolean official, StudyDisplayStatus displayStatus) {
 
         boolean isPending() {
             return submission != null && submission.getStatus() == AttendanceSubmission.Status.PENDING;
@@ -92,6 +75,7 @@ final class StudyBoard {
 
     private final StudyCalendar calendar;
     private final ActivityGroup group;
+    private final ActivitySeason.Status seasonStatus;
     private final boolean evaluated;
     private final List<TeamMemberRow> members;
     private final List<Round> rounds;
@@ -106,6 +90,7 @@ final class StudyBoard {
                Collection<AttendanceSession> sessions, Collection<AttendanceRecord> records) {
         this.calendar = calendar;
         this.group = group;
+        this.seasonStatus = seasonStatus;
         this.evaluated = calendar.isOperationEnded() || seasonStatus == ActivitySeason.Status.ARCHIVED;
         this.members = members;
         Map<Integer, StudyRound> roundByNo = studyRounds.stream()
@@ -142,17 +127,17 @@ final class StudyBoard {
         boolean directCompleted = !members.isEmpty()
                 && recordedCount(records.getOrDefault(mainRow(), Map.of())) == members.size();
         boolean official = submission != null && (!pending || submission.getReviewedAt() != null) || directCompleted;
-        DisplayStatus status;
+        StudyDisplayStatus status;
         if (pending) {
-            status = DisplayStatus.PENDING;
+            status = StudyDisplayStatus.PENDING;
         } else if (submission != null) {
-            status = DisplayStatus.CONFIRMED;
+            status = StudyDisplayStatus.CONFIRMED;
         } else if (directCompleted) {
-            status = DisplayStatus.DIRECT_COMPLETED;
+            status = StudyDisplayStatus.DIRECT_COMPLETED;
         } else if (records.values().stream().anyMatch(rows -> !rows.isEmpty())) {
-            status = DisplayStatus.DIRECT_PARTIAL;
+            status = StudyDisplayStatus.DIRECT_PARTIAL;
         } else {
-            status = closed ? DisplayStatus.NOT_SUBMITTED : DisplayStatus.PLANNED;
+            status = closed ? StudyDisplayStatus.NOT_SUBMITTED : StudyDisplayStatus.PLANNED;
         }
         return new Round(no, studyRound, submission, pendingHeldOn, heldOn, week, closed, sessionByRow, records,
                 official, status);
@@ -174,6 +159,10 @@ final class StudyBoard {
 
     StudyCalendar calendar() {
         return calendar;
+    }
+
+    ActivitySeason.Status seasonStatus() {
+        return seasonStatus;
     }
 
     List<TeamMemberRow> members() {
@@ -222,6 +211,12 @@ final class StudyBoard {
         return calendar.isMenmen() && round.week() != null && round.week().isVoid();
     }
 
+    /** 운영진이 직접 입력할 수 있는 회차인지. 미래 회차도 된다. 일반 스터디의 진행일은 입력할 때 본다. */
+    boolean canDirectEdit(Round round) {
+        return seasonStatus == ActivitySeason.Status.ACTIVE && !round.isPending()
+                && !(calendar.isMenmen() && (round.week() == null || round.week().isVoid()));
+    }
+
     /** 마감 뒤 기록도 승인 대기 제출도 없어 결석으로 계산하는 칸인지. */
     boolean isMissingSubmission(Round round, StudyRow row, Long enrollmentId) {
         return round.closed() && !isVoided(round) && !round.isPending() && round.record(row, enrollmentId) == null;
@@ -266,7 +261,7 @@ final class StudyBoard {
     }
 
     private boolean isUnsubmitted(Round round) {
-        return round.displayStatus() == DisplayStatus.NOT_SUBMITTED && !isVoided(round);
+        return round.displayStatus() == StudyDisplayStatus.NOT_SUBMITTED && !isVoided(round);
     }
 
     /** 다음에 입력할 회차: 회차 행과 제출이 쓰지 않은 가장 작은 번호. 모두 썼으면 null이다. */
