@@ -49,7 +49,7 @@ import java.util.stream.Collectors;
  * <p><b>판정 순서.</b> 404 {@code SUBMISSION_NOT_FOUND} → 403(그룹 종류에 맞는 승인 권한) → 409 {@code SEASON_ARCHIVED} → 409
  * {@code SUBMISSION_NOT_PENDING} → 409 {@code OPTIMISTIC_LOCK_CONFLICT} → 400 {@code SUBMISSION_EVIDENCE_REQUIRED}(현재 사진
  * 없음) → 스터디 검사({@link #studyTarget}) → 409 {@code SESSION_HAS_DIRECT_RECORDS} → 400 {@code INVALID_INPUT_VALUE}(사유).
- * 지각 제출은 막지 않는다. 휴강 주차는 멘멘만 막는다.
+ * 지각 제출은 막지 않지만 스터디는 사유가 필수다. 휴강 주차는 멘멘만 막는다.
  *
  * <p><b>칸마다 처리.</b>
  * <ul>
@@ -60,7 +60,7 @@ import java.util.stream.Collectors;
  *     <li>제출 기록: 제출 값으로 바꾼다. 상태가 바뀌면 사유가 필수다</li>
  * </ul>
  * 사유가 필요한 칸이 하나라도 있는데 사유가 없거나 형식에 맞지 않으면 아무것도 반영하지 않는다. 사유는 상태가 바뀐 칸의 이력에만
- * 남는다.
+ * 남는다. 스터디 지각 제출은 칸의 상태와 관계없이 사유가 필수이고, 새로 넣거나 바꾼 칸의 이력에 모두 남는다.
  *
  * <p><b>잠금 순서.</b> 제출을 잠그지 않고 읽어 그룹을 찾은 뒤 반기 S → 그룹 X({@link GroupWriteGuard}) → 제출 X → 항목의 반기
  * 등록 S(id 오름차순) → 스터디 회차(없으면 INSERT) → 출석부(없으면 INSERT) → 기록. HOST 제출(ATT-69·71)과 직접 입력(ATT-42·50)도
@@ -110,8 +110,10 @@ public class SubmissionApprovalService {
         List<Sheet> sheets = study == null ? List.of(advSheet(locked, submission, items))
                 : studySheets(locked, study, studyRound, items);
 
-        Plan plan = plan(sheets, request);
-        WriteContext context = WriteContext.submissionCorrection(adminId, submission.getSubmittedBy());
+        boolean late = study != null && study.late();
+        Plan plan = plan(sheets, request, late);
+        WriteContext context = late ? WriteContext.lateSubmission(adminId, submission.getSubmittedBy())
+                : WriteContext.submissionCorrection(adminId, submission.getSubmittedBy());
         if (study != null) {
             context = context.withHeldOn(study.heldOnBefore(), study.heldOn());
         }
@@ -146,8 +148,10 @@ public class SubmissionApprovalService {
      * @param round        승인 전 회차 상태
      * @param heldOnBefore 이미 정해진 진행일. 없으면 null
      * @param heldOn       승인으로 정하는 진행일
+     * @param late         제출 주차의 마감 뒤에 낸 제출인지. ATT-44의 {@code is_late}와 같다
      */
-    private record StudyTarget(StudyBoard board, StudyBoard.Round round, LocalDate heldOnBefore, LocalDate heldOn) {
+    private record StudyTarget(StudyBoard board, StudyBoard.Round round, LocalDate heldOnBefore, LocalDate heldOn,
+                               boolean late) {
     }
 
     /**
@@ -182,7 +186,8 @@ public class SubmissionApprovalService {
             heldOn = submittedHeldOn(items, week);
             board.checkSameDay(roundNo, heldOn);
         }
-        return new StudyTarget(board, round, round.studyRound() == null ? null : round.studyRound().getHeldOn(), heldOn);
+        return new StudyTarget(board, round, round.studyRound() == null ? null : round.studyRound().getHeldOn(), heldOn,
+                AdvWeekState.isLateSubmission(submission.getSubmittedAt(), week.endDate()));
     }
 
     /** 일반 스터디 항목의 진행일. 모든 항목이 같고 제출 주차 안이어야 한다. */
@@ -278,17 +283,22 @@ public class SubmissionApprovalService {
     private record Plan(List<SheetCells> sheets, int overwritten) {
     }
 
-    /** 모든 출석부를 먼저 판정해, 거부할 때 일부 출석부만 쓰는 일이 없게 한다. */
-    private static Plan plan(List<Sheet> sheets, SubmissionApproveRequest request) {
+    /**
+     * 모든 출석부를 먼저 판정해, 거부할 때 일부 출석부만 쓰는 일이 없게 한다.
+     *
+     * @param lateStudy 스터디 지각 제출인지. 쓰는 칸마다 사유를 넣는다
+     */
+    private static Plan plan(List<Sheet> sheets, SubmissionApproveRequest request, boolean lateStudy) {
         List<SheetCells> planned = new ArrayList<>();
         int overwritten = 0;
-        boolean reasonRequired = false;
+        boolean reasonRequired = lateStudy;
         for (Sheet sheet : sheets) {
             List<Cell> cells = new ArrayList<>();
             for (SubmissionItem item : sheet.items()) {
                 AttendanceRecord record = sheet.records().get(item.getEnrollmentId());
                 if (record == null) {
-                    cells.add(Cell.ofEnrollment(item.getEnrollmentId(), item.getStatus(), null, null, null));
+                    cells.add(Cell.ofEnrollment(item.getEnrollmentId(), item.getStatus(), null, null,
+                            lateStudy ? request.getReason() : null));
                     continue;
                 }
                 boolean statusChanges = record.getStatus() != item.getStatus();
@@ -300,7 +310,7 @@ public class SubmissionApprovalService {
                 }
                 reasonRequired |= statusChanges;
                 cells.add(Cell.ofEnrollment(item.getEnrollmentId(), item.getStatus(), record.getId(),
-                        record.getVersion(), statusChanges ? request.getReason() : null));
+                        record.getVersion(), statusChanges || lateStudy ? request.getReason() : null));
             }
             planned.add(new SheetCells(sheet.session(), cells));
         }

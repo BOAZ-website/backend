@@ -347,7 +347,7 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
     void approvedWhileUploading() throws Exception {
         Long submissionId = submit(1, null, "2026-07-22", PRESENT).call().submissionId();
 
-        duringUpload(approve(submissionId, 0, false, null));
+        duringUpload(approve(submissionId, 0, false, REASON));
         ErrorCode outcome = outcomeOf(submit(1, 0L, "2026-07-29", ABSENT)).call();
 
         assertThat(outcome).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
@@ -384,7 +384,7 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
     void approveTwice() throws Exception {
         Long submissionId = submit(1, null, "2026-07-22", PRESENT).call().submissionId();
 
-        assertThat(inOrder(approve(submissionId, 0, false, null), approve(submissionId, 0, false, null)))
+        assertThat(inOrder(approve(submissionId, 0, false, REASON), approve(submissionId, 0, false, REASON)))
                 .containsExactly(null, ErrorCode.SUBMISSION_NOT_PENDING);
         assertThat(records()).containsExactly("1/2026-07-22/PRESENT/SUBMISSION");
         assertThat(submissions()).containsExactly("1/CONFIRMED/1/PRESENT/1");
@@ -395,11 +395,11 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
             + "OPTIMISTIC_LOCK_CONFLICT다")
     void approveAndResubmit() throws Exception {
         Long first = submit(1, null, "2026-07-22", PRESENT).call().submissionId();
-        assertThat(inOrder(approve(first, 0, false, null), submit(1, 0L, "2026-07-29", ABSENT)))
+        assertThat(inOrder(approve(first, 0, false, REASON), submit(1, 0L, "2026-07-29", ABSENT)))
                 .containsExactly(null, ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
 
         Long second = submit(2, null, "2026-07-29", PRESENT).call().submissionId();
-        assertThat(inOrder(submit(2, 0L, "2026-07-30", ABSENT), approve(second, 0, false, null)))
+        assertThat(inOrder(submit(2, 0L, "2026-07-30", ABSENT), approve(second, 0, false, REASON)))
                 .containsExactly(null, ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
         assertThat(records()).containsExactly("1/2026-07-22/PRESENT/SUBMISSION");
         assertThat(submissions()).containsExactly("1/CONFIRMED/1/PRESENT/1", "2/PENDING/1/ABSENT_STUDY/1");

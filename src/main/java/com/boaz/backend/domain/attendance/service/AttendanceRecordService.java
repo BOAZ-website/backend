@@ -62,7 +62,8 @@ import java.util.stream.IntStream;
  * <p><b>최초 입력과 정정.</b> 기록이 없는 칸에 처음 넣으면 사유를 받지 않고, 요청에 와도 저장하지 않는다. 기존 기록의
  * 상태를 바꾸거나 지우면(미기록) 사유가 필수다({@link ReasonPolicy#REQUIRED_ON_CORRECTION}). 이미 공식 인정된 회차의
  * HOST 정정 제출을 승인할 때(ATT-46)는 상태가 바뀌거나 지워지는 칸에만 운영지원팀 사유가 필수다
- * ({@link ReasonPolicy#REQUIRED_ON_STATUS_CHANGE}).
+ * ({@link ReasonPolicy#REQUIRED_ON_STATUS_CHANGE}). 스터디 지각 제출의 승인은 최초 입력까지 쓰는 칸마다 사유가 필수이고 이력에 남긴다
+ * ({@link ReasonPolicy#REQUIRED_ON_WRITE}).
  *
  * <p><b>동시 수정.</b> 충돌한 칸만 {@link Result#CONFLICT}(최신 기록 포함)로 돌려주고 나머지 칸은 저장한다.
  * <ul>
@@ -127,7 +128,9 @@ public class AttendanceRecordService {
          * 이미 공식 인정된 회차의 정정 제출 승인(ATT-46). 기존 기록의 상태를 바꾸거나 지우면 운영지원팀 사유 필수.
          * 상태가 같고 입력 경로·제출자만 바뀌면 사유를 보지 않고 이력의 사유도 NULL이다.
          */
-        REQUIRED_ON_STATUS_CHANGE
+        REQUIRED_ON_STATUS_CHANGE,
+        /** 스터디 지각 제출 승인(ATT-46). 새로 넣거나 바꾸는 칸마다 운영지원팀 사유 필수이고 모두 이력에 남긴다. */
+        REQUIRED_ON_WRITE
     }
 
     /**
@@ -173,6 +176,12 @@ public class AttendanceRecordService {
          */
         public static WriteContext submissionCorrection(Long approverAdminId, Long submitterAdminId) {
             return new WriteContext(Source.SUBMISSION, ReasonPolicy.REQUIRED_ON_STATUS_CHANGE, approverAdminId,
+                    submitterAdminId, null);
+        }
+
+        /** 스터디 지각 제출 승인(ATT-46). 쓰는 칸마다 사유를 넣어 보낸다. */
+        public static WriteContext lateSubmission(Long approverAdminId, Long submitterAdminId) {
+            return new WriteContext(Source.SUBMISSION, ReasonPolicy.REQUIRED_ON_WRITE, approverAdminId,
                     submitterAdminId, null);
         }
 
@@ -374,6 +383,9 @@ public class AttendanceRecordService {
 
         // 기록이 없던 칸에 처음 넣는 요청. 넣어 보고, 그사이 생긴 기록이 있으면 ② 버전 불일치다.
         if (cell.version() == null && cell.status() != null) {
+            if (context.reasonPolicy() == ReasonPolicy.REQUIRED_ON_WRITE && !hasEnoughReason(cell.reason())) {
+                return CellResult.of(cell, Result.INVALID, null);
+            }
             return createOrConflict(session, context, cell);
         }
 
@@ -457,7 +469,7 @@ public class AttendanceRecordService {
 
     private static boolean requiresReason(WriteContext context, AttendanceRecord existing, Cell cell) {
         return switch (context.reasonPolicy()) {
-            case REQUIRED_ON_CORRECTION -> true;
+            case REQUIRED_ON_CORRECTION, REQUIRED_ON_WRITE -> true;
             case REQUIRED_ON_STATUS_CHANGE -> changesStatus(existing, cell);
             case OPTIONAL, NONE -> false;
         };
@@ -481,7 +493,7 @@ public class AttendanceRecordService {
 
     /**
      * 최초 입력. 중복이면 넣지 않는 INSERT로 넣고, 넣지 못했으면 그사이 다른 요청이 만든 기록을 CONFLICT로 돌려준다.
-     * 사유는 받지 않으므로 이력의 사유는 NULL이다.
+     * 이력의 사유는 {@link ReasonPolicy#REQUIRED_ON_WRITE}만 남기고 나머지는 NULL이다.
      */
     private CellResult createOrConflict(AttendanceSession session, WriteContext context, Cell cell) {
         int inserted = attendanceRecordRepository.insertIfAbsent(session.getId(), cell.enrollmentId(), cell.guestId(),
@@ -495,8 +507,9 @@ public class AttendanceRecordService {
         if (inserted == 0) {
             return CellResult.of(cell, Result.CONFLICT, record);
         }
+        String reason = context.reasonPolicy() == ReasonPolicy.REQUIRED_ON_WRITE ? cell.reason().strip() : null;
         attendanceRecordHistoryRepository.save(
-                AttendanceRecordHistory.created(record, snapshot(record, context.heldOn(), context.heldOnAfter()), null,
+                AttendanceRecordHistory.created(record, snapshot(record, context.heldOn(), context.heldOnAfter()), reason,
                         context.actorAdminId()));
         return CellResult.of(cell, Result.CREATED, record);
     }

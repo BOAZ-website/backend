@@ -41,6 +41,7 @@ class StudySubmissionReviewServiceTest extends StudyServiceTestBase {
     private static final LocalDate JULY_29 = LocalDate.of(2026, 7, 29);
     private static final LocalDate JULY_31 = LocalDate.of(2026, 7, 31);
     private static final String REASON = "진행 사진으로 출석 확인";
+    private static final String LATE_REASON = "보강 일정 사전 연락 확인";
 
     @Autowired SubmissionApprovalService approvalService;
     @Autowired SubmissionQueryService queryService;
@@ -337,5 +338,54 @@ class StudySubmissionReviewServiceTest extends StudyServiceTestBase {
         AttendanceSubmission archived = general(4, 2, JULY_29, Status.PRESENT);
         setSeasonStatus(ActivitySeason.Status.ARCHIVED);
         assertRejected(ErrorCode.SEASON_ARCHIVED, archived);
+    }
+
+    @Test
+    @DisplayName("TC-012 지각 제출은 상태와 관계없이 사유가 필수다. 새로 넣은 칸마다 이력에 사유가 남는다. 마감 날 낸 제출은 지각이 아니라 사유를 "
+            + "저장하지 않는다")
+    void lateSubmission() {
+        AttendanceSubmission late = general(3, 1, JULY_22, Status.PRESENT);
+        for (String invalid : new String[]{null, "늦음!!", "가".repeat(201)}) {
+            assertError(() -> approve(late, 0, null, invalid), ErrorCode.INVALID_INPUT_VALUE);
+            em.clear();
+            assertThat(records(general, 1, StudyRow.GENERAL)).isEmpty();
+        }
+        // 한 트랜잭션이라 실패한 승인이 만든 회차가 남는다.
+        em.getEntityManager().createQuery("UPDATE StudyRound r SET r.heldOn = null").executeUpdate();
+
+        approve(late, 0, null, " " + LATE_REASON + " ");
+
+        assertThat(records(general, 1, StudyRow.GENERAL)).hasSize(2).allSatisfy(record ->
+                assertThat(history(record)).isEqualTo(List.of("CREATE/" + LATE_REASON + "/-/2026-07-22")));
+
+        AttendanceSubmission onLastDay = general(4, 2, JULY_31, Status.PRESENT);
+        updateSubmission(onLastDay, "s.submittedAt = {ts '2026-08-02 23:59:59'}");
+        approve(onLastDay, 0, null, LATE_REASON);
+        assertThat(records(general, 2, StudyRow.GENERAL)).hasSize(2).allSatisfy(record ->
+                assertThat(history(record)).isEqualTo(List.of("CREATE/-/-/2026-07-31")));
+    }
+
+    @Test
+    @DisplayName("TC-013 정정으로 낸 지각 제출: 진행일만 바뀐 기록의 이력에도 사유가 남는다. 상태가 같은 직접 입력 기록은 그대로 두지만 사유는 "
+            + "필수다")
+    void lateCorrection() {
+        AttendanceSubmission submission = general(4, 1, JULY_31, Status.PRESENT);
+        approve(submission, 0, null, null);
+        em.getEntityManager().createQuery("UPDATE SubmissionItem i SET i.heldOn = :date WHERE i.submissionId = :id")
+                .setParameter("date", JULY_29).setParameter("id", submission.getId()).executeUpdate();
+        updateSubmission(submission, "s.status = 'PENDING', s.version = 2, s.submittedAt = {ts '2026-08-03 00:00:00'}");
+
+        approve(submission, 2, null, LATE_REASON);
+
+        assertThat(records(general, 1, StudyRow.GENERAL)).hasSize(2).allSatisfy(record -> assertThat(history(record))
+                .isEqualTo(List.of("CREATE/-/-/2026-07-31", "UPDATE/" + LATE_REASON + "/2026-07-31/2026-07-29")));
+
+        direct(2, JULY_22, Status.PRESENT);
+        AttendanceSubmission sameStatus = general(3, 2, JULY_22, Status.PRESENT);
+        assertRejected(ErrorCode.INVALID_INPUT_VALUE, sameStatus);
+        SubmissionApproveResponse response = approve(sameStatus, 0, null, LATE_REASON);
+        assertThat(response.appliedRecordCount()).isZero();
+        assertThat(records(general, 2, StudyRow.GENERAL)).extracting(AttendanceRecord::getSource)
+                .containsOnly(Source.DIRECT);
     }
 }

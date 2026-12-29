@@ -73,9 +73,9 @@ public class SubmissionController {
     @Operation(summary = "제출 승인 (ATT-46)",
             description = "제출 항목을 공식 출결로 반영하고 제출을 CONFIRMED로 바꾼다. 같은 칸의 직접 입력 "
                     + "기록과 상태가 다르면 overwrite=true가 아닐 때 409 SESSION_HAS_DIRECT_RECORDS, 상태가 같으면 그 기록을 그대로 "
-                    + "둔다. 기존 공식 기록의 상태가 바뀌면 reason 필수(없거나 형식 오류면 400 INVALID_INPUT_VALUE). 제출이 없으면 404 "
-                    + "SUBMISSION_NOT_FOUND, 제출 그룹이 ADV 팀이면 ATTENDANCE_ADV_WRITE, 스터디면 ATTENDANCE_STUDY_WRITE가 없을 때 "
-                    + "403, 종료된 반기는 409 SEASON_ARCHIVED, 승인 대기가 아니면 409 SUBMISSION_NOT_PENDING, version이 다르면 409 "
+                    + "둔다. 기존 공식 기록의 상태가 바뀌거나 스터디 지각 제출이면 reason 필수(없거나 형식 오류면 400 "
+                    + "INVALID_INPUT_VALUE). 제출이 없으면 404 SUBMISSION_NOT_FOUND, 제출 그룹이 ADV 팀이면 "
+                    + "ATTENDANCE_ADV_WRITE, 스터디면 ATTENDANCE_STUDY_WRITE가 없을 때 403, 종료된 반기는 409 SEASON_ARCHIVED, 승인 대기가 아니면 409 SUBMISSION_NOT_PENDING, version이 다르면 409 "
                     + "OPTIMISTIC_LOCK_CONFLICT, 현재 사진(멘멘은 마지막 회차를 빼고 PDF도)이 없으면 400 "
                     + "SUBMISSION_EVIDENCE_REQUIRED. 스터디는 회차·진행일이 맞지 않으면 400 INVALID_INPUT_VALUE, 멘멘 제출 "
                     + "주차가 휴강이면 409 SEASON_WEEK_VOIDED, 멘멘 같은 주 2회차는 409 MENMEN_WEEKLY_ROUND_EXCEEDED, 일반 "

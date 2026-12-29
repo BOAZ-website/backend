@@ -170,7 +170,7 @@ class StudySubmissionIntegrationTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("ATT-46 TC-045 HOST 제출 → 승인 → 정정 제출 → 사유와 함께 승인까지 실제 요청으로 잇는다. 회차는 하나이고 공식 기록은 승인할 "
+    @DisplayName("ATT-46 TC-045 HOST 지각 제출 → 사유와 함께 승인 → 정정 제출 → 승인까지 실제 요청으로 잇는다. 회차는 하나이고 공식 기록은 승인할 "
             + "때만 바뀐다")
     void submitApproveCorrect() throws Exception {
         Admin operator = admin("study_it_oper", Admin.Role.TEAM, Admin.TeamName.운영지원팀, null);
@@ -181,7 +181,10 @@ class StudySubmissionIntegrationTest extends TestcontainersBase {
         perform(withToken(get(submissionPath(submissionId)), operator)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.held_on").value("2026-07-31"))
                 .andExpect(jsonPath("$.data.round_no").value(1));
-        approve(operator, submissionId, "{\"version\": 0}").andExpect(status().isOk())
+        approve(operator, submissionId, "{\"version\": 0}").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+        assertThat(records()).isEmpty();
+        approve(operator, submissionId, "{\"version\": 0, \"reason\": \"보강 일정 사전 연락 확인\"}").andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.study_round.round_no").value(1))
                 .andExpect(jsonPath("$.data.study_round.held_on").value("2026-07-31"))
                 .andExpect(jsonPath("$.data.sessions[0].study_row").value("GENERAL"));
