@@ -6,6 +6,8 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
+
 /**
  * 그룹 구성원({@code V2.5.16__create_group_membership.sql}). 그룹장({@code admin_group_leader})과는 별개 관계다.
  *
@@ -40,10 +42,14 @@ public class GroupMembership {
     @Column(nullable = false)
     private Long activitySeasonId;
 
+    /** 배정일(Asia/Seoul). V2.5.24 전에 만든 행은 null이다. */
+    private LocalDate assignedOn;
+
     @Builder
-    public GroupMembership(Long groupId, Long enrollmentId, Long activitySeasonId) {
+    public GroupMembership(Long groupId, Long enrollmentId, Long activitySeasonId, LocalDate assignedOn) {
         this.groupId = groupId;
         this.enrollmentId = enrollmentId;
         this.activitySeasonId = activitySeasonId;
+        this.assignedOn = assignedOn;
     }
 }
