@@ -325,4 +325,17 @@ class AttendanceSchemaTest extends TestcontainersBase {
                 .isInstanceOf(PersistenceException.class)
                 .rootCause().hasMessageContaining("uk_activity_group_live_name");
     }
+
+    @Test
+    @DisplayName("TC-019 [예외] 병행 포기 종류에 GIVE_UP·FORCE_MAJEURE 밖의 값(SQL) → ck_member_enrollment_parallel_quit_type 위반. "
+            + "발표 여부의 DB 기본값은 FALSE다")
+    void parallelQuitTypeCheck() {
+        MemberEnrollment enrollment = fx.enroll(chulsu, season);
+        assertThat(nativeValue("SELECT base_session_presented + 0 FROM member_enrollment WHERE id = "
+                + enrollment.getId())).hasToString("0");
+
+        assertThatThrownBy(() -> insertBySql("UPDATE member_enrollment SET parallel_quit_type = 'LEAVE' WHERE id = "
+                + enrollment.getId()))
+                .rootCause().hasMessageContaining("ck_member_enrollment_parallel_quit_type");
+    }
 }

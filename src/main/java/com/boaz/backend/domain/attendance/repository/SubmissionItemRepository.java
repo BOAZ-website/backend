@@ -1,0 +1,56 @@
+package com.boaz.backend.domain.attendance.repository;
+
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
+import com.boaz.backend.domain.attendance.entity.SubmissionItem;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/** 제출 항목. 항목을 넣고 지우는 쪽은 대상 등록을 먼저 공유 잠금한다({@code SeasonWriteGuard} 잠금 순서). */
+public interface SubmissionItemRepository extends JpaRepository<SubmissionItem, Long> {
+
+    /**
+     * 반기 등록에 제출 항목이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 호출하는 쪽은 등록 행을 먼저 배타
+     * 잠금한다. 이유는 {@link AttendanceRecordRepository#lockAnyByEnrollmentForShare}와 같다.
+     */
+    @Query(value = "SELECT id FROM submission_item WHERE enrollment_id = :enrollmentId LIMIT 1 FOR SHARE",
+            nativeQuery = true)
+    List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
+
+    /**
+     * 등록이 그 부문 그룹의 제출 항목에 들어 있는지 잠금 읽기로 본다(ATT-21 병행 부문 변경). 제출과 그룹은 일반 읽기이므로
+     * 호출하는 쪽은 READ COMMITTED로 등록 행을 먼저 배타 잠금한다.
+     */
+    @Query(value = "SELECT i.id FROM submission_item i JOIN attendance_submission s ON s.id = i.submission_id"
+            + " JOIN activity_group g ON g.id = s.group_id"
+            + " WHERE i.enrollment_id = :enrollmentId AND g.track = :track LIMIT 1 FOR SHARE OF i", nativeQuery = true)
+    List<Long> lockAnyByEnrollmentAndTrackForShare(@Param("enrollmentId") Long enrollmentId,
+                                                   @Param("track") String track);
+
+    /** 등록이 그 그룹의 이 상태 제출에 들어 있는지(ATT-30 구성원 해제). 호출하는 쪽은 그룹을 배타 잠금한다. */
+    @Query("SELECT COUNT(i) > 0 FROM SubmissionItem i JOIN AttendanceSubmission s ON s.id = i.submissionId"
+            + " WHERE s.groupId = :groupId AND s.status = :status AND i.enrollmentId = :enrollmentId")
+    boolean existsInGroup(@Param("groupId") Long groupId, @Param("enrollmentId") Long enrollmentId,
+                          @Param("status") AttendanceSubmission.Status status);
+
+    /** 반기의 이 상태 제출 항목이 가진 진행일과 그룹 기간(ATT-04 날짜 범위 검사). 진행일이 없는 항목은 뺀다. */
+    @Query("""
+            SELECT DISTINCT i.heldOn AS heldOn, g.seasonPeriodId AS seasonPeriodId
+            FROM SubmissionItem i
+            JOIN AttendanceSubmission s ON s.id = i.submissionId
+            JOIN ActivityGroup g ON g.id = s.groupId
+            WHERE g.activitySeasonId = :seasonId AND s.status = :status AND i.heldOn IS NOT NULL
+            """)
+    List<HeldDate> findHeldDates(@Param("seasonId") Long seasonId,
+                                 @Param("status") AttendanceSubmission.Status status);
+
+    interface HeldDate {
+        LocalDate getHeldOn();
+
+        /** 스터디의 {@code season_period.id}. ADV 팀이면 null이다. */
+        Long getSeasonPeriodId();
+    }
+}

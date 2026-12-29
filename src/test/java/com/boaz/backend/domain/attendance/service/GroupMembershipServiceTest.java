@@ -7,7 +7,10 @@ import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment.ParallelQuitType;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.member.entity.Member;
@@ -32,6 +35,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -293,6 +297,111 @@ class GroupMembershipServiceTest extends TestcontainersBase {
         }
     }
 
+    /** ADV 병행 회원(본래 부문 엔지니어링, 병행 부문 분석)의 두 팀 소속. */
+    @Nested
+    @DisplayName("ATT-29 병행 회원의 두 번째 ADV 팀")
+    class SecondAdvTeam {
+
+        private static final String MESSAGE = "이서연 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.";
+
+        private ActivityGroup own;
+        private ActivityGroup parallelTeam;
+        private MemberEnrollment member;
+
+        @BeforeEach
+        void teams() {
+            own = fx.advTeam(season, "ADV 1팀", Track.ENGINEERING);
+            parallelTeam = fx.advTeam(season, "ADV 1팀", Track.ANALYSIS);
+            member = enroll(season, "이서연", 27, Track.ENGINEERING, Track.ANALYSIS);
+        }
+
+        private void assertRejected(ActivityGroup group, MemberEnrollment enrollment) {
+            assertError(() -> service.assign(group.getId(), request(enrollment.getId(), 0L)),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, MESSAGE);
+        }
+
+        @Test
+        @DisplayName("TC-020 병행 부문 팀과 다른 부문 팀에 하나씩, 어느 쪽을 먼저 넣어도 두 팀에 속한다. [예외] 세 번째 팀은 부문과 "
+                + "관계없이 409 DUPLICATE_GROUP_MEMBERSHIP")
+        void twoTeams() {
+            MemberEnrollment reversed = enroll(season, "이서연", 26, Track.ENGINEERING, Track.ANALYSIS);
+
+            service.assign(own.getId(), request(member.getId(), 0L));
+            assertThat(service.assign(parallelTeam.getId(), request(member.getId(), 0L)).memberCount()).isEqualTo(1);
+            service.assign(parallelTeam.getId(), request(reversed.getId(), 1L));
+            assertThat(service.assign(own.getId(), request(reversed.getId(), 1L)).memberCount()).isEqualTo(2);
+
+            for (Track track : List.of(Track.ANALYSIS, Track.ENGINEERING, Track.VISUALIZATION)) {
+                assertRejected(fx.advTeam(season, "ADV 3팀", track), member);
+            }
+        }
+
+        @Test
+        @DisplayName("TC-021 [예외] 둘 다 병행 부문이거나 둘 다 아님, 병행하지 않는 회원 → 409 DUPLICATE_GROUP_MEMBERSHIP. 삭제한 팀은 "
+                + "세지 않는다")
+        void onlyOneParallelTeam() {
+            MemberEnrollment inParallel = enroll(season, "이서연", 26, Track.ENGINEERING, Track.ANALYSIS);
+            MemberEnrollment single = enroll("이서연", 25, Track.ENGINEERING);
+            fx.addMember(own, member);
+            fx.addMember(own, single);
+            fx.addMember(parallelTeam, inParallel);
+            ActivityGroup secondParallel = fx.advTeam(season, "ADV 2팀", Track.ANALYSIS);
+
+            assertRejected(fx.advTeam(season, "ADV 2팀", Track.ENGINEERING), member);
+            assertRejected(fx.advTeam(season, "ADV 2팀", Track.VISUALIZATION), member);
+            assertRejected(secondParallel, inParallel);
+            assertRejected(parallelTeam, single);
+
+            markDeleted(parallelTeam);
+            assertThat(service.assign(secondParallel.getId(), request(inParallel.getId(), 0L)).memberCount())
+                    .isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("TC-022 [예외] 병행을 포기한 등록(종류와 관계없음)은 다른 팀이 없어도 병행 부문 팀에 넣지 못한다 → 409 "
+                + "DUPLICATE_GROUP_MEMBERSHIP. 다른 부문 팀에는 넣는다")
+        void quitMember() {
+            MemberEnrollment forced = enroll(season, "이서연", 26, Track.ENGINEERING, Track.ANALYSIS);
+            fx.quitParallel(member, LocalDate.of(2026, 9, 14), ParallelQuitType.GIVE_UP);
+            fx.quitParallel(forced, LocalDate.of(2026, 9, 14), ParallelQuitType.FORCE_MAJEURE);
+
+            assertRejected(parallelTeam, member);
+            assertRejected(parallelTeam, forced);
+            assertThat(service.assign(own.getId(), request(member.getId(), 0L)).memberCount()).isEqualTo(1);
+            assertRejected(parallelTeam, member);
+        }
+
+        @Test
+        @DisplayName("TC-023 [예외] 멘멘에는 예외가 없다: 병행 회원도 부문이 다른 두 번째 멘멘은 409 DUPLICATE_GROUP_MEMBERSHIP")
+        void menmenHasNoException() {
+            fx.addMember(vacationMenmen("멘멘 A", Track.ENGINEERING), member);
+
+            assertRejected(vacationMenmen("멘멘 B", Track.ANALYSIS), member);
+        }
+
+        @Test
+        @DisplayName("ATT-30 TC-015 두 팀 가운데 한 팀만 해제하면 다른 팀 소속과 두 팀의 출결 기록은 남고, 같은 부문의 다른 팀에 다시 넣을 "
+                + "수 있다")
+        void releaseOne() {
+            fx.addMember(own, member);
+            fx.addMember(parallelTeam, member);
+            Long ownRecord = fx.advRecord(own, schedule.week(1), member, AttendanceRecord.Status.PRESENT).getId();
+            Long parallelRecord = fx.advRecord(parallelTeam, schedule.week(1), member, AttendanceRecord.Status.LATE)
+                    .getId();
+
+            assertThat(service.release(parallelTeam.getId(), request(member.getId(), 0L)).memberCount()).isZero();
+
+            em.clear();
+            assertThat(em.getEntityManager().createQuery("SELECT gm.groupId FROM GroupMembership gm"
+                    + " WHERE gm.enrollmentId = :id", Long.class).setParameter("id", member.getId()).getResultList())
+                    .containsExactly(own.getId());
+            assertThat(em.find(AttendanceRecord.class, ownRecord)).isNotNull();
+            assertThat(em.find(AttendanceRecord.class, parallelRecord)).isNotNull();
+            ActivityGroup next = fx.advTeam(season, "ADV 2팀", Track.ANALYSIS);
+            assertThat(service.assign(next.getId(), request(member.getId(), 0L)).memberCount()).isEqualTo(1);
+        }
+    }
+
     @Nested
     @DisplayName("ATT-30 구성원 해제")
     class Release {
@@ -430,6 +539,30 @@ class GroupMembershipServiceTest extends TestcontainersBase {
             assertThat(response.version()).isEqualTo(2L);
             assertThat(studyResponse.members()).extracting(GroupDetailResponse.Member::enrollmentId)
                     .containsExactly(next.getId());
+        }
+
+        @Test
+        @DisplayName("TC-014 [예외] 이 그룹의 승인 대기 제출에 든 회원 → 409 GROUP_HAS_PENDING_SUBMISSIONS(회원 문구). 소속은 그대로다. "
+                + "제출에 없는 회원, 승인한 제출이나 다른 그룹의 제출에만 든 회원은 해제한다")
+        void inPendingSubmission() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            ActivityGroup other = fx.advTeam(season, "ADV 2팀");
+            MemberEnrollment submitted = enroll("박지훈", 27, Track.ENGINEERING);
+            MemberEnrollment confirmed = enroll("이서연", 27, Track.ENGINEERING);
+            MemberEnrollment elsewhere = enroll("정하늘", 27, Track.ENGINEERING);
+            for (MemberEnrollment member : List.of(submitted, confirmed, elsewhere)) {
+                fx.addMember(adv, member);
+            }
+            fx.advSubmission(adv, schedule.week(1), AttendanceSubmission.Status.PENDING, submitted);
+            fx.advSubmission(adv, schedule.week(2), AttendanceSubmission.Status.CONFIRMED, confirmed);
+            fx.advSubmission(other, schedule.week(1), AttendanceSubmission.Status.PENDING, elsewhere);
+
+            assertError(() -> service.release(adv.getId(), request(submitted.getId(), 0L)),
+                    ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS, "승인 대기 중인 제출에 포함된 회원입니다. 먼저 검토해 주세요.");
+            service.release(adv.getId(), request(confirmed.getId(), 0L));
+            GroupMembershipResponse response = service.release(adv.getId(), request(elsewhere.getId(), 1L));
+
+            assertThat(response.memberCount()).isEqualTo(1);
         }
     }
 }

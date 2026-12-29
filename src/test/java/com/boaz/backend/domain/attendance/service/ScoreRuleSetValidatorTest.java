@@ -53,7 +53,8 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
 
         /** 명세 ATT-12 required_rule_keys 예시를 그대로 옮긴 기대값. 상수에서 만들지 않아야 키 누락·순서·오타를 잡는다. */
         private static final List<String> SESSION_KEYS = List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE",
-                "APPROVED_ABSENCE", "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE", "FIRST_JOIN_BONUS");
+                "APPROVED_ABSENCE", "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE", "FIRST_JOIN_BONUS",
+                "ADV_DUTY_UNMET", "PARALLEL_COMPLETE", "PARALLEL_QUIT", "PARALLEL_ABSENCE");
         private static final List<String> EVENT_KEYS = List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE",
                 "APPROVED_ABSENCE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE");
         private static final List<String> NEWBIE_EXTRA_KEYS = List.of("EXCUSED", "FORCE_MAJEURE", "FIRST_ONLY",
@@ -62,7 +63,7 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
                 "STUDY_NONE_COMPLETED", "STUDY_LEADER", "STUDY_CHINBA_PRESENT");
 
         @Test
-        @DisplayName("TC-013 필수 키는 범위 순서(SESSION → … → STUDY) → 범위 안 키 순서로 40개이고, 명세 ATT-12 예시와 같다. "
+        @DisplayName("TC-013 필수 키는 범위 순서(SESSION → … → STUDY) → 범위 안 키 순서로 44개이고, 명세 ATT-12 예시와 같다. "
                 + "STUDY는 친바 키를 포함해 6개")
         void requiredKeys() {
             List<RuleKey> expected = new ArrayList<>();
@@ -73,7 +74,7 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
             EVENT_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_CHECK, key)));
             STUDY_KEYS.forEach(key -> expected.add(new RuleKey(Scope.STUDY, key)));
 
-            assertThat(RequiredScoreRuleKeys.ALL).hasSize(40).containsExactlyElementsOf(expected);
+            assertThat(RequiredScoreRuleKeys.ALL).hasSize(44).containsExactlyElementsOf(expected);
         }
     }
 
@@ -121,11 +122,27 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-018 [예외] 규칙 행이 하나도 없는 버전 → 필수 키 40개가 모두 빠짐")
+        @DisplayName("TC-030 [예외] ADV 방학 의무·병행 키 4개만 없는 버전(키를 늘리기 전에 만든 버전) → 409 SCORE_RULE_SET_INCOMPLETE, "
+                + "data.missing_rule_keys에 4개를 명세 순서로")
+        void missingDutyAndParallelKeys() {
+            List<String> added = List.of("ADV_DUTY_UNMET", "PARALLEL_COMPLETE", "PARALLEL_QUIT", "PARALLEL_ABSENCE");
+            ScoreRuleSet ruleSet = fx.scoreRuleSet("이전 버전", RequiredScoreRuleKeys.ALL.stream()
+                    .filter(key -> !added.contains(key.ruleKey())).toList());
+
+            assertThatThrownBy(() -> validator.requireComplete(ruleSet.getId()))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SCORE_RULE_SET_INCOMPLETE);
+                        assertThat(e.getData()).isEqualTo(Map.of("missing_rule_keys", added.stream()
+                                .map(key -> Map.of("scope", Scope.SESSION, "rule_key", key)).toList()));
+                    });
+        }
+
+        @Test
+        @DisplayName("TC-018 [예외] 규칙 행이 하나도 없는 버전 → 필수 키 44개가 모두 빠짐")
         void empty() {
             assertThatThrownBy(() -> validator.requireComplete(fx.ruleSetId()))
                     .isInstanceOfSatisfying(CustomException.class, e -> assertThat(
-                            (List<?>) ((Map<?, ?>) e.getData()).get("missing_rule_keys")).hasSize(40));
+                            (List<?>) ((Map<?, ?>) e.getData()).get("missing_rule_keys")).hasSize(44));
         }
     }
 }

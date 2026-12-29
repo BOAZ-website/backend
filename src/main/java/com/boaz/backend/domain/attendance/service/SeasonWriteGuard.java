@@ -34,12 +34,14 @@ import java.util.List;
  *     입력(ATT-38)은 반기 공유 잠금 뒤 대상 주차를 공유 잠금해 휴강 여부를 잠금 읽기로 본다. 일반 읽기는 반기 잠금 전에
  *     고정된 스냅숏을 봐서 그사이 커밋된 휴강 변경(ATT-09)을 놓친다)</li>
  *     <li>{@code activity_group}</li>
+ *     <li>{@code attendance_submission}(그룹을 배타 잠금한 요청만 만들고 고친다)</li>
  *     <li>{@code member}</li>
  *     <li>{@code member_enrollment}</li>
  *     <li>{@code attendance_record}(출결 기록 쓰기는 등록을 공유 잠금한 뒤, 등록 수정·취소는 등록을 배타 잠금한 뒤),
  *     {@code group_membership}(같은 단계. 소속을 넣는 요청은 그룹이나 등록을 먼저 잠그고, 지우는 요청은 대상 등록을
  *     S 이상으로 먼저 잠근다. 같은 소속 행을 다른 인덱스로 지우는 두 DELETE는 등록에서 줄 서지 않으면 교착된다. 반기를
- *     배타 잠금한 반기 삭제는 예외)</li>
+ *     배타 잠금한 반기 삭제는 예외), {@code submission_item}(같은 단계. 항목을 넣고 지우는 요청은 대상 등록을 먼저 공유
+ *     잠금한다. 등록 수정·취소가 등록을 배타 잠금한 뒤 항목을 잠금 읽기하므로, 항목을 먼저 지우면 교착된다)</li>
  *     <li>{@code admin_group_leader}</li>
  *     <li>{@code admin}</li>
  * </ol>

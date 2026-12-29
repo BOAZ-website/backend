@@ -12,6 +12,7 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup.StudyKind;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
@@ -135,6 +136,20 @@ class GroupCommandServiceTest extends TestcontainersBase {
     private static void assertError(ThrowingCallable call, ErrorCode code) {
         assertThatThrownBy(call).isInstanceOf(CustomException.class)
                 .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(code);
+    }
+
+    private static void assertError(ThrowingCallable call, ErrorCode code, String message) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(CustomException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(code);
+            assertThat(e.getMessage()).isEqualTo(message);
+        });
+    }
+
+    private void markDeleted(ActivityGroup group) {
+        em.clear();
+        em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = :now WHERE id = :id")
+                .setParameter("now", LocalDateTime.now()).setParameter("id", group.getId()).executeUpdate();
+        em.clear();
     }
 
     /** 멘멘에 참여하지 않는 신입(BASE) 등록. */
@@ -426,6 +441,31 @@ class GroupCommandServiceTest extends TestcontainersBase {
                     ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
             assertThat(service.create(season.getId(), general("스터디 C", leader.getId(), member.getId())).memberCount())
                     .isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("TC-031 ADV 병행 회원은 다른 부문 팀에 속해 있어도 병행 부문 팀의 구성원·그룹장으로 만들 수 있다. [예외] 같은 부문 팀, "
+                + "병행을 포기한 등록은 409 DUPLICATE_GROUP_MEMBERSHIP이고 메시지는 걸린 회원 가운데 등록 id가 가장 작은 회원이다")
+        void secondAdvTeamOfParallelMember() {
+            MemberEnrollment leader = enroll(season, "박지훈", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            MemberEnrollment quit = enroll(season, "정하늘", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            MemberEnrollment member = enroll(season, "김민수", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            fx.quitParallel(quit, LocalDate.of(2026, 9, 14), MemberEnrollment.ParallelQuitType.GIVE_UP);
+            service.create(season.getId(), adv("ADV 1팀", leader.getId(), member.getId(), quit.getId()));
+
+            assertDuplicate(request(GroupType.ADV_TEAM, null, null, Track.ANALYSIS, "ADV 1팀", null, member.getId(),
+                    member.getId(), quit.getId()), "정하늘");
+            assertDuplicate(adv("ADV 2팀", member.getId(), leader.getId()), "박지훈");
+            assertThat(service.create(season.getId(), request(GroupType.ADV_TEAM, null, null, Track.ANALYSIS, "ADV 1팀",
+                    null, leader.getId(), leader.getId(), member.getId())).memberCount()).isEqualTo(2);
+        }
+
+        private void assertDuplicate(GroupCreateRequest request, String name) {
+            assertThatThrownBy(() -> service.create(season.getId(), request))
+                    .isInstanceOfSatisfying(CustomException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_GROUP_MEMBERSHIP);
+                        assertThat(e.getMessage()).isEqualTo(name + " 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.");
+                    });
         }
 
         @Test
@@ -764,6 +804,63 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertError(() -> service.update(third.getId(),
                     GroupCommandServiceTest.update(0L, Map.of("name", "1팀"))), ErrorCode.DUPLICATE_GROUP_NAME);
         }
+
+        @Test
+        @DisplayName("TC-018 [예외] 공식 출결 없이 제출만 있어도(승인 대기·승인) 부문 변경은 409 GROUP_IN_USE, 이름 변경은 허용")
+        void trackInUseBySubmission() {
+            MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
+            for (AttendanceSubmission.Status status : AttendanceSubmission.Status.values()) {
+                ActivityGroup adv = fx.advTeam(season, "ADV " + status);
+                fx.assignLeader(adv, leader);
+                fx.advSubmission(adv, schedule.week(1), status, leader);
+
+                assertError(() -> service.update(adv.getId(),
+                        GroupCommandServiceTest.update(0L, Map.of("track", Track.ANALYSIS))), ErrorCode.GROUP_IN_USE);
+                assertThat(service.update(adv.getId(),
+                        GroupCommandServiceTest.update(0L, Map.of("name", "새 " + status))).name())
+                        .isEqualTo("새 " + status);
+            }
+        }
+
+        @Test
+        @DisplayName("TC-019 [예외] ADV 팀 부문을 바꾸면 구성원이 배정 규칙에 맞지 않게 될 때 409 DUPLICATE_GROUP_MEMBERSHIP: 병행 "
+                + "회원의 두 팀이 둘 다 병행 부문이 되거나 둘 다 아니게 됨, 병행을 포기한 회원의 팀이 병행 부문이 됨. 규칙에 맞는 부문 "
+                + "변경과 이름 변경은 된다. 삭제한 팀은 세지 않는다")
+        void advTrackChangeKeepsTwoTeamRule() {
+            String message = "이서연 회원은 이미 같은 종류의 다른 그룹에 속해 있습니다.";
+            ActivityGroup own = fx.advTeam(season, "ADV 1팀", Track.ENGINEERING);
+            ActivityGroup parallelTeam = fx.advTeam(season, "ADV 2팀", Track.ANALYSIS);
+            MemberEnrollment member = enroll(season, "이서연", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            fx.addMember(own, member);
+            fx.addMember(parallelTeam, member);
+
+            assertError(() -> service.update(own.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ANALYSIS))),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, message);
+            assertError(() -> service.update(parallelTeam.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.VISUALIZATION))),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, message);
+            assertThat(service.update(own.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.VISUALIZATION))).track())
+                    .isEqualTo(Track.VISUALIZATION);
+            assertThat(service.update(parallelTeam.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("name", "ADV 새팀"))).name()).isEqualTo("ADV 새팀");
+            assertThat(reload(own).getTrack()).isEqualTo(Track.VISUALIZATION);
+            assertThat(reload(parallelTeam).getTrack()).isEqualTo(Track.ANALYSIS);
+
+            ActivityGroup single = fx.advTeam(season, "ADV 3팀", Track.ENGINEERING);
+            MemberEnrollment quit = enroll(season, "이서연", Track.ENGINEERING, Member.Status.ACTIVE, Track.ANALYSIS);
+            fx.addMember(single, quit);
+            fx.quitParallel(quit, LocalDate.of(2026, 7, 20), MemberEnrollment.ParallelQuitType.GIVE_UP);
+            assertError(() -> service.update(single.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ANALYSIS))),
+                    ErrorCode.DUPLICATE_GROUP_MEMBERSHIP, message);
+
+            markDeleted(parallelTeam);
+            assertThat(service.update(own.getId(),
+                    GroupCommandServiceTest.update(1L, Map.of("track", Track.ANALYSIS))).track())
+                    .isEqualTo(Track.ANALYSIS);
+        }
     }
 
     @Nested
@@ -887,6 +984,29 @@ class GroupCommandServiceTest extends TestcontainersBase {
             // 반기 삭제(ATT-83)가 먼저 커밋한 경우: 반기 잠금 읽기가 반기를 찾지 못한다.
             doThrow(new CustomException(ErrorCode.SEASON_NOT_FOUND)).when(seasonWriteGuard).lockForWrite(season.getId());
             assertError(() -> service.delete(other.getId(), 0L), ErrorCode.GROUP_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("TC-018 [예외] 승인 대기 제출이 있으면 409 GROUP_HAS_PENDING_SUBMISSIONS(공식 출결 GROUP_IN_USE보다 먼저), 승인한 "
+                + "제출만 있으면 409 GROUP_IN_USE. 그룹은 그대로다")
+        void submissions() {
+            ActivityGroup pending = advWithLeader("ADV 1팀");
+            officialRecord(pending, leader);
+            fx.advSubmission(pending, schedule.week(2), AttendanceSubmission.Status.PENDING, leader);
+            ActivityGroup confirmed = advWithLeader("ADV 2팀");
+            fx.advSubmission(confirmed, schedule.week(2), AttendanceSubmission.Status.CONFIRMED, leader);
+
+            assertThatThrownBy(() -> service.delete(pending.getId(), 0L))
+                    .isInstanceOf(CustomException.class)
+                    .satisfies(e -> {
+                        assertThat(((CustomException) e).getErrorCode())
+                                .isEqualTo(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS);
+                        assertThat(e.getMessage())
+                                .isEqualTo(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS.getMessage());
+                    });
+            assertError(() -> service.delete(confirmed.getId(), 0L), ErrorCode.GROUP_IN_USE);
+            assertThat(reload(pending).getDeletedAt()).isNull();
+            assertThat(reload(confirmed).getDeletedAt()).isNull();
         }
     }
 }

@@ -36,7 +36,8 @@ public class AttendanceSession {
     public enum ActivityType {
         @Schema(description = "베이스") BASE(EnumSet.of(PRESENT, LATE, EARLY_LEAVE, EXCUSED_ABSENCE, APPROVED_ABSENCE,
                 UNEXCUSED_LATE, UNEXCUSED_ABSENCE)),
-        @Schema(description = "ADV") ADV(EnumSet.of(PRESENT, EXCUSED_ABSENCE, REMOTE)),
+        @Schema(description = "ADV") ADV(EnumSet.of(PRESENT, LATE, EARLY_LEAVE, EXCUSED_ABSENCE, APPROVED_ABSENCE,
+                REMOTE, UNEXCUSED_LATE, UNEXCUSED_ABSENCE)),
         @Schema(description = "스터디") STUDY(EnumSet.of(PRESENT, ABSENT_STUDY)),
         @Schema(description = "행사") EVENT(EnumSet.of(PRESENT, LATE, EARLY_LEAVE, EXCUSED_ABSENCE, APPROVED_ABSENCE,
                 UNEXCUSED_LATE, UNEXCUSED_ABSENCE));

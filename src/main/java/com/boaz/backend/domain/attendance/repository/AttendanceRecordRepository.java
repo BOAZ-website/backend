@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -95,9 +96,68 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
 
     /**
+     * 등록에 그 부문의 출결 기록(BASE는 출석부 부문, ADV는 팀 부문)이 있는지 잠금 읽기로 본다(ATT-21 병행 부문 변경).
+     * 출석부와 그룹은 일반 읽기이므로 호출하는 쪽은 READ COMMITTED로 등록 행을 먼저 배타 잠금한다.
+     */
+    @Query(value = "SELECT r.id FROM attendance_record r JOIN attendance_session s ON s.id = r.session_id"
+            + " LEFT JOIN activity_group g ON g.id = s.group_id"
+            + " WHERE r.enrollment_id = :enrollmentId AND (s.track = :track OR g.track = :track)"
+            + " LIMIT 1 FOR SHARE OF r", nativeQuery = true)
+    List<Long> lockAnyByEnrollmentAndTrackForShare(@Param("enrollmentId") Long enrollmentId,
+                                                   @Param("track") String track);
+
+    /**
+     * 팀들이 비대면({@code REMOTE} 기록이 한 명 이상)이었던 주차(ATT-41 {@code team_remote_count}). 지금은 팀원이 아닌
+     * 회원의 기록도 그 주차의 팀 활동이므로 센다.
+     */
+    @Query("""
+            SELECT DISTINCT s.groupId AS groupId, s.weekId AS weekId
+            FROM AttendanceRecord r
+            JOIN AttendanceSession s ON s.id = r.sessionId
+            WHERE s.groupId IN :groupIds
+              AND r.status = com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status.REMOTE
+            """)
+    List<TeamWeek> findRemoteTeamWeeks(@Param("groupIds") Collection<Long> groupIds);
+
+    interface TeamWeek {
+        Long getGroupId();
+
+        Long getWeekId();
+    }
+
+    /**
+     * 등록들의 병행 부문 공식 기록({@code ParallelAbsenceCalculator}). BASE는 출석부 부문, ADV는 팀 부문이 등록의 병행 부문과
+     * 같은 기록이다. 스터디·행사 출석부에는 부문과 그룹이 없어 들어오지 않는다. 소속을 해제한 팀의 기록도 준다.
+     */
+    @Query("""
+            SELECT r.enrollmentId AS enrollmentId, s.groupId AS groupId, s.weekId AS weekId, s.heldOn AS heldOn,
+                   r.status AS status
+            FROM AttendanceRecord r
+            JOIN AttendanceSession s ON s.id = r.sessionId
+            JOIN MemberEnrollment e ON e.id = r.enrollmentId
+            LEFT JOIN ActivityGroup g ON g.id = s.groupId
+            WHERE r.enrollmentId IN :enrollmentIds AND (s.track = e.parallelTrack OR g.track = e.parallelTrack)
+            """)
+    List<ParallelRecord> findParallelRecords(@Param("enrollmentIds") Collection<Long> enrollmentIds);
+
+    interface ParallelRecord {
+        Long getEnrollmentId();
+
+        /** BASE면 null. */
+        Long getGroupId();
+
+        Long getWeekId();
+
+        /** BASE 진행일. ADV면 null. */
+        LocalDate getHeldOn();
+
+        AttendanceRecord.Status getStatus();
+    }
+
+    /**
      * 그룹 출석부에 공식 출결 기록이 있는지 잠금 읽기로 본다(ATT-27 부문 변경, ATT-28 삭제). 출석부는 잠그지 않고 기록만
      * 잠근다. 출석부는 일반 읽기이므로 호출하는 쪽은 READ COMMITTED로 그룹 행을 먼저 배타 잠금한다. 그룹 출석부에 기록을
-     * 쓰는 경로(출결-05)도 그룹을 먼저 잠가야 이 확인이 유효하다.
+     * 쓰는 경로(ADV 직접 입력 ATT-42)도 그룹을 먼저 배타 잠금하므로 이 확인이 유효하다.
      */
     @Query(value = "SELECT r.id FROM attendance_session s JOIN attendance_record r ON r.session_id = s.id"
             + " WHERE s.group_id = :groupId LIMIT 1 FOR SHARE OF r", nativeQuery = true)

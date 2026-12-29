@@ -134,8 +134,9 @@ public class SeasonController {
 
     @Operation(summary = "반기 수정 (ATT-04)",
             description = "DRAFT 반기만 고친다. 생략한 필드는 유지하고, adv_leader_entry_from_week_no에 null을 보내면 해제한다. "
-                    + "기간을 바꾸면 같은 달력 주의 주차는 id·휴강을 유지하고 번호만 다시 매긴다. 없어지는 주차를 출석부가 "
-                    + "가리키면 409 SEASON_WEEK_IN_USE다. 점수 규칙 버전은 지금 값과 다를 때만 필수 키를 검사한다.")
+                    + "기간을 바꾸면 같은 달력 주의 주차는 id·휴강을 유지하고 번호만 다시 매긴다. 없어지는 주차를 출석부나 "
+                    + "제출이 가리키면 409 SEASON_WEEK_IN_USE, 승인 대기 제출의 진행일이 새 기간을 벗어나면 409 "
+                    + "SEASON_SCHEDULE_OUT_OF_RANGE다. 점수 규칙 버전은 지금 값과 다를 때만 필수 키를 검사한다.")
     @PreAuthorize(SEASON_CONFIG_WRITE)
     @PatchMapping("/{seasonId}")
     public ResponseEntity<ApiResponse<SeasonDetailResponse>> updateSeason(
@@ -160,7 +161,7 @@ public class SeasonController {
 
     @Operation(summary = "반기 삭제 (ATT-83)",
             description = "DRAFT 반기와 딸린 기간·주차·BASE 요일·명단·그룹·그룹장 이력을 물리 삭제한다. 없거나 이미 지운 "
-                    + "반기는 404 SEASON_NOT_FOUND, DRAFT가 아니거나(ACTIVE·ARCHIVED) 출석부·출결 기록이 남았으면 409 "
+                    + "반기는 404 SEASON_NOT_FOUND, DRAFT가 아니거나(ACTIVE·ARCHIVED) 출석부·출결 기록·제출이 남았으면 409 "
                     + "SEASON_NOT_DELETABLE이다. 지운 뒤 같은 연도·반기·기수로 다시 확정할 수 있다.")
     @PreAuthorize(SEASON_CONFIG_WRITE)
     @DeleteMapping("/{seasonId}")

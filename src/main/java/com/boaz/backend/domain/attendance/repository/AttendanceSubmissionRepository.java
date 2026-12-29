@@ -1,0 +1,41 @@
+package com.boaz.backend.domain.attendance.repository;
+
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Collection;
+import java.util.List;
+
+/**
+ * 리더 제출. 제출을 만들고 고치는 쪽(출결-05 #283)은 반기를 공유 잠금하고 그룹을 배타 잠금한 뒤 쓴다
+ * ({@code SeasonWriteGuard} 잠금 순서). 그래서 반기나 그룹을 배타 잠금한 쪽은 READ COMMITTED 일반 읽기로 참조를 본다.
+ */
+public interface AttendanceSubmissionRepository extends JpaRepository<AttendanceSubmission, Long> {
+
+    /** ADV 출석부 조회(ATT-41)가 팀들의 ADV 제출을 한 번에 찾는다. 스터디 제출({@code round_no} 있음)은 뺀다. */
+    List<AttendanceSubmission> findByGroupIdInAndWeekIdInAndRoundNoIsNull(Collection<Long> groupIds,
+                                                                          Collection<Long> weekIds);
+
+    /** 직접 입력(ATT-42)이 그룹을 배타 잠금한 뒤 같은 팀·주차의 ADV 제출이 승인 대기인지 본다. */
+    boolean existsByGroupIdAndWeekIdAndRoundNoIsNullAndStatus(Long groupId, Long weekId,
+                                                              AttendanceSubmission.Status status);
+
+    /** 그룹 수정(ATT-27)의 부문 변경 제한. 상태와 관계없이 제출이 있는지 본다. */
+    boolean existsByGroupId(Long groupId);
+
+    /** 그룹 삭제(ATT-28)의 제한. */
+    boolean existsByGroupIdAndStatus(Long groupId, AttendanceSubmission.Status status);
+
+    /** 반기 수정(ATT-04)이 지울 주차를 제출이 가리키는지 본다. */
+    boolean existsByWeekIdIn(Collection<Long> weekIds);
+
+    /** 휴강 변경(ATT-09)의 영향 건수. */
+    long countByWeekIdAndStatus(Long weekId, AttendanceSubmission.Status status);
+
+    /** 반기 삭제(ATT-83)의 방어 검사. 삭제 표시한 그룹의 제출도 본다. */
+    @Query("SELECT COUNT(s) > 0 FROM AttendanceSubmission s"
+            + " WHERE s.groupId IN (SELECT g.id FROM ActivityGroup g WHERE g.activitySeasonId = :seasonId)")
+    boolean existsBySeasonId(@Param("seasonId") Long seasonId);
+}
