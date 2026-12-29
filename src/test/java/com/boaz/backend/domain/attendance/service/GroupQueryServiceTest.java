@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
@@ -311,6 +312,18 @@ class GroupQueryServiceTest extends TestcontainersBase {
             assertThat(service.getGroup(adv.getId()).minAllowed()).isNull();
             assertThat(service.getGroup(vacationStudy.getId()).minAllowed()).isEqualTo(7);
             assertThat(service.getGroup(semesterStudy.getId()).minAllowed()).isEqualTo(10);
+        }
+
+        @Test
+        @DisplayName("TC-006 min_allowed는 회차 행과 제출(상태 무관)이 쓴 가장 큰 회차 번호가 기간 하한보다 크면 그 번호다")
+        void minAllowedByUsedRound() {
+            ActivityGroup study = withLeader(fx.generalStudy(vacation(), "방학 스터디"), "이서연");
+            fx.studyRound(study, 8, null);
+            assertThat(service.getGroup(study.getId()).minAllowed()).isEqualTo(8);
+
+            fx.studySubmission(study, schedule.week(1), 9, LocalDate.of(2026, 7, 7), AttendanceSubmission.Status.PENDING,
+                    fx.enroll(fx.member("김민수"), season));
+            assertThat(service.getGroup(study.getId()).minAllowed()).isEqualTo(9);
         }
 
         @Test

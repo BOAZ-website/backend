@@ -146,8 +146,7 @@ public class GroupCommandService {
         // ADV 팀은 기록을 잠그기 전에 구성원 등록을 잠근다(그룹 → 등록 → 기록). 검사는 GROUP_IN_USE 다음이다.
         List<MemberEnrollment> advMembers = trackChanged && group.kind() == ActivityGroup.Kind.ADV_TEAM
                 ? membershipService.lockAdvMembers(groupId) : List.of();
-        if (trackChanged && (submissionRepository.existsByGroupId(groupId)
-                || !recordRepository.lockAnyByGroupForShare(groupId).isEmpty())) {
+        if (trackChanged && (submissionRepository.existsByGroupId(groupId) || hasOfficialRecord(group))) {
             throw new CustomException(ErrorCode.GROUP_IN_USE);
         }
         membershipService.checkAdvTrackChange(groupId, track, advMembers);
@@ -170,7 +169,7 @@ public class GroupCommandService {
 
     /**
      * ATT-28. 삭제 표시하고 현재 그룹장을 해임한다. 승인 대기 제출이 있으면 409 {@code GROUP_HAS_PENDING_SUBMISSIONS}, 승인한
-     * 제출이나 그룹 출석부의 공식 출결이 있으면 409 {@code GROUP_IN_USE}다. 소속 행은 남기고, 그룹 기준 조회가 모두
+     * 제출이나 그룹의 공식 출결이 있으면 409 {@code GROUP_IN_USE}다. 소속 행은 남기고, 그룹 기준 조회가 모두
      * {@code deleted_at IS NULL}을 붙여 뺀다. READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -180,12 +179,19 @@ public class GroupCommandService {
             throw new CustomException(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS);
         }
         if (submissionRepository.existsByGroupIdAndStatus(groupId, AttendanceSubmission.Status.CONFIRMED)
-                || !recordRepository.lockAnyByGroupForShare(groupId).isEmpty()) {
+                || hasOfficialRecord(group)) {
             throw CustomException.withMessage(ErrorCode.GROUP_IN_USE, IN_USE_ON_DELETE);
         }
         group.markDeleted(LocalDateTime.now(clock));
         groupLeaderService.revokeOnDelete(groupId);
         groupRepository.flush();
+    }
+
+    /** 공식 출결이 있는지. ADV 팀은 그룹 출석부, 스터디는 회차 출석부를 본다. */
+    private boolean hasOfficialRecord(ActivityGroup group) {
+        return !(group.getGroupType() == ActivityGroup.GroupType.STUDY
+                ? recordRepository.lockAnyByStudyGroupForShare(group.getId())
+                : recordRepository.lockAnyByGroupForShare(group.getId())).isEmpty();
     }
 
     private static boolean isExplicitNull(JsonNullable<?> value) {

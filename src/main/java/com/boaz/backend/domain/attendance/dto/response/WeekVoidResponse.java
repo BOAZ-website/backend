@@ -26,7 +26,7 @@ public record WeekVoidResponse(
             Integer pendingSubmissionCount,
             @Schema(description = "이 주차의 승인(CONFIRMED) 제출 수", example = "0")
             Integer confirmedSubmissionCount,
-            @Schema(description = "진행일이 이 주차 안인 스터디 회차 수. 회차 테이블이 아직 없어 0", example = "0")
+            @Schema(description = "진행일이 이 주차 안인 스터디 회차 수", example = "0")
             Integer studyRoundCount
     ) {
     }

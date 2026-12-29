@@ -162,4 +162,10 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     @Query(value = "SELECT r.id FROM attendance_session s JOIN attendance_record r ON r.session_id = s.id"
             + " WHERE s.group_id = :groupId LIMIT 1 FOR SHARE OF r", nativeQuery = true)
     List<Long> lockAnyByGroupForShare(@Param("groupId") Long groupId);
+
+    /** {@link #lockAnyByGroupForShare}와 같은 확인을 스터디 회차 출석부에서 한다. 회차 출석부는 그룹이 아니라 회차를 가리킨다. */
+    @Query(value = "SELECT r.id FROM study_round sr JOIN attendance_session s ON s.study_round_id = sr.id"
+            + " JOIN attendance_record r ON r.session_id = s.id"
+            + " WHERE sr.group_id = :groupId LIMIT 1 FOR SHARE OF r", nativeQuery = true)
+    List<Long> lockAnyByStudyGroupForShare(@Param("groupId") Long groupId);
 }

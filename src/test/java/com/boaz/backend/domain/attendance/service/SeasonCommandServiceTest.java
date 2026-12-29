@@ -683,15 +683,30 @@ class SeasonCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-014 [예외] 승인 대기 제출의 진행일이 공통 주차 안이어도 그 그룹의 기간 밖이면 SEASON_SCHEDULE_OUT_OF_RANGE")
+        @DisplayName("TC-014 [예외] 방학 스터디 진행일은 학기 스터디 시작 전날까지만 된다. 학기 첫 주는 되고, 진행일이 공통 주차 안이어도 "
+                + "학기 스터디 시작일 이후면 SEASON_SCHEDULE_OUT_OF_RANGE")
         void pendingHeldOnOutOfGroupPeriod() {
             ActivityGroup study = fx.generalStudy(periodOf(SeasonPeriod.Type.VACATION), "방학 스터디");
             MemberEnrollment member = fx.enroll(fx.member("김민수"), em.find(ActivitySeason.class, seasonId));
-            fx.studySubmission(study, weeksOf(seasonId).get(6), 1, LocalDate.of(2026, 9, 2),
+            fx.studySubmission(study, weeksOf(seasonId).get(7), 1, LocalDate.of(2026, 9, 2),
                     AttendanceSubmission.Status.PENDING, member);
+            Map<String, Object> shorten = body("periods", List.of(period("SEMESTER", "2026-08-31", "2026-12-06")));
+            service.update(seasonId, update(shorten));
 
+            assertError(() -> service.update(seasonId, update(body("semester_study_start_on", "2026-09-02"))),
+                    ErrorCode.SEASON_SCHEDULE_OUT_OF_RANGE);
+            service.update(seasonId, update(body("semester_study_start_on", "2026-09-03")));
+        }
+
+        @Test
+        @DisplayName("TC-024 [예외] 스터디 회차의 진행일도 새 기간을 벗어나면 SEASON_SCHEDULE_OUT_OF_RANGE")
+        void studyRoundOutOfRange() {
+            ActivityGroup study = fx.generalStudy(periodOf(SeasonPeriod.Type.SEMESTER), "학기 스터디");
+            fx.studyRound(study, 1, LocalDate.of(2026, 12, 6));
+
+            service.update(seasonId, update(body("periods", List.of(period("SEMESTER", "2026-08-31", "2026-12-06")))));
             assertError(() -> service.update(seasonId,
-                            update(body("periods", List.of(period("SEMESTER", "2026-08-31", "2026-12-06"))))),
+                            update(body("periods", List.of(period("SEMESTER", "2026-08-31", "2026-11-29"))))),
                     ErrorCode.SEASON_SCHEDULE_OUT_OF_RANGE);
         }
 

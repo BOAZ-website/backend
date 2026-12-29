@@ -1,5 +1,7 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.attendance.entity.StudyRound;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
@@ -926,6 +928,25 @@ class GroupCommandServiceTest extends TestcontainersBase {
                         assertThat(((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.GROUP_IN_USE);
                         assertThat(e.getMessage()).isEqualTo("이미 출결이 있어 삭제할 수 없습니다.");
                     });
+        }
+
+        @Test
+        @DisplayName("TC-019 [예외] 스터디 회차 출석부에 공식 출결이 있으면 삭제와 멘멘 부문 변경이 409 GROUP_IN_USE. 회차만 있고 기록이 "
+                + "없으면 삭제할 수 있다")
+        void studyInUse() {
+            ActivityGroup menmen = fx.menmen(schedule.period(SeasonPeriod.Type.VACATION), "멘멘 1조", Track.ANALYSIS);
+            fx.assignLeader(menmen, leader);
+            StudyRound round = fx.studyRound(menmen, 1, LocalDate.of(2026, 7, 9));
+            fx.studyRecord(menmen, round, StudyRow.CHINBA, leader, AttendanceRecord.Status.PRESENT);
+            ActivityGroup empty = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "SQL 스터디");
+            fx.assignLeader(empty, leader);
+            fx.studyRound(empty, 1, LocalDate.of(2026, 7, 9));
+
+            assertError(() -> service.delete(menmen.getId(), 0L), ErrorCode.GROUP_IN_USE);
+            assertError(() -> service.update(menmen.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ENGINEERING))), ErrorCode.GROUP_IN_USE);
+            service.delete(empty.getId(), 0L);
+            assertThat(reload(empty).getDeletedAt()).isNotNull();
         }
 
         @Test

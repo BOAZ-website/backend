@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -26,6 +27,21 @@ public interface AttendanceSubmissionRepository extends JpaRepository<Attendance
 
     /** 스터디 그룹의 회차 제출 전부. */
     List<AttendanceSubmission> findByGroupIdAndRoundNoIsNotNull(Long groupId);
+
+    /** 그룹 제출이 쓴 가장 큰 회차 번호. 없으면 0(ATT-25·32의 계획 회차 하한). */
+    @Query("SELECT COALESCE(MAX(s.roundNo), 0) FROM AttendanceSubmission s WHERE s.groupId = :groupId")
+    int findMaxRoundNo(@Param("groupId") Long groupId);
+
+    /** 휴강 변경(ATT-09)이 회차 순번을 밀 수 있는지 본다. {@code from} 이후 시작한 주차에 멘멘 제출이 있는지. 상태는 보지 않는다. */
+    @Query("""
+            SELECT COUNT(s) > 0 FROM AttendanceSubmission s
+            JOIN SeasonWeek w ON w.id = s.weekId
+            JOIN ActivityGroup g ON g.id = s.groupId
+            WHERE g.activitySeasonId = :seasonId AND g.deletedAt IS NULL
+              AND g.studyKind = com.boaz.backend.domain.attendance.entity.ActivityGroup.StudyKind.MENMEN
+              AND w.startDate >= :from
+            """)
+    boolean existsMenmenFrom(@Param("seasonId") Long seasonId, @Param("from") LocalDate from);
 
     /** HOST 주차 입력 화면(ATT-68)이 팀·주차의 ADV 제출을 찾는다. */
     Optional<AttendanceSubmission> findByGroupIdAndWeekIdAndRoundNoIsNull(Long groupId, Long weekId);

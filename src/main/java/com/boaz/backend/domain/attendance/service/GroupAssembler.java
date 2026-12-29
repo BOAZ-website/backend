@@ -9,11 +9,13 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.repository.ActivitySeasonRepository;
+import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.MemberCount;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.MemberRow;
 import com.boaz.backend.domain.attendance.repository.SeasonPeriodRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
+import com.boaz.backend.domain.attendance.repository.StudyRoundRepository;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Activity;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -44,6 +46,8 @@ class GroupAssembler {
     private final SeasonWeekRepository weekRepository;
     private final GroupMembershipRepository membershipRepository;
     private final AdminGroupLeaderRepository leaderRepository;
+    private final StudyRoundRepository studyRoundRepository;
+    private final AttendanceSubmissionRepository submissionRepository;
 
     /** 한 반기의 그룹들. 그룹 순서를 그대로 지킨다. */
     List<GroupResponse> toSummaries(ActivitySeason season, List<ActivityGroup> groups) {
@@ -67,11 +71,21 @@ class GroupAssembler {
         SeasonContext context = load(season);
         List<GroupDetailResponse.Member> members = membersOf(group);
         SeasonPeriod.Type periodType = context.periodTypeOf(group);
-        Integer minAllowed = periodType == null ? null : ActivityGroup.minPlannedSessions(periodType);
+        Integer minAllowed = periodType == null ? null : minAllowed(periodType, maxUsedRoundNo(group.getId()));
         return new GroupDetailResponse(group.getId(), group.getActivitySeasonId(), group.getName(),
                 group.getGroupType(), group.getStudyKind(), group.getTrack(), group.getSeasonPeriodId(), periodType,
                 group.getPlannedSessions(), context.firstWeekOf(group), members.size(), minAllowed,
                 leadersOf(List.of(group.getId())).get(group.getId()), members, group.getVersion());
+    }
+
+    /** 이미 쓴 가장 큰 회차 번호. 제출은 상태와 관계없이 센다. 없으면 0이다. */
+    int maxUsedRoundNo(Long groupId) {
+        return Math.max(studyRoundRepository.findMaxRoundNo(groupId), submissionRepository.findMaxRoundNo(groupId));
+    }
+
+    /** 계획 회차를 줄일 수 있는 최솟값. */
+    static int minAllowed(SeasonPeriod.Type periodType, int maxUsedRoundNo) {
+        return Math.max(ActivityGroup.minPlannedSessions(periodType), maxUsedRoundNo);
     }
 
     GroupMembershipResponse toMemberships(ActivityGroup group) {
