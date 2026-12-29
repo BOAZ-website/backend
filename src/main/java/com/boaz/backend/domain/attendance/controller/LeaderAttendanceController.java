@@ -4,9 +4,11 @@ import com.boaz.backend.domain.attendance.dto.request.AdvLeaderSubmissionRequest
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderSubmissionResponse;
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderWeekResponse;
 import com.boaz.backend.domain.attendance.dto.response.LeaderGroupResponse;
+import com.boaz.backend.domain.attendance.dto.response.StudyLeaderRoundResponse;
 import com.boaz.backend.domain.attendance.service.AdvLeaderSubmissionService;
 import com.boaz.backend.domain.attendance.service.AdvLeaderWeekQueryService;
 import com.boaz.backend.domain.attendance.service.LeaderGroupQueryService;
+import com.boaz.backend.domain.attendance.service.StudyLeaderRoundQueryService;
 import com.boaz.backend.global.common.ApiResponse;
 import com.boaz.backend.global.security.AdminUserDetails;
 import io.swagger.v3.oas.annotations.Operation;
@@ -47,16 +49,18 @@ public class LeaderAttendanceController {
     static final String LEADER_READ = "hasAnyAuthority('ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ',"
             + "'ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ')";
     static final String ADV_LEADER_READ = "hasAuthority('ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ')";
+    static final String STUDY_LEADER_READ = "hasAuthority('ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ')";
     static final String ADV_LEADER_WRITE = "hasAuthority('ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE')";
 
     private final LeaderGroupQueryService leaderGroupQueryService;
     private final AdvLeaderWeekQueryService advLeaderWeekQueryService;
     private final AdvLeaderSubmissionService advLeaderSubmissionService;
+    private final StudyLeaderRoundQueryService studyLeaderRoundQueryService;
 
     @Operation(summary = "담당 그룹 목록 조회 (ATT-67)",
             description = "요청 계정이 지금 그룹장인 ACTIVE 반기의 그룹. 종류(ADV_TEAM → STUDY) → 이름 순, 없으면 []. ADV 팀은 이번 주 "
-                    + "입력 대상(current_target)을 넣는다. 이번 주가 기간 사이 빈 주면 null이다. 스터디의 current_target과 "
-                    + "suggested_round_no는 아직 null이다.")
+                    + "입력 대상(current_target)을 넣는다. 이번 주가 기간 사이 빈 주면 null이다. 스터디는 다음 추천 "
+                    + "회차(suggested_round_no)와 그 회차의 입력 대상을 넣고, 계획 회차를 모두 썼으면 둘 다 null이다.")
     @PreAuthorize(LEADER_READ)
     @GetMapping("/groups")
     public ResponseEntity<ApiResponse<List<LeaderGroupResponse>>> getGroups(
@@ -80,6 +84,7 @@ public class LeaderAttendanceController {
         return ResponseEntity.ok(ApiResponse.ok(
                 advLeaderWeekQueryService.getWeek(userDetails.getAdmin().getId(), groupId, weekId)));
     }
+
     @Operation(summary = "ADV 주차 출결 제출 (ATT-69)",
             description = "multipart: data(JSON), photo(첫 제출 필수, jpg·jpeg·png·webp), pdf(선택). 재제출 때 파일 파트를 보내면 같은 "
                     + "종류의 현재 파일을 교체하고, 생략하면 유지한다. 첫 제출은 version null, 재제출은 조회한 version. items는 팀 "
@@ -109,5 +114,21 @@ public class LeaderAttendanceController {
     ) {
         return ResponseEntity.ok(ApiResponse.ok(advLeaderSubmissionService.submit(userDetails.getAdmin().getId(),
                 groupId, weekId, request, photos, pdfs)));
+    }
+
+    @Operation(summary = "스터디 회차 입력 화면 조회 (ATT-70)",
+            description = "담당 스터디의 회차 제출, 현재 구성원과 누적 출석 횟수, 현재 증빙(5분 조회 URL). 진행일을 모르는 일반 스터디 회차는 "
+                    + "이번 주를 준다. 제출할 수 없는 회차도 200으로 주고 can_submit=false와 blocked_reason(WEEK_NOT_STARTED, "
+                    + "멘멘은 SEASON_WEEK_VOIDED·ROUND_WEEK_NOT_ASSIGNED도)으로 알린다. 마감됐거나 이미 공식 인정된 회차는 막지 않는다. "
+                    + "담당 스터디가 아니거나 반기가 ACTIVE가 아니면 403, 회차가 계획 회차 밖이면 400 INVALID_INPUT_VALUE.")
+    @PreAuthorize(STUDY_LEADER_READ)
+    @GetMapping("/groups/{groupId}/rounds/{roundNo}/submission")
+    public ResponseEntity<ApiResponse<StudyLeaderRoundResponse>> getStudyRound(
+            @PathVariable Long groupId,
+            @PathVariable Integer roundNo,
+            @AuthenticationPrincipal AdminUserDetails userDetails
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                studyLeaderRoundQueryService.getRound(userDetails.getAdmin().getId(), groupId, roundNo)));
     }
 }

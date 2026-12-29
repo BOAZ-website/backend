@@ -39,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, LeaderGroupQueryService.class, LeaderGroupAccess.class, SeasonQueryService.class,
-        MutableClock.Config.class})
+        StudyBoardLoader.class, AdvRosterPolicy.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("HOST 담당 그룹 목록")
 class LeaderGroupQueryServiceTest extends TestcontainersBase {
@@ -173,7 +173,7 @@ class LeaderGroupQueryServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-006 겸임하면 그룹이 각각 나온다. 종류(ADV 팀 → 스터디) → 이름 순이고, 스터디는 기본 정보만 준다")
+    @DisplayName("TC-006 겸임하면 그룹이 각각 나온다. 종류(ADV 팀 → 스터디) → 이름 순이고, 스터디는 추천 회차와 그 입력 대상을 준다")
     void concurrentGroups() {
         ActivityGroup team2 = fx.advTeam(season, "ADV 0팀", Track.ANALYSIS);
         fx.addMember(team2, fx.enroll(fx.member("최민준"), season));
@@ -191,7 +191,8 @@ class LeaderGroupQueryServiceTest extends TestcontainersBase {
         assertThat(response.get(1).memberCount()).isZero();
         assertThat(response.get(2)).isEqualTo(new LeaderGroupResponse(study.getId(), "SQL 스터디",
                 ActivityGroup.GroupType.STUDY, ActivityGroup.StudyKind.GENERAL, 10, null,
-                new LeaderGroupResponse.Season(season.getId(), "26-2"), SeasonPeriod.Type.VACATION, 1, null, null));
+                new LeaderGroupResponse.Season(season.getId(), "26-2"), SeasonPeriod.Type.VACATION, 1,
+                new LeaderGroupResponse.CurrentTarget(s.week(6).getId(), 6, 3, 1, false, null, true, null), 1));
     }
 
     @Test
@@ -217,5 +218,44 @@ class LeaderGroupQueryServiceTest extends TestcontainersBase {
         fx.changeLeader(current, fx.enroll(fx.member("오세훈"), season));
 
         assertThat(groups()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("TC-010 스터디의 추천 회차는 안 쓴 가장 작은 번호다. 멘멘은 미래 회차면 WEEK_NOT_STARTED로 막고, 계획 회차를 모두 썼으면 "
+            + "current_target과 추천 회차가 null이다. 빈 주의 일반 스터디는 주차만 null이다")
+    void study() {
+        SeasonPeriod vacation = s.periods().get(SeasonPeriod.Type.VACATION);
+        ActivityGroup general = fx.generalStudy(vacation, "SQL 스터디");
+        ActivityGroup menmen = fx.menmen(vacation, "멘멘 1조", Track.ENGINEERING);
+        fx.baseWeekdays(season);
+        for (ActivityGroup study : List.of(general, menmen)) {
+            fx.addMember(study, jihun);
+            fx.assignLeader(study, jihun);
+        }
+        fx.studyRound(general, 1, LocalDate.of(2026, 7, 22));
+        fx.studyRound(menmen, 1, LocalDate.of(2026, 7, 22));
+        fx.studyRound(menmen, 2, LocalDate.of(2026, 7, 29));
+        clock.setToday(LocalDate.of(2026, 7, 30));
+
+        assertThat(study(general)).extracting(LeaderGroupResponse::suggestedRoundNo, LeaderGroupResponse::currentTarget)
+                .containsExactly(2, new LeaderGroupResponse.CurrentTarget(s.week(4).getId(), 4, 2, 2, false, null, true,
+                        null));
+        assertThat(study(menmen)).extracting(LeaderGroupResponse::suggestedRoundNo, LeaderGroupResponse::currentTarget)
+                .containsExactly(3, new LeaderGroupResponse.CurrentTarget(s.week(6).getId(), 6, 3, 3, false, null, false,
+                        "WEEK_NOT_STARTED"));
+
+        clock.setToday(LocalDate.of(2026, 8, 26));
+        assertThat(study(general).currentTarget())
+                .isEqualTo(new LeaderGroupResponse.CurrentTarget(null, null, null, 2, false, null, true, null));
+
+        for (int roundNo = 2; roundNo <= general.getPlannedSessions(); roundNo++) {
+            fx.studyRound(general, roundNo, LocalDate.of(2026, 7, 21).plusDays(roundNo));
+        }
+        assertThat(study(general)).extracting(LeaderGroupResponse::suggestedRoundNo, LeaderGroupResponse::currentTarget)
+                .containsExactly(null, null);
+    }
+
+    private LeaderGroupResponse study(ActivityGroup study) {
+        return groups().stream().filter(group -> group.groupId().equals(study.getId())).findFirst().orElseThrow();
     }
 }

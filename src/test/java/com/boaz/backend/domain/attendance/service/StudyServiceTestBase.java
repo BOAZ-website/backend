@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
@@ -9,10 +10,12 @@ import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.StudyRound;
+import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.util.S3Service;
 import com.boaz.backend.support.MutableClock;
 import com.boaz.backend.support.TestcontainersBase;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -23,11 +26,17 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 
 /**
  * 스터디 출결 서비스 테스트의 공통 반기와 그룹. 실제 MySQL에 저장한다.
@@ -41,7 +50,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, StudyBoardLoader.class, AdvRosterPolicy.class, SeasonQueryService.class,
         StudySheetQueryService.class, StudyRecordCommandService.class, GroupWriteGuard.class, SeasonWriteGuard.class,
-        AttendanceSessionService.class, AttendanceRecordService.class, MutableClock.Config.class})
+        AttendanceSessionService.class, AttendanceRecordService.class, LeaderGroupAccess.class,
+        SubmissionEvidenceStorage.class, StudyLeaderRoundQueryService.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 abstract class StudyServiceTestBase extends TestcontainersBase {
 
@@ -49,12 +59,15 @@ abstract class StudyServiceTestBase extends TestcontainersBase {
     @Autowired SeasonQueryService seasonQueryService;
     @Autowired MutableClock clock;
 
+    @MockitoBean S3Service s3Service;
+
     AttendanceFixtures fx;
     ActivitySeason season;
     AttendanceFixtures.Schedule s;
     ActivityGroup general;
     ActivityGroup menmen;
     MemberEnrollment jihun;
+    Admin jihunAdmin;
     MemberEnrollment seoyeon;
 
     @BeforeEach
@@ -73,13 +86,18 @@ abstract class StudyServiceTestBase extends TestcontainersBase {
         fx.baseWeekdays(season);
         general = fx.generalStudy(s.period(SeasonPeriod.Type.VACATION), "SQL 스터디");
         menmen = fx.menmen(s.period(SeasonPeriod.Type.VACATION), "멘멘 1조", Track.ENGINEERING);
-        jihun = fx.enroll(fx.member("박지훈"), season);
+        Member jihunMember = fx.member("박지훈");
+        jihun = fx.enroll(jihunMember, season);
+        jihunAdmin = fx.admin(jihunMember);
         seoyeon = fx.enroll(fx.member("이서연"), season);
         for (ActivityGroup study : new ActivityGroup[]{general, menmen}) {
             fx.addMember(study, jihun);
             fx.addMember(study, seoyeon);
             fx.assignLeader(study, jihun);
         }
+        when(s3Service.createPresignedGetUrl(anyString(), anyString(), anyString(), any(Duration.class)))
+                .thenAnswer(call -> new S3Service.PresignedUrl("https://s3.example.com/" + call.getArgument(1),
+                        OffsetDateTime.parse("2026-08-01T09:05:00+09:00")));
     }
 
     void flushAndClear() {

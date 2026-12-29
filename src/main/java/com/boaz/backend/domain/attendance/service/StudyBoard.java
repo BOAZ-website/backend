@@ -270,6 +270,14 @@ final class StudyBoard {
                 .map(Round::roundNo).findFirst().orElse(null);
     }
 
+    /** HOST 입력 화면에 보여 줄 주차. 진행일을 모르는 일반 스터디 회차는 이번 주(기간 사이 빈 주면 null)다. */
+    Week inputWeek(Round round) {
+        if (round.week() != null || calendar.isMenmen()) {
+            return round.week();
+        }
+        return calendar.weekOf(calendar.today()).orElse(null);
+    }
+
     /**
      * HOST 제출을 막는 이유. 제출할 수 있으면 null이다. 진행일을 모르는 일반 스터디 회차는 막지 않고 제출할 때 날짜를 본다.
      */
