@@ -1,14 +1,17 @@
 package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.attendance.dto.request.AdvLeaderSubmissionRequest;
+import com.boaz.backend.domain.attendance.dto.request.StudyLeaderSubmissionRequest;
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderSubmissionResponse;
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderWeekResponse;
 import com.boaz.backend.domain.attendance.dto.response.LeaderGroupResponse;
 import com.boaz.backend.domain.attendance.dto.response.StudyLeaderRoundResponse;
+import com.boaz.backend.domain.attendance.dto.response.StudyLeaderSubmissionResponse;
 import com.boaz.backend.domain.attendance.service.AdvLeaderSubmissionService;
 import com.boaz.backend.domain.attendance.service.AdvLeaderWeekQueryService;
 import com.boaz.backend.domain.attendance.service.LeaderGroupQueryService;
 import com.boaz.backend.domain.attendance.service.StudyLeaderRoundQueryService;
+import com.boaz.backend.domain.attendance.service.StudyLeaderSubmissionService;
 import com.boaz.backend.global.common.ApiResponse;
 import com.boaz.backend.global.security.AdminUserDetails;
 import io.swagger.v3.oas.annotations.Operation;
@@ -51,11 +54,13 @@ public class LeaderAttendanceController {
     static final String ADV_LEADER_READ = "hasAuthority('ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ')";
     static final String STUDY_LEADER_READ = "hasAuthority('ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ')";
     static final String ADV_LEADER_WRITE = "hasAuthority('ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE')";
+    static final String STUDY_LEADER_WRITE = "hasAuthority('ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE')";
 
     private final LeaderGroupQueryService leaderGroupQueryService;
     private final AdvLeaderWeekQueryService advLeaderWeekQueryService;
     private final AdvLeaderSubmissionService advLeaderSubmissionService;
     private final StudyLeaderRoundQueryService studyLeaderRoundQueryService;
+    private final StudyLeaderSubmissionService studyLeaderSubmissionService;
 
     @Operation(summary = "담당 그룹 목록 조회 (ATT-67)",
             description = "요청 계정이 지금 그룹장인 ACTIVE 반기의 그룹. 종류(ADV_TEAM → STUDY) → 이름 순, 없으면 []. ADV 팀은 이번 주 "
@@ -130,5 +135,39 @@ public class LeaderAttendanceController {
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
                 studyLeaderRoundQueryService.getRound(userDetails.getAdmin().getId(), groupId, roundNo)));
+    }
+
+    @Operation(summary = "스터디 회차 출결 제출 (ATT-71)",
+            description = "multipart: data(JSON), photo(첫 제출과 승인된 제출의 정정에 필수), pdf(멘멘은 마지막 회차를 빼고 필수). 파일 "
+                    + "형식과 교체 방식, version은 ADV 제출(ATT-69)과 같다. items는 현재 구성원 전원의 출결 행별 항목이다. 마감 뒤 제출은 "
+                    + "막지 않고(지각 제출), 이미 공식 인정된 회차도 다시 낼 수 있다(정정 제출, 승인 전까지 공식 기록은 그대로). 409: "
+                    + "WEEK_NOT_STARTED, SEASON_WEEK_VOIDED(멘멘), MENMEN_WEEKLY_ROUND_EXCEEDED, "
+                    + "STUDY_WEEKLY_ROUND_LIMIT_EXCEEDED, OPTIMISTIC_LOCK_CONFLICT. 400: SUBMISSION_ITEM_NOT_MEMBER, "
+                    + "SUBMISSION_EVIDENCE_REQUIRED, INVALID_FILE_TYPE, FILE_SIZE_EXCEEDED, INVALID_INPUT_VALUE(회차 범위 밖, "
+                    + "진행일 오류, 놓일 주차가 없는 멘멘 회차, 항목 누락·중복, version 누락, 같은 종류 파일 2개), MISSING_PARAMETER(data "
+                    + "없음). 담당 스터디가 아니거나 반기가 ACTIVE가 아니면 403.")
+    @RequestBody(content = @Content(
+            mediaType = MediaType.MULTIPART_FORM_DATA_VALUE,
+            schemaProperties = {
+                    @SchemaProperty(name = "data",
+                            schema = @Schema(implementation = StudyLeaderSubmissionRequest.class)),
+                    @SchemaProperty(name = "photo", schema = @Schema(type = "string", format = "binary")),
+                    @SchemaProperty(name = "pdf", schema = @Schema(type = "string", format = "binary"))
+            },
+            encoding = @Encoding(name = "data", contentType = MediaType.APPLICATION_JSON_VALUE)
+    ))
+    @PreAuthorize(STUDY_LEADER_WRITE)
+    @PutMapping(value = "/groups/{groupId}/rounds/{roundNo}/submission",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<StudyLeaderSubmissionResponse>> submitStudyRound(
+            @PathVariable Long groupId,
+            @PathVariable Integer roundNo,
+            @Valid @RequestPart("data") StudyLeaderSubmissionRequest request,
+            @RequestPart(value = "photo", required = false) List<MultipartFile> photos,
+            @RequestPart(value = "pdf", required = false) List<MultipartFile> pdfs,
+            @AuthenticationPrincipal AdminUserDetails userDetails
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(studyLeaderSubmissionService.submit(userDetails.getAdmin().getId(),
+                groupId, roundNo, request, photos, pdfs)));
     }
 }

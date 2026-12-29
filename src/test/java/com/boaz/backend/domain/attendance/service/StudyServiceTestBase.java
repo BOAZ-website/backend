@@ -51,7 +51,8 @@ import static org.mockito.Mockito.when;
 @Import({JpaConfig.class, StudyBoardLoader.class, AdvRosterPolicy.class, SeasonQueryService.class,
         StudySheetQueryService.class, StudyRecordCommandService.class, GroupWriteGuard.class, SeasonWriteGuard.class,
         AttendanceSessionService.class, AttendanceRecordService.class, LeaderGroupAccess.class,
-        SubmissionEvidenceStorage.class, StudyLeaderRoundQueryService.class, MutableClock.Config.class})
+        SubmissionEvidenceStorage.class, StudyLeaderRoundQueryService.class, LeaderGroupWriteGuard.class,
+        StudyLeaderSubmissionService.class, StudyLeaderSubmissionWriter.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 abstract class StudyServiceTestBase extends TestcontainersBase {
 

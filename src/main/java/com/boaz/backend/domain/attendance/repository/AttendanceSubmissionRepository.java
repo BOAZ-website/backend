@@ -58,6 +58,11 @@ public interface AttendanceSubmissionRepository extends JpaRepository<Attendance
         return findBySubmissionKeyForUpdate("ADV:" + groupId + ":" + weekId);
     }
 
+    /** HOST 제출(ATT-71)이 스터디 회차의 제출을 배타 잠금한다. */
+    default Optional<AttendanceSubmission> findStudyForUpdate(Long groupId, int roundNo) {
+        return findBySubmissionKeyForUpdate("STUDY:" + groupId + ":" + roundNo);
+    }
+
     /**
      * 제출 승인(ATT-46)이 잠그기 전에 제출의 그룹과 그룹 종류를 찾는다. 엔티티를 읽지 않아, 잠근 뒤 다시 읽을 때 영속성
      * 컨텍스트에 남은 옛 값을 받지 않는다.
@@ -87,6 +92,16 @@ public interface AttendanceSubmissionRepository extends JpaRepository<Attendance
     @Modifying(flushAutomatically = true)
     @Query("UPDATE AttendanceSubmission s SET s.submittedAt = :now, s.version = s.version + 1 WHERE s.id = :id")
     int resubmit(@Param("id") Long id, @Param("now") LocalDateTime now);
+
+    /** HOST 스터디 재제출(ATT-71). 승인된 제출이어도 승인 대기로 되돌리고 진행일의 주차로 바꾼다. 부르는 조건은 {@link #resubmit}과 같다. */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            UPDATE AttendanceSubmission s
+            SET s.status = com.boaz.backend.domain.attendance.entity.AttendanceSubmission.Status.PENDING,
+                s.weekId = :weekId, s.submittedAt = :now, s.version = s.version + 1
+            WHERE s.id = :id
+            """)
+    int resubmitStudy(@Param("id") Long id, @Param("weekId") Long weekId, @Param("now") LocalDateTime now);
 
     /** 직접 입력(ATT-42)이 그룹을 배타 잠금한 뒤 같은 팀·주차의 ADV 제출이 승인 대기인지 본다. */
     boolean existsByGroupIdAndWeekIdAndRoundNoIsNullAndStatus(Long groupId, Long weekId,

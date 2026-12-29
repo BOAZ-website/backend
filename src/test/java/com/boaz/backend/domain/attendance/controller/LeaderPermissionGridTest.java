@@ -5,6 +5,7 @@ import com.boaz.backend.domain.attendance.service.AdvLeaderSubmissionService;
 import com.boaz.backend.domain.attendance.service.AdvLeaderWeekQueryService;
 import com.boaz.backend.domain.attendance.service.LeaderGroupQueryService;
 import com.boaz.backend.domain.attendance.service.StudyLeaderRoundQueryService;
+import com.boaz.backend.domain.attendance.service.StudyLeaderSubmissionService;
 import com.boaz.backend.global.config.JacksonConfig;
 import com.boaz.backend.global.security.authz.Permission;
 import com.boaz.backend.support.AuthFixtures;
@@ -61,6 +62,7 @@ class LeaderPermissionGridTest {
     @MockitoBean AdvLeaderWeekQueryService advLeaderWeekQueryService;
     @MockitoBean AdvLeaderSubmissionService advLeaderSubmissionService;
     @MockitoBean StudyLeaderRoundQueryService studyLeaderRoundQueryService;
+    @MockitoBean StudyLeaderSubmissionService studyLeaderSubmissionService;
 
     private record Endpoint(String label, Supplier<MockHttpServletRequestBuilder> request) {
 
@@ -80,7 +82,11 @@ class LeaderPermissionGridTest {
                             .file(new MockMultipartFile("data", "", MediaType.APPLICATION_JSON_VALUE,
                                     "{\"version\": null, \"items\": []}".getBytes()))),
             new Endpoint("ATT-70 GET /leader/groups/{id}/rounds/{no}/submission",
-                    () -> get(BASE + "/groups/22/rounds/2/submission"))
+                    () -> get(BASE + "/groups/22/rounds/2/submission")),
+            new Endpoint("ATT-71 PUT /leader/groups/{id}/rounds/{no}/submission",
+                    () -> multipart(HttpMethod.PUT, BASE + "/groups/22/rounds/2/submission")
+                            .file(new MockMultipartFile("data", "", MediaType.APPLICATION_JSON_VALUE,
+                                    "{\"version\": null, \"items\": []}".getBytes())))
     );
 
     /** 2xx면 "통과", 403이면 "거부", 그 밖이면 상태 코드. */
@@ -92,7 +98,7 @@ class LeaderPermissionGridTest {
 
     private void verifyNoServiceCalls() {
         verifyNoInteractions(leaderGroupQueryService, advLeaderWeekQueryService, advLeaderSubmissionService,
-                studyLeaderRoundQueryService);
+                studyLeaderRoundQueryService, studyLeaderSubmissionService);
     }
 
     private static UsernamePasswordAuthenticationToken host(Set<Permission> permissions) {
@@ -120,13 +126,14 @@ class LeaderPermissionGridTest {
 
     @Test
     @DisplayName("TC-002 권한 하나만 가진 계정: ADV 담당 그룹 조회는 ATT-67·68, 스터디 담당 그룹 조회는 ATT-67·70, ADV 담당 그룹 쓰기는 "
-            + "ATT-69만 통과한다. 스터디 담당 그룹 쓰기와 운영진 출결 권한으로는 모두 못 한다")
+            + "ATT-69만, 스터디 담당 그룹 쓰기는 ATT-71만 통과한다. 운영진 출결 권한으로는 모두 못 한다")
     void singlePermission() throws Exception {
         Map<String, List<String>> passes = Map.of(
                 "ATT-67", List.of("ADV_READ", "STUDY_READ"),
                 "ATT-68", List.of("ADV_READ"),
                 "ATT-69", List.of("ADV_WRITE"),
-                "ATT-70", List.of("STUDY_READ"));
+                "ATT-70", List.of("STUDY_READ"),
+                "ATT-71", List.of("STUDY_WRITE"));
         Map<String, Set<Permission>> subjects = Map.of(
                 "ADV_READ", Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ),
                 "STUDY_READ", Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ),

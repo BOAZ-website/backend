@@ -4,14 +4,12 @@ import com.boaz.backend.domain.attendance.dto.request.AdvLeaderSubmissionRequest
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderSubmissionResponse;
 import com.boaz.backend.domain.attendance.entity.SubmissionEvidence;
 import com.boaz.backend.domain.attendance.service.EvidenceFilePolicy.EvidenceFile;
-import com.boaz.backend.domain.attendance.service.SubmissionEvidenceStorage.UploadedEvidence;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -43,17 +41,9 @@ public class AdvLeaderSubmissionService {
         Optional<EvidenceFile> photo = EvidenceFilePolicy.single(photos, SubmissionEvidence.EvidenceType.PHOTO);
         Optional<EvidenceFile> pdf = EvidenceFilePolicy.single(pdfs, SubmissionEvidence.EvidenceType.PDF);
         writer.precheck(adminId, groupId, weekId, request, photo.isPresent());
-
-        List<UploadedEvidence> uploaded = new ArrayList<>();
-        try {
-            for (EvidenceFile file : Stream.concat(photo.stream(), pdf.stream()).toList()) {
-                uploaded.add(evidenceStorage.uploadAdv(groupId, weekId, file));
-            }
-            return writer.save(adminId, groupId, weekId, request, uploaded);
-        } catch (RuntimeException e) {
-            evidenceStorage.deleteQuietly(uploaded);
-            throw e;
-        }
+        return evidenceStorage.uploadAndSave("adv/" + groupId + "/" + weekId,
+                Stream.concat(photo.stream(), pdf.stream()).toList(),
+                uploaded -> writer.save(adminId, groupId, weekId, request, uploaded));
     }
 
     /** 요청만으로 보는 400 {@code INVALID_INPUT_VALUE}: {@code version} 필드 누락, 같은 등록 중복, HOST가 고를 수 없는 상태. */

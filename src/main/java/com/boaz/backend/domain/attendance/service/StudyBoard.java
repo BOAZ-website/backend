@@ -291,7 +291,6 @@ final class StudyBoard {
         return round.week() != null && calendar.isNotStarted(round.week()) ? ErrorCode.WEEK_NOT_STARTED.getCode() : null;
     }
 
-
     /** 멘멘은 마지막 회차가 아니면 PDF가 필요하다. */
     boolean isPdfRequired(int roundNo) {
         return calendar.isMenmen() && roundNo != rounds.size();
