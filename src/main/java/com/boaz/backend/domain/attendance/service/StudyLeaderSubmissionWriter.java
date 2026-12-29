@@ -89,6 +89,8 @@ class StudyLeaderSubmissionWriter {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     StudyLeaderSubmissionResponse save(Long adminId, Long groupId, int roundNo, StudyLeaderSubmissionRequest request,
                                        List<UploadedEvidence> uploaded) {
+        // open-in-view라 사전 검사 때 읽은 엔티티가 남아 있다. 비워야 파일을 올리는 사이 끝난 승인·재제출·반기 종료를 본다.
+        entityManager.clear();
         GroupWriteGuard.LockedGroup locked =
                 leaderGroupWriteGuard.lock(adminId, groupId, ActivityGroup.GroupType.STUDY);
         Optional<AttendanceSubmission> existing = submissionRepository.findStudyForUpdate(groupId, roundNo);

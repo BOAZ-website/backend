@@ -50,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.endsWith;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -67,7 +68,8 @@ import static org.mockito.Mockito.when;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, AdvLeaderSubmissionService.class, AdvLeaderSubmissionWriter.class, LeaderGroupAccess.class,
-        LeaderGroupWriteGuard.class, GroupWriteGuard.class, SeasonWriteGuard.class, SeasonQueryService.class, AdvRosterPolicy.class,
+        LeaderGroupWriteGuard.class, GroupWriteGuard.class, SeasonWriteGuard.class,
+        SeasonQueryService.class, AdvRosterPolicy.class,
         SubmissionEvidenceStorage.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("HOST ADV 주차 출결 제출")
@@ -404,7 +406,7 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-012 [예외] 두 번째 파일 업로드가 실패하면 500 S3_UPLOAD_FAILED이고, 먼저 올린 파일을 지우고 아무것도 저장하지 않는다")
+    @DisplayName("TC-012 [예외] 두 번째 파일 업로드가 실패하면 500 S3_UPLOAD_FAILED이고, 두 파일을 모두 지우고 아무것도 저장하지 않는다")
     void uploadFailure() {
         doThrow(new CustomException(ErrorCode.S3_UPLOAD_FAILED))
                 .when(s3Service).uploadFile(eq(BUCKET), anyString(), any(), eq("application/pdf"));
@@ -415,6 +417,7 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
         ArgumentCaptor<String> photoKey = ArgumentCaptor.forClass(String.class);
         verify(s3Service).uploadFile(eq(BUCKET), photoKey.capture(), any(), eq("image/png"));
         verify(s3Service).deleteFile(BUCKET, photoKey.getValue());
+        verify(s3Service).deleteFile(eq(BUCKET), endsWith(".pdf"));
         assertThat(em.getEntityManager().createQuery("SELECT COUNT(s) FROM AttendanceSubmission s", Long.class)
                 .getSingleResult()).isZero();
     }

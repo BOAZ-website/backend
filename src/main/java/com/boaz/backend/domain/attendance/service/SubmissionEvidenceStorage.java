@@ -49,19 +49,18 @@ class SubmissionEvidenceStorage {
         List<UploadedEvidence> uploaded = new ArrayList<>();
         try {
             for (EvidenceFilePolicy.EvidenceFile file : files) {
-                uploaded.add(upload(keyPrefix, file));
+                UploadedEvidence evidence = new UploadedEvidence(file.type(),
+                        keyPrefix + "/" + UUID.randomUUID() + "." + file.extension(), file.contentType(),
+                        file.file().getSize());
+                // S3가 저장한 뒤 응답만 잃어도 실패로 보인다. 그 파일도 지우도록 올리기 전에 넣는다.
+                uploaded.add(evidence);
+                s3Service.uploadFile(attendanceBucket, evidence.s3Key(), file.file(), evidence.contentType());
             }
             return save.apply(uploaded);
         } catch (RuntimeException e) {
             deleteQuietly(uploaded);
             throw e;
         }
-    }
-
-    private UploadedEvidence upload(String keyPrefix, EvidenceFilePolicy.EvidenceFile file) {
-        String key = keyPrefix + "/" + UUID.randomUUID() + "." + file.extension();
-        s3Service.uploadFile(attendanceBucket, key, file.file(), file.contentType());
-        return new UploadedEvidence(file.type(), key, file.contentType(), file.file().getSize());
     }
 
     /**
