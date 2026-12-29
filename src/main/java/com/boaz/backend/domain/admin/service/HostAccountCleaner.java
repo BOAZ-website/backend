@@ -56,8 +56,12 @@ public class HostAccountCleaner {
      * 계정이어도 지운다(ATT-11 2026-11-15 결정, #285 오너 결정 2026-12-29). 다음 반기 그룹장은 그 반기가 ACTIVE가 된 뒤 HOST
      * 계정 발급(ATT-81)으로 새 계정을 받는다. 계정 행은 id 오름차순으로 하나씩 잠근다.
      *
-     * <p>호출하는 쪽은 반기 행을 배타 잠금하고 ARCHIVED로 바꾼 뒤 같은 트랜잭션에서 부른다. HOST 계정 발급은 ACTIVE 반기에만
-     * 되므로 정리하는 동안 새 HOST 계정이 생기지 않는다.
+     * <p>호출하는 쪽은 반기 행을 배타 잠금하고 ARCHIVED로 바꾼 뒤 같은 트랜잭션에서 부른다. HOST 계정 발급(ATT-81)은 ACTIVE
+     * 반기를 공유 잠금한 뒤에만 되므로, 반기를 배타 잠금한 뒤에는 새 HOST 계정이 생기지 않는다.
+     *
+     * <p><b>호출 조건.</b> 지울 계정은 일반 읽기로 고른다. 그래서 반기 종료 트랜잭션은 READ COMMITTED이거나, 반기
+     * {@code FOR UPDATE}가 그 트랜잭션의 첫 읽기여야 한다. REPEATABLE READ에서 반기를 잠그기 전에 다른 읽기를 하면 그 시점
+     * 스냅숏이 고정되어, 잠금을 기다리는 사이 커밋된 HOST 계정 발급을 보지 못하고 그 계정을 남긴다.
      *
      * @param seasonId 종료한 반기. ARCHIVED가 아니면 호출 순서가 틀린 것이라 {@link IllegalStateException}
      * @return 지운 계정 수(ATT-11 {@code removed_host_account_count})
