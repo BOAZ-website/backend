@@ -94,6 +94,20 @@ public interface SubmissionItemRepository extends JpaRepository<SubmissionItem, 
     List<HeldDate> findHeldDates(@Param("seasonId") Long seasonId,
                                  @Param("status") AttendanceSubmission.Status status);
 
+    /** 그룹 스터디 제출마다 항목에 적힌 진행일. 진행일이 없는 멘멘 제출은 나오지 않는다. */
+    @Query("""
+            SELECT DISTINCT i.submissionId AS submissionId, i.heldOn AS heldOn
+            FROM SubmissionItem i JOIN AttendanceSubmission s ON s.id = i.submissionId
+            WHERE s.groupId = :groupId AND i.heldOn IS NOT NULL
+            """)
+    List<SubmissionHeldDate> findStudyHeldDates(@Param("groupId") Long groupId);
+
+    interface SubmissionHeldDate {
+        Long getSubmissionId();
+
+        LocalDate getHeldOn();
+    }
+
     interface HeldDate {
         LocalDate getHeldOn();
 

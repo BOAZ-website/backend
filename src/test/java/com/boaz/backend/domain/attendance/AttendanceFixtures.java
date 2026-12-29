@@ -11,6 +11,7 @@ import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.ScoreRule;
 import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
+import com.boaz.backend.domain.attendance.entity.SeasonBaseWeekday;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.entity.StudyRound;
@@ -278,6 +279,14 @@ public class AttendanceFixtures {
                 .enrollmentId(member.getId()).status(AttendanceRecord.Status.PRESENT)
                 .build());
         return submission;
+    }
+
+    /** 반기의 부문별 BASE 활동 요일: 시각화 월, 엔지니어링 수, 분석 목. */
+    public void baseWeekdays(ActivitySeason season) {
+        Map.of(Track.VISUALIZATION, DayOfWeek.MONDAY, Track.ENGINEERING, DayOfWeek.WEDNESDAY,
+                Track.ANALYSIS, DayOfWeek.THURSDAY).forEach((track, day) -> em.persist(SeasonBaseWeekday.builder()
+                .activitySeasonId(season.getId()).track(track).dayOfWeek(day).build()));
+        em.flush();
     }
 
     /** 스터디 회차 행. */

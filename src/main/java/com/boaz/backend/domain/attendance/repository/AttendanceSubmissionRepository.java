@@ -24,6 +24,9 @@ public interface AttendanceSubmissionRepository extends JpaRepository<Attendance
     List<AttendanceSubmission> findByGroupIdInAndWeekIdInAndRoundNoIsNull(Collection<Long> groupIds,
                                                                           Collection<Long> weekIds);
 
+    /** 스터디 그룹의 회차 제출 전부. */
+    List<AttendanceSubmission> findByGroupIdAndRoundNoIsNotNull(Long groupId);
+
     /** HOST 주차 입력 화면(ATT-68)이 팀·주차의 ADV 제출을 찾는다. */
     Optional<AttendanceSubmission> findByGroupIdAndWeekIdAndRoundNoIsNull(Long groupId, Long weekId);
 
