@@ -40,7 +40,17 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/** member를 먼저 잠그고 admin은 그다음에 읽는다(출결관리 설계요약 v0.8 5장의 전역 잠금 순서). */
+/**
+ * member를 먼저 잠그고 admin은 그다음에 읽는다(출결관리 설계요약 v0.8 5장의 전역 잠금 순서, {@code SeasonWriteGuard}
+ * 참고). 회원 수정은 대상 member → 같은 기수·부문·이름의 member(id 오름차순) → 현재 그룹장 조회(잠금 없음) → admin
+ * 순서다. 그룹장 조회를 잠금 없이 해도 되는 것은 member 잠금 뒤의 첫 일반 읽기이기 때문이므로, member 잠금 앞에 일반
+ * 읽기를 두지 않는다.
+ *
+ * <p>대상의 기수·부문·이름은 대상을 잠근 뒤에야 알 수 있어서 대상을 동명이인보다 먼저 잠근다. 대상보다 id가 작은
+ * 동명이인이 있으면 같은 이름 그룹을 잠그는 다른 요청(회원 등록, 반기 명단 추가 등)과 교착될 수 있다. InnoDB가 한쪽을
+ * 되돌리고 진 요청은 409 {@code CONCURRENT_REQUEST_CONFLICT}로 전체 롤백된다. 대상을 미리 일반 읽기로 읽으면 위 전제가
+ * 깨지므로 이 순서를 유지한다.
+ */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -170,21 +180,31 @@ public class MemberService {
         if (identityChanged && before == Status.ACTIVE) {
             throw new CustomException(ErrorCode.MEMBER_IDENTITY_LOCKED);
         }
+        // 잠금 순서: member → 현재 그룹장 조회(잠금 없음) → admin. member를 admin보다 먼저 잠근다(클래스 설명 참고).
+        List<Member> sameIdentityOthers = List.of();
+        if (identityChanged || birthDateChanged) {
+            // 대상은 위에서 이미 잠갔다. 같은 기수·부문·이름의 member를 id 오름차순으로 admin보다 먼저 잠근다.
+            sameIdentityOthers = memberRepository.findSameIdentityForUpdate(term, track, name).stream()
+                    .filter(m -> !m.getId().equals(memberId))
+                    .toList();
+        }
+        if (statusChanged && (after == Status.WITHDRAWN || after == Status.EXPELLED)
+                && attendanceRelations.isCurrentGroupLeader(memberId)) {
+            // member 잠금 뒤 첫 일반 읽기다. 그룹장을 지정하는 쪽도 member를 먼저 잠그므로 동시에 커밋된 지정을 놓치지 않는다.
+            throw new CustomException(ErrorCode.MEMBER_IS_GROUP_LEADER);
+        }
         Admin liveAdmin = null;
         if (statusChanged || identityChanged) {
-            // 인적사항을 복사하는 동안 계정 삭제(ADMIN-05)가 끼어들어 deleted_at이 되돌아가지 않게 잠근다(member → admin 순서).
+            // 인적사항을 복사하는 동안 계정 삭제(ADMIN-05)가 끼어들어 deleted_at이 되돌아가지 않게 잠근다.
             liveAdmin = adminRepository.findLiveByMemberIdForUpdate(memberId).orElse(null);
         }
         if (statusChanged) {
-            checkStatusChange(member, after, liveAdmin);
+            checkAccountRestriction(after, liveAdmin);
         }
 
         String nameSuffix = member.getNameSuffix();
         if (identityChanged || birthDateChanged) {
-            List<Member> others = memberRepository.findSameIdentityForUpdate(term, track, name).stream()
-                    .filter(m -> !m.getId().equals(memberId))
-                    .toList();
-            nameSuffix = resolveNameSuffix(member.getNameSuffix(), birthDate, birthDateChanged, others);
+            nameSuffix = resolveNameSuffix(member.getNameSuffix(), birthDate, birthDateChanged, sameIdentityOthers);
         }
 
         member.correctIdentity(name, term, track);
@@ -215,7 +235,8 @@ public class MemberService {
         }
     }
 
-    private void checkStatusChange(Member member, Status after, Admin liveAdmin) {
+    /** 상태 변경 제한 중 계정 조건. 현재 그룹장 조건은 admin을 잠그기 전에 {@link #updateMember}에서 먼저 본다. */
+    private void checkAccountRestriction(Status after, Admin liveAdmin) {
         switch (after) {
             case COMPLETED, NOT_COMPLETED -> {
                 if (liveAdmin != null && liveAdmin.isOperator()) {
@@ -223,9 +244,6 @@ public class MemberService {
                 }
             }
             case WITHDRAWN, EXPELLED -> {
-                if (attendanceRelations.isCurrentGroupLeader(member.getId())) {
-                    throw new CustomException(ErrorCode.MEMBER_IS_GROUP_LEADER);
-                }
                 if (liveAdmin != null) {
                     throw new CustomException(ErrorCode.MEMBER_HAS_ACTIVE_ADMIN);
                 }

@@ -5,8 +5,11 @@ name: Docs Sync Reminder
 # 차단하지 않으며(소프트 알림), 코드를 체크아웃하지 않고 GitHub API 로 바뀐 파일 목록만 읽습니다.
 # 코멘트는 PR 당 하나만 유지합니다. 새 커밋으로 대상 파일이 바뀌면 기존 코멘트를 고치고, 대상 파일이 없어지면 지웁니다.
 
+# GitHub 가 2026-12-02 부터 공개 저장소의 pull_request_target 을 기본으로 막아 pull_request 를 씁니다(#325).
+# pull_request 는 fork PR 에 쓰기 권한을 주지 않아 코멘트를 달 수 없으므로, fork PR 은 건너뜁니다.
+
 on:
-  pull_request_target:
+  pull_request:
     # edited: base 를 main 에서 dev 로 바꾼 PR 도 추가 커밋 없이 알림을 받도록
     types: [opened, reopened, synchronize, edited]
     branches: [dev]
@@ -22,10 +25,11 @@ permissions:
 
 jobs:
   remind:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Comment when API or schema files change
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |

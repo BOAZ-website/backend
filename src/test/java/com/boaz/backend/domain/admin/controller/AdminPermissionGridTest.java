@@ -8,6 +8,7 @@ import com.boaz.backend.domain.admin.dto.response.AdminPermissionResponse;
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.service.AdminPermissionService;
 import com.boaz.backend.domain.admin.service.AdminService;
+import com.boaz.backend.domain.admin.service.HostAccountService;
 import com.boaz.backend.global.config.JacksonConfig;
 import com.boaz.backend.support.AuthFixtures;
 import com.boaz.backend.support.PermissionTestSecurityConfig;
@@ -59,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @ActiveProfiles("test")
 @WebMvcTest(
-    value = {AdminController.class, AdminPermissionController.class},
+    value = {AdminController.class, AdminPermissionController.class, HostAccountController.class},
     excludeAutoConfiguration = {SecurityAutoConfiguration.class, SecurityFilterAutoConfiguration.class}
 )
 @Import({PermissionTestSecurityConfig.class, JacksonConfig.class})
@@ -69,6 +70,7 @@ class AdminPermissionGridTest {
 
     @MockitoBean AdminService adminService;
     @MockitoBean AdminPermissionService adminPermissionService;
+    @MockitoBean HostAccountService hostAccountService;
 
     private static final Long SELF_ID = 1L;
 
@@ -129,19 +131,22 @@ class AdminPermissionGridTest {
             new Endpoint("GET /permissions/defaults", () -> get("/api/v1/admin/permissions/defaults")),
             new Endpoint("GET /accounts/{id}/permissions", () -> get("/api/v1/admin/accounts/2/permissions")),
             new Endpoint("PUT /accounts/{id}/permissions", () -> put("/api/v1/admin/accounts/2/permissions")
-                    .contentType(MediaType.APPLICATION_JSON).content(PERMISSION_BODY))
+                    .contentType(MediaType.APPLICATION_JSON).content(PERMISSION_BODY)),
+            new Endpoint("GET /host-accounts", () -> get("/api/v1/admin/host-accounts")),
+            new Endpoint("GET /host-accounts/groups", () -> get("/api/v1/admin/host-accounts/groups")
+                    .param("group_type", "STUDY"))
     );
 
     /**
      * 명세서 권한 표 전사. O = 2층 통과, X = 403.
      *
      * <pre>
-     *                        POST  GET   GET   GET   PATCH  DEL   PATCH  GET    GET    GET     PUT
-     *                        /acc  /acc  /me   /{id} /{id}  /{id} /pw    /teams /dflt  /perm   /perm
+     *                        POST  GET   GET   GET   PATCH  DEL   PATCH  GET    GET    GET     PUT    GET    GET
+     *                        /acc  /acc  /me   /{id} /{id}  /{id} /pw    /teams /dflt  /perm   /perm  /host  /host/grp
      * 계정 생성/삭제(CD)       ●                             ●
      * 계정 목록 조회(R)              ●           ●                                               (ADMIN-03은 셋 중 하나)
      * 본인 계정 조회(R)                          ●
-     * HOST 계정 조회(R)                          ●
+     * HOST 계정 조회(R)                          ●                                                      ●      ●
      * 타 계정 수정(U)                                    ●            ●
      * 본인 계정 수정(U)                                               ●
      * HOST 계정 발급(CUD)                                             ●
@@ -153,15 +158,15 @@ class AdminPermissionGridTest {
      * 그래서 권한 0인 주체도 O다.
      */
     private static final String[] GRID = {
-            //                      POST  GET  /me  {id} PTCH  DEL   pw  teams dflt perm  PUT
-            "(MASTER,서비스운영팀)      O     O    O    O    O    O    O    O    O    O    O",
-            "(SUPER,대표진)            X     O    O    O    X    X    O    O    O    O    X",
-            "(SUPER,차기대표진)         X     O    O    O    X    X    O    O    O    O    X",
-            "(TEAM,서비스운영팀)        X     O    O    O    X    X    O    O    O    O    X",
-            "(TEAM,운영지원팀)          X     X    O    O    X    X    O    O    O    O    X",
-            "(TEAM,기획팀)폴백          X     X    O    O    X    X    O    O    O    X    X",
-            "(HOST,그룹리더)           X     X    O    X    X    X    O    O    O    X    X",
-            "(SUPER,그룹리더)권한0      X     X    O    X    X    X    X    O    O    X    X",
+            //                      POST  GET  /me  {id} PTCH  DEL   pw  teams dflt perm  PUT  host grp
+            "(MASTER,서비스운영팀)      O     O    O    O    O    O    O    O    O    O    O    O    O",
+            "(SUPER,대표진)            X     O    O    O    X    X    O    O    O    O    X    O    O",
+            "(SUPER,차기대표진)         X     O    O    O    X    X    O    O    O    O    X    O    O",
+            "(TEAM,서비스운영팀)        X     O    O    O    X    X    O    O    O    O    X    X    X",
+            "(TEAM,운영지원팀)          X     X    O    O    X    X    O    O    O    O    X    O    O",
+            "(TEAM,기획팀)폴백          X     X    O    O    X    X    O    O    O    X    X    X    X",
+            "(HOST,그룹리더)           X     X    O    X    X    X    O    O    O    X    X    X    X",
+            "(SUPER,그룹리더)권한0      X     X    O    X    X    X    X    O    O    X    X    X    X",
     };
 
     static Stream<Arguments> grid() {
@@ -211,7 +216,7 @@ class AdminPermissionGridTest {
             result.andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
             // 2층에서 끊겼는지 확인한다. 서비스가 불렸다면 판정이 3층으로 새어나간 것이다.
-            verifyNoInteractions(adminService, adminPermissionService);
+            verifyNoInteractions(adminService, adminPermissionService, hostAccountService);
         }
     }
 }

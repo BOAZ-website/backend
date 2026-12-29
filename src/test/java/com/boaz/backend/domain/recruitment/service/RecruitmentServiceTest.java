@@ -532,7 +532,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-001 신규 지원서 제출 → SUBMITTED 생성, 201")
         void newSubmit() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -554,7 +554,7 @@ class RecruitmentServiceTest {
         @DisplayName("TC-002 DRAFT 존재 시 제출 → SUBMITTED 전환 (새 레코드 생성 안 함)")
         void draftToSubmitted() {
             Applicant draft = createDraftApplicant(activeRecruitment, user);
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -572,7 +572,7 @@ class RecruitmentServiceTest {
         @DisplayName("TC-003 이미 SUBMITTED → ALREADY_SUBMITTED")
         void alreadySubmitted() {
             Applicant submitted = createSubmittedApplicant(activeRecruitment, user);
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(submitted));
 
@@ -588,7 +588,7 @@ class RecruitmentServiceTest {
         @DisplayName("TC-004 모집 기간 외 → RECRUITMENT_CLOSED")
         void closed() {
             Recruitment expired = createExpiredRecruitment();
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(expired));
 
             ApplicationRequest req = buildApplicationRequest(List.of(buildTextAnswer(1L, "답변")));
@@ -602,7 +602,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-005 이메일 형식 오류 → INVALID_EMAIL_FORMAT")
         void invalidEmail() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
 
@@ -618,7 +618,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-006 전화번호 형식 오류(하이픈 포함) → INVALID_PHONE_FORMAT")
         void invalidPhoneHyphen() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
 
@@ -634,7 +634,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-007 전화번호 형식 오류(9자리 이하) → INVALID_PHONE_FORMAT")
         void invalidPhoneTooShort() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
 
@@ -650,7 +650,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-008 생년월일 형식 오류 → INVALID_BIRTH_DATE_FORMAT")
         void invalidBirthDate() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
 
@@ -666,7 +666,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-009 필수 질문 답변 누락 → ANSWER_REQUIRED")
         void missingRequired() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             ApplicationQuestion q2 = createTextQuestion(2L, activeRecruitment, ApplicationQuestion.Category.COMMON, 2, true);
@@ -685,7 +685,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-010 유효하지 않은 questionId → INVALID_INPUT_VALUE")
         void invalidQuestionId() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -704,7 +704,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-011 중복 questionId → INVALID_INPUT_VALUE")
         void duplicateQuestionId() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -725,7 +725,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion optional = createTextQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, false);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -745,7 +745,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-013 필수 질문에 answer=null → ANSWER_REQUIRED (questionId는 존재하나 answer 필드 자체가 null)")
         void nullAnswerOnRequiredQuestion() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -766,7 +766,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion optional = createTextQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, false);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -787,7 +787,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion tableQ = createTableQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, false);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -809,7 +809,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion tableQ = createTableQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, false);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -832,7 +832,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, true);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -858,7 +858,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, true);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -882,7 +882,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, true);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -905,7 +905,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, false);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -928,7 +928,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, false);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -951,7 +951,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, true);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -987,7 +987,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, activeRecruitment,
                     ApplicationQuestion.Category.COMMON, 2, true);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -1006,7 +1006,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-024 track=ALL → INVALID_TRACK_SELECTION")
         void submitWithTrackAll() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(activeRecruitment));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
 
@@ -1134,7 +1134,7 @@ class RecruitmentServiceTest {
         @Test
         @DisplayName("TC-001 기존 지원서 없음 → DRAFT 신규 생성")
         void createNew() {
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicantRepository.save(any())).thenAnswer(inv -> {
@@ -1157,7 +1157,7 @@ class RecruitmentServiceTest {
         @DisplayName("TC-002 기존 DRAFT 존재 → 부분 업데이트 (null 필드 유지)")
         void updateDraft() {
             Applicant draft = createDraftApplicant(active, user);
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
 
@@ -1174,7 +1174,7 @@ class RecruitmentServiceTest {
         @DisplayName("TC-003 answers=null → 기존 answers 변경 없음")
         void answersNull() {
             Applicant draft = createDraftApplicant(active, user);
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
 
@@ -1190,7 +1190,7 @@ class RecruitmentServiceTest {
         @DisplayName("TC-004 answers=[] → 기존 answers 전부 삭제")
         void answersEmpty() {
             Applicant draft = createDraftApplicant(active, user);
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
 
@@ -1209,7 +1209,7 @@ class RecruitmentServiceTest {
             Applicant draft = createDraftApplicant(active, user);
             ApplicationQuestion q1 = createTextQuestion(1L, active, ApplicationQuestion.Category.COMMON, 1, true);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
             when(applicationQuestionRepository.findByRecruitmentIdOrderByOrderNumAsc(1L))
@@ -1231,7 +1231,7 @@ class RecruitmentServiceTest {
             Applicant draft = createDraftApplicant(active, user);
             ApplicationQuestion q1 = createTextQuestion(1L, active, ApplicationQuestion.Category.COMMON, 1, true);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
             when(applicationQuestionRepository.findByRecruitmentIdOrderByOrderNumAsc(1L))
@@ -1252,7 +1252,7 @@ class RecruitmentServiceTest {
         @DisplayName("TC-007 이미 SUBMITTED → APPLICATION_ALREADY_SUBMITTED")
         void alreadySubmitted() {
             Applicant submitted = createSubmittedApplicant(active, user);
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(submitted));
 
@@ -1268,7 +1268,7 @@ class RecruitmentServiceTest {
         @DisplayName("TC-008 모집 기간 외 → RECRUITMENT_CLOSED")
         void closed() {
             Recruitment expired = createExpiredRecruitment();
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(expired));
 
             DraftApplicationRequest req = new DraftApplicationRequest();
@@ -1286,7 +1286,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, active,
                     ApplicationQuestion.Category.COMMON, 2, true);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
             when(applicationQuestionRepository.findByRecruitmentIdOrderByOrderNumAsc(1L))
@@ -1310,7 +1310,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, active,
                     ApplicationQuestion.Category.COMMON, 2, true);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
             when(applicationQuestionRepository.findByRecruitmentIdOrderByOrderNumAsc(1L))
@@ -1335,7 +1335,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion multiQ = createMultiTableQuestion(2L, active,
                     ApplicationQuestion.Category.COMMON, 2, false);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
             when(applicationQuestionRepository.findByRecruitmentIdOrderByOrderNumAsc(1L))
@@ -1358,7 +1358,7 @@ class RecruitmentServiceTest {
             ApplicationQuestion tableQ = createTableQuestion(2L, active,
                     ApplicationQuestion.Category.COMMON, 2, false);
 
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(active));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.of(draft));
             when(applicationQuestionRepository.findByRecruitmentIdOrderByOrderNumAsc(1L))
@@ -1776,7 +1776,7 @@ class RecruitmentServiceTest {
         private void stubHappyPathSubmit(Recruitment r) {
             User user = createUser(1L);
             ApplicationQuestion q1 = createTextQuestion(1L, r, ApplicationQuestion.Category.COMMON, 1, true);
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(r));
             when(applicantRepository.findByRecruitmentIdAndUserId(1L, 1L)).thenReturn(Optional.empty());
             when(applicationQuestionRepository.findByRecruitmentIdAndCategories(any(), any(), any()))
@@ -1818,7 +1818,7 @@ class RecruitmentServiceTest {
             fixClockAt(endDate.toLocalDate().plusDays(1).atStartOfDay()); // 2026-06-25 00:00:00
             User user = createUser(1L);
             Recruitment r = recruitmentEndingAt(endDate);
-            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+            when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
             when(recruitmentRepository.findById(1L)).thenReturn(Optional.of(r));
 
             ApplicationRequest req = buildApplicationRequest(List.of(buildTextAnswer(1L, "답변내용")));

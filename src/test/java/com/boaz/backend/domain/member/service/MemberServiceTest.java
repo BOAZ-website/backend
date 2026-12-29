@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -50,9 +51,11 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -610,6 +613,49 @@ class MemberServiceTest {
                 assertError(() -> memberService.updateMember(1L, request(json), PERMISSIONS), ErrorCode.INVALID_INPUT_VALUE);
             }
             verify(memberRepository, never()).findLiveByIdForUpdate(anyLong());
+        }
+
+        @Test
+        @DisplayName("TC-031 인적사항 정정과 탈퇴를 함께 하면 대상 member → 동명이인 member → 현재 그룹장 조회 → admin 순서로 잠그고 읽는다")
+        void lockOrderMemberBeforeLeaderBeforeAdmin() {
+            Member member = locked(member(5L, "가", 27, Track.ANALYSIS, Status.COMPLETED, null, LocalDate.of(1998, 1, 1)));
+            Member other = member(2L, "나", 27, Track.ANALYSIS, Status.COMPLETED, null, LocalDate.of(1999, 6, 6));
+            when(memberRepository.findSameIdentityForUpdate(27, Track.ANALYSIS, "나")).thenReturn(List.of(other));
+            when(adminRepository.findLiveByMemberIdForUpdate(5L)).thenReturn(Optional.empty());
+
+            memberService.updateMember(5L, request("{\"version\":3,\"name\":\"나\",\"status\":\"WITHDRAWN\"}"),
+                    PERMISSIONS);
+
+            InOrder order = inOrder(memberRepository, attendanceRelations, adminRepository);
+            order.verify(memberRepository).findLiveByIdForUpdate(5L);
+            order.verify(memberRepository).findSameIdentityForUpdate(27, Track.ANALYSIS, "나");
+            order.verify(attendanceRelations).isCurrentGroupLeader(5L);
+            order.verify(adminRepository).findLiveByMemberIdForUpdate(5L);
+            order.verify(memberRepository).flush();
+            // member 잠금 앞이나 그룹장 조회 앞에 다른 일반 읽기가 끼어들지 않는다.
+            verifyNoMoreInteractions(memberRepository, attendanceRelations, adminRepository);
+            assertThat(member.getStatus()).isEqualTo(Status.WITHDRAWN);
+            assertThat(member.getNameSuffix()).isEqualTo("98");
+            assertThat(other.getNameSuffix()).isEqualTo("99");
+        }
+
+        @Test
+        @DisplayName("TC-032 [예외] 생년월일 정정과 제명을 함께 하는데 현재 그룹장이면 동명이인 member까지 잠근 뒤 admin을 잠그지 않고 409 MEMBER_IS_GROUP_LEADER")
+        void leaderRejectedBeforeAdminLock() {
+            Member member = locked(member(1L, "가", 27, Track.ANALYSIS, Status.COMPLETED, "98", LocalDate.of(1998, 1, 1)));
+            when(memberRepository.findSameIdentityForUpdate(27, Track.ANALYSIS, "가")).thenReturn(List.of(member));
+            when(attendanceRelations.isCurrentGroupLeader(1L)).thenReturn(true);
+
+            assertError(() -> memberService.updateMember(1L,
+                            request("{\"version\":3,\"birth_date\":\"1999-02-02\",\"status\":\"EXPELLED\"}"), PERMISSIONS),
+                    ErrorCode.MEMBER_IS_GROUP_LEADER);
+
+            InOrder order = inOrder(memberRepository, attendanceRelations);
+            order.verify(memberRepository).findLiveByIdForUpdate(1L);
+            order.verify(memberRepository).findSameIdentityForUpdate(27, Track.ANALYSIS, "가");
+            order.verify(attendanceRelations).isCurrentGroupLeader(1L);
+            verifyNoMoreInteractions(memberRepository, attendanceRelations, adminRepository);
+            assertThat(member.getBirthDate()).isEqualTo(LocalDate.of(1998, 1, 1));
         }
     }
 

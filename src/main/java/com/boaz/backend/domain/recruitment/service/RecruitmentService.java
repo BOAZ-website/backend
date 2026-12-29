@@ -183,8 +183,8 @@ public class RecruitmentService {
     @Transactional
     public ApplicationResponse submitApplication(Long userId, Long recruitmentId, ApplicationRequest request) {
 
-        // 사용자 조회
-        User user = userRepository.findById(userId)
+        // 사용자 조회 + 잠금. 같은 사용자의 임시저장과 겹치지 않게 한다. 첫 DB 접근이어야 한다(이유는 findByIdForUpdate 주석)
+        User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
         // 공고 존재 여부 확인
@@ -386,8 +386,8 @@ public class RecruitmentService {
     @Transactional
     public DraftApplicationResponse saveDraft(Long userId, Long recruitmentId, DraftApplicationRequest request) {
 
-        // 사용자 조회
-        User user = userRepository.findById(userId)
+        // 사용자 조회 + 잠금. 같은 사용자의 제출과 겹치지 않게 한다. 첫 DB 접근이어야 한다(이유는 findByIdForUpdate 주석)
+        User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
 
         // 공고 존재 여부 확인
