@@ -52,7 +52,8 @@ import static org.mockito.Mockito.when;
         StudySheetQueryService.class, StudyRecordCommandService.class, GroupWriteGuard.class, SeasonWriteGuard.class,
         AttendanceSessionService.class, AttendanceRecordService.class, LeaderGroupAccess.class,
         SubmissionEvidenceStorage.class, StudyLeaderRoundQueryService.class, LeaderGroupWriteGuard.class,
-        StudyLeaderSubmissionService.class, StudyLeaderSubmissionWriter.class, MutableClock.Config.class})
+        StudyLeaderSubmissionService.class, StudyLeaderSubmissionWriter.class,
+        SubmissionQueryService.class, SubmissionApprovalService.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 abstract class StudyServiceTestBase extends TestcontainersBase {
 

@@ -7,11 +7,14 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 /** 스터디 회차. 만들고 고치는 쪽은 반기를 공유 잠금하고 그룹을 배타 잠금한다({@code GroupWriteGuard}). */
 public interface StudyRoundRepository extends JpaRepository<StudyRound, Long> {
 
     List<StudyRound> findByGroupId(Long groupId);
+
+    Optional<StudyRound> findByGroupIdAndRoundNo(Long groupId, Integer roundNo);
 
     /** 그룹이 만든 회차 행의 가장 큰 번호. 없으면 0(ATT-25·32의 계획 회차 하한). */
     @Query("SELECT COALESCE(MAX(r.roundNo), 0) FROM StudyRound r WHERE r.groupId = :groupId")

@@ -8,7 +8,6 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
-import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.entity.SubmissionEvidence;
 import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
@@ -16,6 +15,7 @@ import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
+import com.boaz.backend.domain.attendance.repository.StudyRoundRepository;
 import com.boaz.backend.domain.attendance.repository.SubmissionEvidenceRepository;
 import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository.ItemRow;
@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.Comparator;
@@ -43,8 +44,8 @@ import java.util.stream.Stream;
  * 운영진의 제출 확인: 상세(ATT-44)와 증빙 URL 다시 받기(ATT-45). 판정 순서는 404 {@code SUBMISSION_NOT_FOUND} → 403(그룹 종류에
  * 맞는 조회 권한, {@link SubmissionReviewAccess})이다. 그룹을 알아야 권한을 볼 수 있어 404가 먼저다.
  *
- * <p>직접 입력 충돌(ATT-44 {@code existing_record})은 ADV만 계산한다. 스터디 제출의 회차·진행일·기존 기록 비교는 스터디 제출이
- * 생기는 출결-06(#284)에서 채우고, 지금은 저장된 값만 준다.
+ * <p>직접 입력 충돌(ATT-44 {@code existing_record})은 같은 위치의 공식 기록과 비교한다. ADV는 팀·주차, 스터디는 회차·출결 행이
+ * 같은 칸이다.
  */
 @Service
 @RequiredArgsConstructor
@@ -66,6 +67,8 @@ public class SubmissionQueryService {
     private final SeasonQueryService seasonQueryService;
     private final AttendanceSessionRepository sessionRepository;
     private final AttendanceRecordRepository recordRepository;
+    private final StudyRoundRepository roundRepository;
+    private final StudyBoardLoader boardLoader;
     private final AdminRepository adminRepository;
     private final SubmissionEvidenceStorage evidenceStorage;
     private final Clock clock;
@@ -75,29 +78,33 @@ public class SubmissionQueryService {
         ActivityGroup group = checkedGroup(submission, permissions);
         SeasonWeek week = weekRepository.findById(submission.getWeekId()).orElseThrow();
         StoredSeasonSchedule stored = seasonQueryService.load(seasonQueryService.findSeason(group.getActivitySeasonId()));
-        SeasonSchedule.ActivityWeekNos weekNos = stored.schedule().activityWeekNos(week.getWeekNo());
         boolean adv = group.getGroupType() == ActivityGroup.GroupType.ADV_TEAM;
-        Integer activityWeekNo = adv ? weekNos.adv() : studyWeekNo(group, stored, weekNos);
+        StudyCalendar calendar = adv ? null : boardLoader.calendar(stored, group);
+        Integer activityWeekNo = adv ? stored.schedule().activityWeekNos(week.getWeekNo()).adv()
+                : calendar.activityWeekNo(calendar.weekById(week.getId()));
 
         List<ItemRow> rows = itemRepository.findRowsBySubmissionId(submissionId).stream().sorted(ITEM_ORDER).toList();
-        Map<Long, AttendanceRecord> records = adv ? advRecords(group.getId(), week.getId()) : Map.of();
+        Map<Slot, AttendanceRecord> records = existingRecords(submission, adv);
         List<SubmissionDetailResponse.Item> items = rows.stream()
-                .map(row -> toItem(row, records.get(row.getEnrollmentId()))).toList();
+                .map(row -> toItem(row, records.get(new Slot(row.getStudyRow(), row.getEnrollmentId())))).toList();
+        // 정정 제출은 승인 대기로 돌아가도 지난 승인 정보가 남아 있다. 이번 제출의 승인이 아니므로 주지 않는다.
+        boolean pending = submission.getStatus() == AttendanceSubmission.Status.PENDING;
+        Long reviewedBy = pending ? null : submission.getReviewedBy();
         Map<Long, String> names = adminRepository.findAllById(Stream.of(submission.getSubmittedBy(),
-                        submission.getReviewedBy()).filter(Objects::nonNull).distinct().toList()).stream()
+                        reviewedBy).filter(Objects::nonNull).distinct().toList()).stream()
                 .collect(Collectors.toMap(Admin::getId, Admin::getName));
 
         return new SubmissionDetailResponse(submission.getId(), submission.getStatus(),
-                submission.getStatus() == AttendanceSubmission.Status.PENDING, submission.getVersion(),
+                pending, submission.getVersion(),
                 new SubmissionDetailResponse.Group(group.getId(), group.getName(), group.getGroupType(),
                         group.getStudyKind()),
                 new SubmissionDetailResponse.Week(week.getId(), week.getWeekNo(), activityWeekNo, week.getStartDate(),
                         week.getEndDate()),
                 submission.getRoundNo(),
-                adv ? null : rows.stream().map(ItemRow::getHeldOn).filter(Objects::nonNull).findFirst().orElse(null),
+                adv ? null : heldOn(calendar, week, rows),
                 account(submission.getSubmittedBy(), names), withOffset(submission.getSubmittedAt()),
                 AdvWeekState.isLateSubmission(submission.getSubmittedAt(), week.getEndDate()),
-                account(submission.getReviewedBy(), names), withOffset(submission.getReviewedAt()),
+                account(reviewedBy, names), withOffset(pending ? null : submission.getReviewedAt()),
                 (int) items.stream().filter(SubmissionDetailResponse.Item::hasDirectConflict).count(), items,
                 currentEvidences(submissionId));
     }
@@ -132,24 +139,39 @@ public class SubmissionQueryService {
         return group;
     }
 
-    private static Integer studyWeekNo(ActivityGroup group, StoredSeasonSchedule stored,
-                                       SeasonSchedule.ActivityWeekNos weekNos) {
-        SeasonPeriod period = stored.periodById().get(group.getSeasonPeriodId());
-        if (period == null) {
-            return null;
-        }
-        return period.getPeriodType() == SeasonPeriod.Type.VACATION ? weekNos.vacationStudy() : weekNos.semesterStudy();
+    /** 멘멘은 제출 주차의 활동 날짜, 일반 스터디는 제출한 날짜다. */
+    private static LocalDate heldOn(StudyCalendar calendar, SeasonWeek week, List<ItemRow> rows) {
+        return calendar.isMenmen() ? calendar.menmenDate(calendar.weekById(week.getId()))
+                : rows.stream().map(ItemRow::getHeldOn).filter(Objects::nonNull).findFirst().orElse(null);
     }
 
-    /** 팀·주차 ADV 출석부의 기록. 등록 id → 기록. 출석부가 없으면 비어 있다. */
-    private Map<Long, AttendanceRecord> advRecords(Long groupId, Long weekId) {
-        return sessionRepository.findByGroupIdInAndWeekIdIn(List.of(groupId), List.of(weekId)).stream()
-                .filter(session -> session.getActivityType() == AttendanceSession.ActivityType.ADV)
-                .findFirst()
-                .map(session -> recordRepository.findBySessionId(session.getId()).stream()
-                        .filter(record -> record.getEnrollmentId() != null)
-                        .collect(Collectors.toMap(AttendanceRecord::getEnrollmentId, Function.identity())))
-                .orElse(Map.of());
+    /** 출석부 안의 위치. ADV는 출결 행이 null이다. */
+    private record Slot(AttendanceSession.StudyRow row, Long enrollmentId) {
+    }
+
+    /** 제출이 반영될 출석부들의 기록. 출석부가 없으면 비어 있다. */
+    private Map<Slot, AttendanceRecord> existingRecords(AttendanceSubmission submission, boolean adv) {
+        List<AttendanceSession> sessions = adv ? advSessions(submission) : studySessions(submission);
+        if (sessions.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, AttendanceSession> byId = sessions.stream()
+                .collect(Collectors.toMap(AttendanceSession::getId, Function.identity()));
+        return recordRepository.findBySessionIdIn(byId.keySet()).stream()
+                .filter(record -> record.getEnrollmentId() != null)
+                .collect(Collectors.toMap(record -> new Slot(byId.get(record.getSessionId()).getStudyRow(),
+                        record.getEnrollmentId()), Function.identity()));
+    }
+
+    private List<AttendanceSession> advSessions(AttendanceSubmission submission) {
+        return sessionRepository.findByGroupIdInAndWeekIdIn(List.of(submission.getGroupId()),
+                        List.of(submission.getWeekId())).stream()
+                .filter(session -> session.getActivityType() == AttendanceSession.ActivityType.ADV).toList();
+    }
+
+    private List<AttendanceSession> studySessions(AttendanceSubmission submission) {
+        return roundRepository.findByGroupIdAndRoundNo(submission.getGroupId(), submission.getRoundNo())
+                .map(round -> sessionRepository.findByStudyRoundIdIn(List.of(round.getId()))).orElse(List.of());
     }
 
     private static SubmissionDetailResponse.Item toItem(ItemRow row, AttendanceRecord record) {
