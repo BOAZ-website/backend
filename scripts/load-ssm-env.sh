@@ -2,7 +2,7 @@
 set -e
 
 # 부팅 직후에는 네트워크나 인스턴스 자격 증명이 늦게 준비될 수 있어 조회를 재시도함
-# 조회 전체를 이 시간 안에 끝냄. boaz.service의 TimeoutStartSec보다 짧아야 함(평소 14개 조회에 약 12초)
+# 조회 전체를 이 시간 안에 끝냄. boaz.service의 TimeoutStartSec보다 짧아야 함(14개일 때 약 12초)
 DEADLINE_SECONDS=60
 RETRY_INTERVAL_SECONDS=3
 
@@ -10,7 +10,7 @@ ENV_FILE=/run/boaz/app.env
 
 mkdir -p /run/boaz
 
-# 비밀값이 든 파일을 처음부터 소유자만 읽게 만들고, 14개를 모두 받은 뒤에만 app.env로 바꿈
+# 비밀값이 든 파일을 처음부터 소유자만 읽게 만들고, 15개를 모두 받은 뒤에만 app.env로 바꿈
 umask 077
 TMP_FILE=$(mktemp "${ENV_FILE}.XXXXXX")
 ERR_FILE=$(mktemp "${ENV_FILE}.err.XXXXXX")
