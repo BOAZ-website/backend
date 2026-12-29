@@ -1,5 +1,7 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.attendance.dto.request.PlannedSessionsUpdateRequest;
+import com.boaz.backend.domain.attendance.dto.response.PlannedSessionsResponse;
 import com.boaz.backend.domain.attendance.entity.StudyRound;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
 import com.boaz.backend.domain.admin.entity.Admin;
@@ -1028,6 +1030,87 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertError(() -> service.delete(confirmed.getId(), 0L), ErrorCode.GROUP_IN_USE);
             assertThat(reload(pending).getDeletedAt()).isNull();
             assertThat(reload(confirmed).getDeletedAt()).isNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-32 계획 회차 변경")
+    class ChangePlannedSessions {
+
+        private ActivityGroup study;
+
+        @BeforeEach
+        void createStudy() {
+            study = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "SQL 스터디");
+        }
+
+        private PlannedSessionsUpdateRequest request(int plannedSessions, long version) {
+            PlannedSessionsUpdateRequest request = new PlannedSessionsUpdateRequest();
+            ReflectionTestUtils.setField(request, "plannedSessions", plannedSessions);
+            ReflectionTestUtils.setField(request, "version", version);
+            return request;
+        }
+
+        @Test
+        @DisplayName("TC-003 계획 회차를 바꾸면 저장하고 version이 1 오른다. 같은 값이어도 version이 오르고 상한은 없다")
+        void changes() {
+            fx.studyRound(study, 3, null);
+
+            PlannedSessionsResponse result = service.changePlannedSessions(study.getId(), request(30, 0L));
+            assertThat(result).isEqualTo(new PlannedSessionsResponse(study.getId(), 30, SeasonPeriod.Type.VACATION, 7, 3,
+                    7, 1L));
+            assertThat(service.changePlannedSessions(study.getId(), request(30, 1L)).version()).isEqualTo(2L);
+            assertThat(reload(study).getPlannedSessions()).isEqualTo(30);
+        }
+
+        @Test
+        @DisplayName("TC-004 [예외] 회차 행이나 제출이 쓴 가장 큰 번호보다 작으면 409 PLANNED_SESSIONS_BELOW_ROUNDS, 같으면 된다. "
+                + "기간 하한 미만은 400이 먼저다")
+        void belowRounds() {
+            MemberEnrollment member = enroll("박지훈", Track.ENGINEERING);
+            fx.studyRound(study, 8, null);
+            fx.studySubmission(study, schedule.week(1), 9, LocalDate.of(2026, 7, 7),
+                    AttendanceSubmission.Status.PENDING, member);
+
+            assertError(() -> service.changePlannedSessions(study.getId(), request(8, 0L)),
+                    ErrorCode.PLANNED_SESSIONS_BELOW_ROUNDS);
+            assertError(() -> service.changePlannedSessions(study.getId(), request(6, 0L)), ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(service.changePlannedSessions(study.getId(), request(9, 0L)).minAllowed()).isEqualTo(9);
+        }
+
+        @Test
+        @DisplayName("TC-005 [예외] 기간 하한(방학 7·학기 10) 미만, ADV 팀 → 400 INVALID_INPUT_VALUE")
+        void invalid() {
+            ActivityGroup semester = fx.generalStudy(schedule.period(SeasonPeriod.Type.SEMESTER), "통계 스터디");
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+
+            assertError(() -> service.changePlannedSessions(study.getId(), request(6, 0L)), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.changePlannedSessions(semester.getId(), request(9, 0L)),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.changePlannedSessions(adv.getId(), request(10, 0L)), ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(service.changePlannedSessions(study.getId(), request(7, 0L)).plannedSessions()).isEqualTo(7);
+        }
+
+        @Test
+        @DisplayName("TC-006 [예외] 없는 그룹 404, version 다름 409 OPTIMISTIC_LOCK_CONFLICT, 준비 반기 409 SEASON_NOT_ACTIVE, 종료 "
+                + "반기 409 SEASON_ARCHIVED")
+        void rejected() {
+            assertError(() -> service.changePlannedSessions(999_999L, request(8, 0L)), ErrorCode.GROUP_NOT_FOUND);
+            assertError(() -> service.changePlannedSessions(study.getId(), request(8, 1L)),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            setSeasonStatus(ActivitySeason.Status.DRAFT);
+            assertThatThrownBy(() -> service.changePlannedSessions(study.getId(), request(8, 0L)))
+                    .hasMessage("진행 중인 반기에서만 바꿀 수 있습니다.")
+                    .extracting("errorCode").isEqualTo(ErrorCode.SEASON_NOT_ACTIVE);
+            setSeasonStatus(ActivitySeason.Status.ARCHIVED);
+            assertError(() -> service.changePlannedSessions(study.getId(), request(8, 0L)), ErrorCode.SEASON_ARCHIVED);
+        }
+
+        private void setSeasonStatus(ActivitySeason.Status status) {
+            em.flush();
+            em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.status = :status WHERE s.id = :id")
+                    .setParameter("status", status).setParameter("id", season.getId()).executeUpdate();
+            em.clear();
         }
     }
 }

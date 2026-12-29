@@ -2,8 +2,11 @@ package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
+import com.boaz.backend.domain.attendance.dto.request.PlannedSessionsUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
+import com.boaz.backend.domain.attendance.dto.response.PlannedSessionsResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
@@ -51,6 +54,7 @@ public class GroupCommandService {
 
     /** 이름 UNIQUE. V2.5.17에서 부문(track_key)을 넣어 다시 만들었지만 이름은 같다. 위반이면 409 DUPLICATE_GROUP_NAME이다. */
     static final String UK_LIVE_NAME = "uk_activity_group_live_name";
+    private static final String NOT_ACTIVE_ON_PLAN = "진행 중인 반기에서만 바꿀 수 있습니다.";
     static final String IN_USE_ON_DELETE = "이미 출결이 있어 삭제할 수 없습니다.";
 
     private final SeasonWriteGuard seasonWriteGuard;
@@ -165,6 +169,44 @@ public class GroupCommandService {
             throw e;
         }
         return groupAssembler.toDetail(group);
+    }
+
+    /**
+     * ATT-32. 스터디의 계획 회차를 바꾼다. 늘리는 데 상한은 없고, 이미 쓴 회차 번호보다 적게는 줄일 수 없다. 제출·회차를 만드는
+     * 쪽도 그룹을 먼저 배타 잠금하므로 잠근 뒤 읽은 회차 번호가 최신이다. READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PlannedSessionsResponse changePlannedSessions(Long groupId, PlannedSessionsUpdateRequest request) {
+        GroupWriteGuard.LockedGroup locked = groupWriteGuard.lock(groupId);
+        ActivityGroup group = locked.group();
+        if (locked.season().getStatus() != ActivitySeason.Status.ACTIVE) {
+            throw CustomException.withMessage(ErrorCode.SEASON_NOT_ACTIVE, NOT_ACTIVE_ON_PLAN);
+        }
+        if (!Objects.equals(group.getVersion(), request.getVersion())) {
+            throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        if (group.getGroupType() != ActivityGroup.GroupType.STUDY) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        SeasonPeriod.Type periodType = periodRepository.findById(group.getSeasonPeriodId()).orElseThrow()
+                .getPeriodType();
+        int plannedSessions = request.getPlannedSessions();
+        int periodMin = ActivityGroup.minPlannedSessions(periodType);
+        if (plannedSessions < periodMin) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        int maxUsedRoundNo = groupAssembler.maxUsedRoundNo(groupId);
+        if (plannedSessions < maxUsedRoundNo) {
+            throw new CustomException(ErrorCode.PLANNED_SESSIONS_BELOW_ROUNDS);
+        }
+        if (plannedSessions == group.getPlannedSessions()) {
+            groupWriteGuard.bumpVersion(group);
+        } else {
+            group.changePlannedSessions(plannedSessions);
+            groupRepository.saveAndFlush(group);
+        }
+        return new PlannedSessionsResponse(groupId, plannedSessions, periodType, periodMin, maxUsedRoundNo,
+                GroupAssembler.minAllowed(periodType, maxUsedRoundNo), group.getVersion());
     }
 
     /**

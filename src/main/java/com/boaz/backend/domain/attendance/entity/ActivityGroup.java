@@ -156,6 +156,11 @@ public class ActivityGroup {
         this.name = name;
     }
 
+    /** 계획 회차 변경(ATT-32). 바뀌면 {@code @Version}이 오른다. 하한과 이미 쓴 회차는 호출하는 쪽이 먼저 본다. */
+    public void changePlannedSessions(int plannedSessions) {
+        this.plannedSessions = plannedSessions;
+    }
+
     /** 부문 변경(ATT-27). 바뀌면 {@code @Version}이 오른다. 종류별 부문 규칙과 출결 유무는 호출하는 쪽이 먼저 본다. */
     public void changeTrack(Track track) {
         this.track = track;
