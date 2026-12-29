@@ -256,16 +256,28 @@ final class StudyBoard {
         return Math.round(presentCount(enrollmentId) * 10_000.0 / rounds.size()) / 100.0;
     }
 
-    /** 반올림하지 않은 값으로 판정한다. 운영 기간 중인데 판정할 회차가 아직 없으면 {@code NOT_EVALUATED}다. */
+    /**
+     * 반올림하지 않은 값으로 판정한다. 운영 기간 중인데 판정할 회차가 아직 없으면 {@code NOT_EVALUATED}다. 운영 기간이 끝났는데 공식
+     * 회차가 최소 횟수보다 적으면 출석률과 관계없이 {@code FAIL}이다.
+     */
     StudyResult studyResult(Long enrollmentId) {
         if (!evaluated && rounds.stream().noneMatch(r -> r.official() || isUnsubmitted(r))) {
             return StudyResult.NOT_EVALUATED;
+        }
+        if (evaluated && confirmedRoundCount() < requiredRoundCount()) {
+            return StudyResult.FAIL;
         }
         int present = presentCount(enrollmentId);
         if (present >= rounds.size()) {
             return StudyResult.PERFECT;
         }
         return present * 100 >= rounds.size() * COMPLETE_PERCENT ? StudyResult.COMPLETE : StudyResult.FAIL;
+    }
+
+    /** 이수하려면 진행해야 하는 최소 회차 수. 휴강 때문에 놓일 주차가 없어진 멘멘 회차는 뺀다. */
+    private int requiredRoundCount() {
+        return ActivityGroup.minPlannedSessions(calendar.periodType())
+                - calendar.menmenRoundsLostToVoidWeeks(rounds.size());
     }
 
     private boolean isPresent(Round round, Long enrollmentId) {

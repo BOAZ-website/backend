@@ -10,6 +10,7 @@ import com.boaz.backend.domain.attendance.service.SeasonSchedule.Week;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -105,6 +106,21 @@ final class StudyCalendar {
                 .filter(w -> Integer.valueOf(roundNo)
                         .equals(stored.schedule().activityWeekNos(w.weekNo()).vacationStudy()))
                 .findFirst();
+    }
+
+    /**
+     * 계획 회차 가운데 휴강이 없었다면 놓일 주차가 있었는데 휴강으로 밀려 없어진 멘멘 회차 수. 멘멘이 아니면 0이다. 휴강이 없어도 방학이
+     * 짧아 놓일 주차가 없는 회차는 세지 않는다.
+     */
+    int menmenRoundsLostToVoidWeeks(int plannedSessions) {
+        Week first = firstWeek().orElse(null);
+        if (!isMenmen() || first == null) {
+            return 0;
+        }
+        List<Week> weeks = stored.schedule().weeks().stream()
+                .filter(w -> w.weekNo() >= first.weekNo() && w.periodType() == SeasonPeriod.Type.VACATION).toList();
+        int playable = (int) weeks.stream().filter(w -> !w.isVoid()).count();
+        return Math.min(plannedSessions, weeks.size()) - Math.min(plannedSessions, playable);
     }
 
     /** 그 주차의 멘멘 진행일. */

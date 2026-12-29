@@ -1,6 +1,8 @@
 package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
@@ -195,5 +197,73 @@ class StudyBoardTest extends StudyServiceTestBase {
         assertThatThrownBy(() -> board(team)).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         assertThatThrownBy(() -> board(general).round(0)).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         assertThatThrownBy(() -> board(general).round(11)).extracting("errorCode").isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+    }
+
+    @Test
+    @DisplayName("TC-010 최소 횟수: 운영 기간이 끝났는데 공식 회차가 방학 7회보다 적으면 모두 출석해도 FAIL이다. 운영 기간 중에는 출석률만 "
+            + "본다. 종료된 반기는 운영 기간과 관계없이 적용한다")
+    void minimumRounds() {
+        em.getEntityManager().createQuery("UPDATE ActivityGroup g SET g.plannedSessions = 7 WHERE g.id = :id")
+                .setParameter("id", general.getId()).executeUpdate();
+        for (int no = 1; no <= 6; no++) {
+            direct(no, LocalDate.of(2026, 7, 19).plusDays(no), PRESENT);
+        }
+        ActivityGroup seven = reload(general);
+        assertThat(board(seven).studyResult(jihun.getId())).isEqualTo(StudyResult.COMPLETE);
+
+        clock.setToday(LocalDate.of(2026, 9, 6));
+        assertThat(board(seven).studyResult(jihun.getId())).isEqualTo(StudyResult.COMPLETE);
+        clock.setToday(LocalDate.of(2026, 9, 7));
+        assertThat(board(seven).studyResult(jihun.getId())).isEqualTo(StudyResult.FAIL);
+
+        clock.setToday(LocalDate.of(2026, 8, 1));
+        setSeasonStatus(ActivitySeason.Status.ARCHIVED);
+        assertThat(board(seven).studyResult(jihun.getId())).isEqualTo(StudyResult.FAIL);
+        setSeasonStatus(ActivitySeason.Status.ACTIVE);
+        clock.setToday(LocalDate.of(2026, 9, 7));
+        direct(7, LocalDate.of(2026, 7, 27), ABSENT_STUDY);
+        StudyBoard enough = board(seven);
+        assertThat(enough.studyResult(jihun.getId())).isEqualTo(StudyResult.COMPLETE);
+        assertThat(enough.studyResult(seoyeon.getId())).isEqualTo(StudyResult.PERFECT);
+    }
+
+    @Test
+    @DisplayName("TC-011 멘멘의 최소 횟수는 휴강으로 놓일 주차가 없어진 회차만큼 준다. 7회 계획에서 1회가 없어지면 6회 진행·5회 출석은 "
+            + "COMPLETE, 5회 진행은 모두 출석해도 FAIL이다. 휴강이 없어도 주차가 모자란 회차는 빼지 않는다")
+    void menmenMinimumRounds() {
+        // 방학 스터디를 1주차부터 시작하면 1~7주차 가운데 5주차가 휴강이라 7회차만 놓일 주차가 없다.
+        em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.vacationStudyStartOn = :date WHERE s.id = :id")
+                .setParameter("date", LocalDate.of(2026, 7, 6)).setParameter("id", season.getId()).executeUpdate();
+        clock.setToday(LocalDate.of(2026, 9, 7));
+        for (int no = 1; no <= 5; no++) {
+            menmenRound(no, PRESENT);
+        }
+        StudyBoard five = board(menmen);
+        assertThat(five.calendar().menmenRoundsLostToVoidWeeks(7)).isEqualTo(1);
+        assertThat(five.calendar().menmenRoundsLostToVoidWeeks(6)).isZero();
+        assertThat(five.studyResult(jihun.getId())).isEqualTo(StudyResult.FAIL);
+
+        menmenRound(6, ABSENT_STUDY);
+        StudyBoard six = board(menmen);
+        assertThat(six.studyResult(jihun.getId())).isEqualTo(StudyResult.COMPLETE);
+        assertThat(six.studyResult(seoyeon.getId())).isEqualTo(StudyResult.COMPLETE);
+        assertThat(six.attendanceRate(jihun.getId())).isEqualTo(71.43);
+
+        em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.vacationStudyStartOn = :date WHERE s.id = :id")
+                .setParameter("date", LocalDate.of(2026, 7, 20)).setParameter("id", season.getId()).executeUpdate();
+        assertThat(board(menmen).calendar().menmenRoundsLostToVoidWeeks(7)).isEqualTo(1);
+        assertThat(board(general).calendar().menmenRoundsLostToVoidWeeks(10)).isZero();
+    }
+
+    /** 이서연은 출석인 멘멘 직접 입력 회차. 진행일은 지금 순번 주차의 활동 날짜다. */
+    private void menmenRound(int roundNo, AttendanceRecord.Status jihunStatus) {
+        StudyRound round = fx.studyRound(menmen, roundNo, board(menmen).round(roundNo).heldOn());
+        fx.studyRecord(menmen, round, StudyRow.MENMEN, jihun, jihunStatus);
+        fx.studyRecord(menmen, round, StudyRow.MENMEN, seoyeon, PRESENT);
+    }
+
+    private ActivityGroup reload(ActivityGroup study) {
+        flushAndClear();
+        return em.find(ActivityGroup.class, study.getId());
     }
 }
