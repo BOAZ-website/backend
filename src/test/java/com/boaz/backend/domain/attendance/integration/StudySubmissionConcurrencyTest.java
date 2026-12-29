@@ -4,17 +4,23 @@ import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
 import com.boaz.backend.domain.attendance.SeasonRequests;
+import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
+import com.boaz.backend.domain.attendance.dto.request.PlannedSessionsUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.StudyLeaderSubmissionRequest;
 import com.boaz.backend.domain.attendance.dto.request.StudyRecordsRequest;
 import com.boaz.backend.domain.attendance.dto.request.SubmissionApproveRequest;
 import com.boaz.backend.domain.attendance.dto.response.StudyLeaderSubmissionResponse;
+import com.boaz.backend.domain.attendance.dto.response.StudyRecordsResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
+import com.boaz.backend.domain.attendance.service.GroupCommandService;
+import com.boaz.backend.domain.attendance.service.RosterCommandService;
 import com.boaz.backend.domain.attendance.service.SeasonCommandService;
+import com.boaz.backend.domain.attendance.service.SeasonWeekCommandService;
 import com.boaz.backend.domain.attendance.service.StudyLeaderSubmissionService;
 import com.boaz.backend.domain.attendance.service.StudyRecordCommandService;
 import com.boaz.backend.domain.attendance.service.SubmissionApprovalService;
@@ -43,6 +49,7 @@ import org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
@@ -52,6 +59,7 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -77,7 +85,8 @@ import static org.mockito.Mockito.verify;
 
 /**
  * 스터디 제출(ATT-71)·승인(ATT-46)·직접 입력(ATT-50)이 겹치는 경우. 모든 요청이 실제로 커밋한다. 겹치게 하는 방법은
- * {@link SubmissionConcurrencyTest}와 같다. 그룹·등록을 바꾸는 쓰기와의 순서는 ADV와 같은 잠금을 쓰므로 거기서 본다.
+ * {@link SubmissionConcurrencyTest}와 같다. ADV와 잠금이 같은 구성원 배정·해제, 그룹 변경·삭제와의
+ * 순서는 거기서 보고, 여기서는 스터디 판정이 걸린 휴동·계획 회차·휴강 변경과의 순서를 본다.
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -93,6 +102,9 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
     @Autowired SubmissionApprovalService approvalService;
     @Autowired StudyRecordCommandService recordService;
     @Autowired SeasonCommandService seasonService;
+    @Autowired SeasonWeekCommandService weekService;
+    @Autowired GroupCommandService groupService;
+    @Autowired RosterCommandService rosterService;
     @Autowired EntityManager em;
     @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired TransactionTemplate tx;
@@ -217,6 +229,51 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
         return outcomes;
     }
 
+    /** {@code first}가 할 일을 다 하고 커밋하기 전에 {@code second}가 와서 기다리게 한다. 결과는 요청 순서대로다. */
+    private List<ErrorCode> beforeCommit(Callable<?> first, Callable<?> second) throws Exception {
+        CountDownLatch done = threads.gate();
+        TransactionTemplate readCommitted = new TransactionTemplate(tx.getTransactionManager());
+        readCommitted.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        ExecutorService pool = threads.pool(2);
+        Future<ErrorCode> a = pool.submit(outcomeOf(() -> readCommitted.execute(status -> {
+            try {
+                Object result = first.call();
+                done.countDown();
+                awaitLockWait();
+                return result;
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        })));
+        assertThat(done.await(10, TimeUnit.SECONDS)).as("첫 요청이 커밋 직전까지 가야 한다").isTrue();
+        Future<ErrorCode> b = pool.submit(outcomeOf(second));
+        List<ErrorCode> outcomes = new ArrayList<>();
+        outcomes.add(a.get(30, TimeUnit.SECONDS));
+        outcomes.add(b.get(30, TimeUnit.SECONDS));
+        return outcomes;
+    }
+
+    /** 순서를 정하지 않고 한꺼번에 보낸다. 결과는 요청 순서대로다. */
+    private List<ErrorCode> atOnce(List<Callable<?>> requests) throws Exception {
+        CountDownLatch start = threads.gate();
+        ExecutorService pool = threads.pool(requests.size());
+        List<Future<ErrorCode>> futures = new ArrayList<>();
+        for (Callable<?> request : requests) {
+            futures.add(pool.submit(() -> {
+                start.await();
+                return outcomeOf(request).call();
+            }));
+        }
+        start.countDown();
+        List<ErrorCode> outcomes = new ArrayList<>();
+        for (Future<ErrorCode> future : futures) {
+            outcomes.add(future.get(60, TimeUnit.SECONDS));
+        }
+        return outcomes;
+    }
+
     /** 두 HOST 제출이 모두 사전 검사를 마치고 업로드에 왔을 때 함께 이어 간다. */
     private List<ErrorCode> afterBothUploaded(Callable<?> first, Callable<?> second) throws Exception {
         CyclicBarrier barrier = new CyclicBarrier(2);
@@ -282,12 +339,18 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
 
     /** 운영지원팀 직접 입력(ATT-50). 기록이 없는 칸이다. */
     private Callable<?> direct(int roundNo, String heldOn, String status) {
+        return direct(roundNo, heldOn, status, null, null);
+    }
+
+    private Callable<StudyRecordsResponse> direct(int roundNo, String heldOn, String status, Long recordId,
+                                                  Long version) {
         return () -> {
             Map<String, Object> cell = new HashMap<>();
             cell.put("enrollment_id", enrollmentId);
             cell.put("status", status);
-            cell.put("record_id", null);
-            cell.put("version", null);
+            cell.put("record_id", recordId);
+            cell.put("version", version);
+            cell.put("reason", recordId == null ? null : REASON);
             Map<String, Object> body = new HashMap<>();
             body.put("group_id", studyId);
             body.put("round_no", roundNo);
@@ -298,7 +361,39 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
         };
     }
 
+    /** 명단 수정(ATT-21)으로 휴동 시작일을 넣는다. */
+    private Callable<?> leave(String leaveOn) {
+        return () -> {
+            Map<String, Object> body = new HashMap<>();
+            body.put("version", longOf("SELECT version FROM member_enrollment WHERE id = ?", enrollmentId));
+            body.put("leave_on", leaveOn);
+            return rosterService.updateEnrollment(enrollmentId,
+                    SeasonRequests.read(body, EnrollmentUpdateRequest.class));
+        };
+    }
+
+    /** 계획 회차 변경(ATT-32). */
+    private Callable<?> plan(int plannedSessions) {
+        return () -> {
+            Map<String, Object> body = new HashMap<>();
+            body.put("version", longOf("SELECT version FROM activity_group WHERE id = ?", studyId));
+            body.put("planned_sessions", plannedSessions);
+            return groupService.changePlannedSessions(studyId,
+                    SeasonRequests.read(body, PlannedSessionsUpdateRequest.class));
+        };
+    }
+
+    /** 휴강 설정(ATT-09). */
+    private Callable<?> voidWeek(int weekNo) {
+        Long weekId = longOf("SELECT id FROM season_week WHERE week_no = ? AND activity_season_id = " + seasonId, weekNo);
+        return () -> weekService.changeVoid(weekId, true, false);
+    }
+
     // ── 도우미: 확인 ─────────────────────────────────────────────────
+
+    private Long longOf(String sql, Object arg) {
+        return jdbc.queryForObject(sql, Long.class, arg);
+    }
 
     /** 회차마다 "회차/진행일/상태/출처". */
     private List<String> records() {
@@ -420,5 +515,104 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
 
         assertThat(outcomeOf(approve(submissionId, 0, true, REASON)).call()).isNull();
         assertThat(records()).containsExactly("1/2026-07-29/PRESENT/SUBMISSION");
+    }
+
+    @Test
+    @DisplayName("ATT-50 TC-015 같은 화면에서 읽은 version으로 진행일 변경 두 건이 겹치면 하나만 반영하고, 나중 요청은 409 "
+            + "OPTIMISTIC_LOCK_CONFLICT다. 상태가 같아도 먼저 바꾼 진행일을 덮어쓰지 않는다")
+    void changeHeldOnTwice() throws Exception {
+        direct(1, "2026-07-22", PRESENT).call();
+        Long recordId = longOf("SELECT r.id FROM attendance_record r WHERE r.enrollment_id = ?", enrollmentId);
+
+        assertThat(inOrder(direct(1, "2026-07-23", PRESENT, recordId, 0L),
+                direct(1, "2026-07-24", PRESENT, recordId, 0L)))
+                .containsExactly(null, ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(records()).containsExactly("1/2026-07-23/PRESENT/DIRECT");
+        assertThat(longOf("SELECT version FROM attendance_record WHERE id = ?", recordId)).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("ATT-46 TC-047 스터디 승인과 그 구성원의 휴동 처리(ATT-21)가 겹치면 등록 잠금 순서대로 처리하고, 어느 쪽이 먼저든 교착 없이 "
+            + "둘 다 성공한다")
+    void approveAndLeave() throws Exception {
+        Long first = submit(1, null, "2026-07-22", PRESENT).call().submissionId();
+        assertThat(inOrder(approve(first, 0, false, REASON), leave("2026-08-10"))).containsExactly(null, null);
+
+        Long second = submit(2, null, "2026-07-29", PRESENT).call().submissionId();
+        assertThat(beforeCommit(leave("2026-08-11"), approve(second, 0, false, REASON))).containsExactly(null, null);
+
+        assertThat(records()).containsExactly("1/2026-07-22/PRESENT/SUBMISSION", "2/2026-07-29/PRESENT/SUBMISSION");
+        assertThat(jdbc.queryForObject("SELECT leave_on FROM member_enrollment WHERE id = ?", String.class,
+                enrollmentId)).isEqualTo("2026-08-11");
+    }
+
+    @Test
+    @DisplayName("ATT-71 TC-025 마지막 회차 첫 제출과 계획 회차를 줄이는 변경(ATT-32)이 겹치면 그룹 잠금 순서대로 처리한다. 제출이 먼저면 변경은 "
+            + "409 PLANNED_SESSIONS_BELOW_ROUNDS이고, 변경이 먼저면 제출은 400 INVALID_INPUT_VALUE이며 올린 파일을 지운다")
+    void submitAndShrinkPlan() throws Exception {
+        plan(9).call();
+        assertThat(inOrder(submit(9, null, "2026-07-22", PRESENT), plan(8)))
+                .containsExactly(null, ErrorCode.PLANNED_SESSIONS_BELOW_ROUNDS);
+
+        plan(10).call();
+        assertThat(beforeCommit(plan(9), submit(10, null, "2026-07-29", PRESENT)))
+                .containsExactly(null, ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(submissions()).containsExactly("9/PENDING/0/PRESENT/1");
+        verify(s3Service, times(1)).deleteFile(any(), any());
+    }
+
+    @Test
+    @DisplayName("ATT-71 TC-026 멘멘 마지막 회차 제출과 앞 주차 휴강 설정(ATT-09)이 겹치면 반기 잠금 순서대로 처리한다. 제출이 먼저면 휴강은 "
+            + "409 SEASON_WEEK_IN_USE이고, 휴강이 먼저면 놓일 주차가 없어진 제출은 저장하지 않고 올린 파일을 지운다")
+    void menmenSubmitAndVoidWeek() throws Exception {
+        // 1주차부터 시작해 7회차가 방학 마지막 주(7주차)에 놓인다. 마지막 회차라 PDF가 없어도 된다.
+        jdbc.update("UPDATE activity_season SET vacation_study_start_on = '2026-07-06' WHERE id = ?", seasonId);
+        jdbc.update("UPDATE activity_group SET study_kind = 'MENMEN', track = 'ANALYSIS' WHERE id = ?", studyId);
+        jdbc.update("UPDATE member_enrollment SET menmen_joined = 1 WHERE id = ?", enrollmentId);
+        Callable<?> submit = () -> {
+            Map<String, Object> body = new HashMap<>();
+            body.put("version", null);
+            body.put("items", List.of(
+                    Map.of("enrollment_id", enrollmentId, "study_row", "MENMEN", "status", PRESENT),
+                    Map.of("enrollment_id", enrollmentId, "study_row", "CHINBA", "status", PRESENT)));
+            return submissionService.submit(hostId, studyId, 7,
+                    SeasonRequests.read(body, StudyLeaderSubmissionRequest.class),
+                    List.of(new MockMultipartFile("photo", "photo.png", "image/png", PNG)), null);
+        };
+
+        assertThat(inOrder(submit, voidWeek(3))).containsExactly(null, ErrorCode.SEASON_WEEK_IN_USE);
+        assertThat(submissions()).containsExactly("7/PENDING/0/PRESENT/1", "7/PENDING/0/PRESENT/1");
+
+        for (String table : List.of("submission_evidence", "submission_item")) {
+            jdbc.update("DELETE x FROM " + table + " x JOIN attendance_submission s ON s.id = x.submission_id"
+                    + " WHERE s.group_id = ?", studyId);
+        }
+        jdbc.update("DELETE FROM attendance_submission WHERE group_id = ?", studyId);
+        List<ErrorCode> outcomes = beforeCommit(voidWeek(3), submit);
+        assertThat(outcomes.getFirst()).isNull();
+        assertThat(outcomes.getLast()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(submissions()).isEmpty();
+        verify(s3Service, times(1)).deleteFile(any(), any());
+    }
+
+    @Test
+    @DisplayName("ATT-46 TC-048 승인·재제출·직접 입력·휴동·계획 회차 변경이 한꺼번에 몰려도 교착·500 없이 승인과 재제출 중 하나만 반영한다")
+    void burst() throws Exception {
+        for (int no = 1; no <= 7; no++) {
+            String heldOn = LocalDate.of(2026, 7, 20).plusDays(no).toString();
+            Long submissionId = submit(no, null, heldOn, PRESENT).call().submissionId();
+            Callable<?> approve = approve(submissionId, 0, false, REASON);
+            Callable<?> resubmit = submit(no, 0L, heldOn, ABSENT);
+
+            List<ErrorCode> outcomes = atOnce(List.of(approve, resubmit, direct(no, heldOn, ABSENT),
+                    leave("2026-08-" + (10 + no)), plan(7 + no), approve, resubmit));
+
+            assertThat(List.of(0, 1, 5, 6).stream().filter(i -> outcomes.get(i) == null)).as("%d회차", no).hasSize(1);
+            assertThat(List.of(outcomes.get(3) == null, outcomes.get(4) == null)).containsOnly(true);
+            boolean approved = outcomes.get(0) == null || outcomes.get(5) == null;
+            assertThat(submissions().get(no - 1)).isEqualTo(
+                    no + (approved ? "/CONFIRMED/1/PRESENT/1" : "/PENDING/1/ABSENT_STUDY/1"));
+            assertThat(records().contains(no + "/" + heldOn + "/PRESENT/SUBMISSION")).isEqualTo(approved);
+        }
     }
 }
