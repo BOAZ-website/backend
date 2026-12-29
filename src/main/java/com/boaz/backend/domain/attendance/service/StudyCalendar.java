@@ -102,7 +102,8 @@ final class StudyCalendar {
     /** 멘멘 회차가 놓이는 주차. 휴강으로 밀려 방학 안에 놓일 주차가 없으면 빈 값이다. */
     Optional<Week> menmenWeek(int roundNo) {
         return stored.schedule().weeks().stream()
-                .filter(w -> Integer.valueOf(roundNo).equals(stored.schedule().activityWeekNos(w.weekNo()).vacationStudy()))
+                .filter(w -> Integer.valueOf(roundNo)
+                        .equals(stored.schedule().activityWeekNos(w.weekNo()).vacationStudy()))
                 .findFirst();
     }
 

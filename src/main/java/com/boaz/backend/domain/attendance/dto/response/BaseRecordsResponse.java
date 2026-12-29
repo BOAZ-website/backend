@@ -23,7 +23,8 @@ public record BaseRecordsResponse(
             @Schema(description = "등록 id", example = "201") Long enrollmentId,
             @Schema(description = "CREATED, UPDATED, DELETED, UNCHANGED, CONFLICT, INVALID", example = "UPDATED")
             AttendanceRecordService.Result result,
-            @Schema(description = "INVALID면 INVALID_INPUT_VALUE(스터디 결석을 출석으로 바꾸면 SUBMISSION_EVIDENCE_REQUIRED), CONFLICT면 OPTIMISTIC_LOCK_CONFLICT. 성공이면 null",
+            @Schema(description = "INVALID면 INVALID_INPUT_VALUE(스터디 결석을 출석으로 바꾸면 "
+                    + "SUBMISSION_EVIDENCE_REQUIRED), CONFLICT면 OPTIMISTIC_LOCK_CONFLICT. 성공이면 null",
                     nullable = true) String errorCode,
             @Schema(description = "저장 결과, 또는 충돌이면 최신 기록. 미기록이면 null", nullable = true)
             BaseSheetResponse.Record record

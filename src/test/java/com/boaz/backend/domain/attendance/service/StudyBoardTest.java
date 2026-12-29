@@ -82,7 +82,8 @@ class StudyBoardTest extends StudyServiceTestBase {
         StudyBoard board = board(general);
 
         assertThat(board.rounds()).extracting(Round::displayStatus).startsWith(StudyDisplayStatus.CONFIRMED,
-                StudyDisplayStatus.PENDING, StudyDisplayStatus.DIRECT_COMPLETED, StudyDisplayStatus.DIRECT_PARTIAL, StudyDisplayStatus.PLANNED);
+                StudyDisplayStatus.PENDING, StudyDisplayStatus.DIRECT_COMPLETED, StudyDisplayStatus.DIRECT_PARTIAL,
+                StudyDisplayStatus.PLANNED);
         assertThat(board.round(2).heldOn()).isEqualTo(LocalDate.of(2026, 7, 28));
         assertThat(board.confirmedRoundCount()).isEqualTo(2);
         assertThat(board.suggestedRoundNo()).isEqualTo(5);

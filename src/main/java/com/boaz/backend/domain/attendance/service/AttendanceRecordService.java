@@ -233,7 +233,8 @@ public class AttendanceRecordService {
      * 셀 하나의 결과.
      *
      * @param errorCode {@link Result#INVALID}면 {@code INVALID_INPUT_VALUE}(스터디 결석 → 출석은
-     *                  {@code SUBMISSION_EVIDENCE_REQUIRED}), {@link Result#CONFLICT}면 {@code OPTIMISTIC_LOCK_CONFLICT}. 성공이면 {@code null}
+     *                  {@code SUBMISSION_EVIDENCE_REQUIRED}), {@link Result#CONFLICT}면
+     *                  {@code OPTIMISTIC_LOCK_CONFLICT}. 성공이면 {@code null}
      * @param record    저장 결과, 또는 충돌이면 최신 기록. 미기록이면 {@code null}
      */
     public record CellResult(Long enrollmentId, Long guestId, Result result, ErrorCode errorCode,
@@ -495,7 +496,8 @@ public class AttendanceRecordService {
             return CellResult.of(cell, Result.CONFLICT, record);
         }
         attendanceRecordHistoryRepository.save(
-                AttendanceRecordHistory.created(record, snapshot(record, context.heldOn(), context.heldOnAfter()), null, context.actorAdminId()));
+                AttendanceRecordHistory.created(record, snapshot(record, context.heldOn(), context.heldOnAfter()), null,
+                        context.actorAdminId()));
         return CellResult.of(cell, Result.CREATED, record);
     }
 

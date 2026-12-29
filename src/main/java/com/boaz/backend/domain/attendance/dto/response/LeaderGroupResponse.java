@@ -41,7 +41,8 @@ public record LeaderGroupResponse(
             @Schema(description = "제출 상태. 미제출이면 null", nullable = true) AttendanceSubmission.Status submissionStatus,
             @Schema(description = "지금 제출(재제출)할 수 있는지. 마감 뒤에도 막지 않는다(지각 제출)") boolean canSubmit,
             @Schema(description = "제출할 수 없는 이유. ADV는 LEADER_ENTRY_NOT_OPEN, WEEK_NOT_STARTED, "
-                    + "SUBMISSION_ALREADY_CONFIRMED, 스터디는 ATT-70과 같은 값. 제출할 수 있으면 null", nullable = true) String blockedReason
+                    + "SUBMISSION_ALREADY_CONFIRMED, 스터디는 ATT-70과 같은 값. 제출할 수 있으면 null", nullable = true)
+            String blockedReason
     ) {
     }
 }
