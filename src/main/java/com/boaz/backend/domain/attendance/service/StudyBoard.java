@@ -121,7 +121,8 @@ final class StudyBoard {
         }
         boolean pending = submission != null && submission.getStatus() == AttendanceSubmission.Status.PENDING;
         LocalDate pendingHeldOn = pending ? submittedHeldOn : null;
-        LocalDate heldOn = heldOn(no, studyRound, submission, pendingHeldOn);
+        boolean recorded = records.values().stream().anyMatch(rows -> !rows.isEmpty());
+        LocalDate heldOn = heldOn(no, fixedHeldOn(studyRound, submission != null || recorded), submission, pendingHeldOn);
         Week week = heldOn == null ? null : calendar.weekOf(heldOn).orElse(null);
         boolean closed = week != null && calendar.isClosed(week);
         boolean directCompleted = !members.isEmpty()
@@ -134,7 +135,7 @@ final class StudyBoard {
             status = StudyDisplayStatus.CONFIRMED;
         } else if (directCompleted) {
             status = StudyDisplayStatus.DIRECT_COMPLETED;
-        } else if (records.values().stream().anyMatch(rows -> !rows.isEmpty())) {
+        } else if (recorded) {
             status = StudyDisplayStatus.DIRECT_PARTIAL;
         } else {
             status = closed ? StudyDisplayStatus.NOT_SUBMITTED : StudyDisplayStatus.PLANNED;
@@ -144,9 +145,9 @@ final class StudyBoard {
     }
 
     /** 정해진 진행일이 먼저다. 멘멘은 정해지지 않았어도 제출한 주차나 회차 순번의 주차로 계산한다. */
-    private LocalDate heldOn(int no, StudyRound studyRound, AttendanceSubmission submission, LocalDate pendingHeldOn) {
-        if (studyRound != null && studyRound.getHeldOn() != null) {
-            return studyRound.getHeldOn();
+    private LocalDate heldOn(int no, LocalDate fixed, AttendanceSubmission submission, LocalDate pendingHeldOn) {
+        if (fixed != null) {
+            return fixed;
         }
         if (!calendar.isMenmen()) {
             return pendingHeldOn;
@@ -155,6 +156,18 @@ final class StudyBoard {
             return calendar.menmenDate(calendar.weekById(submission.getWeekId()));
         }
         return calendar.menmenWeek(no).map(calendar::menmenDate).orElse(null);
+    }
+
+    /**
+     * 회차에 정해진 진행일. 없으면 null이다. 기록을 모두 지워 제출도 기록도 없는 멘멘 회차는 회차 행에 옛 진행일이 남아 있어도 정해지지
+     * 않은 회차다. 휴강·부문 변경은 쓰지 않은 회차를 막지 않으므로, 옛 날짜를 쓰면 휴강 주차에 묶여 다시 입력할 수 없다.
+     */
+    LocalDate fixedHeldOn(Round round) {
+        return fixedHeldOn(round.studyRound(), round.submission() != null || round.hasRecord());
+    }
+
+    private LocalDate fixedHeldOn(StudyRound studyRound, boolean used) {
+        return studyRound == null || calendar.isMenmen() && !used ? null : studyRound.getHeldOn();
     }
 
     StudyCalendar calendar() {

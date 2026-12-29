@@ -290,7 +290,8 @@ class StudyRecordCommandServiceTest extends StudyServiceTestBase {
     @DisplayName("TC-010 휴강 주차: 진행일이 정해진 멘멘 회차는 409 SEASON_WEEK_VOIDED, 일반 스터디는 넣을 수 있다")
     void voided() {
         LocalDate voidedWednesday = LocalDate.of(2026, 8, 5);
-        fx.studyRound(menmen, 3, voidedWednesday);
+        StudyRound third = fx.studyRound(menmen, 3, voidedWednesday);
+        fx.studyRecord(menmen, third, StudyRow.MENMEN, jihun, Status.PRESENT);
 
         assertRejected(ErrorCode.SEASON_WEEK_VOIDED, menmen, 3, StudyRow.MENMEN, null, create(seoyeon, Status.PRESENT));
         assertThat(save(general, 1, StudyRow.GENERAL, voidedWednesday, create(seoyeon, Status.PRESENT)).studyRound()
@@ -311,5 +312,19 @@ class StudyRecordCommandServiceTest extends StudyServiceTestBase {
         assertRejected(ErrorCode.STUDY_WEEKLY_ROUND_LIMIT_EXCEEDED, general, 3, StudyRow.GENERAL, JULY_22,
                 correct(record(third, jihun), Status.PRESENT, REASON),
                 correct(record(third, seoyeon), Status.PRESENT, REASON));
+    }
+
+    @Test
+    @DisplayName("TC-012 멘멘 기록을 모두 지운 뒤 그 주가 휴강이 되면, 옛 진행일에 묶이지 않고 회차 순번의 다음 주차로 사유 없이 다시 입력한다")
+    void reenterAfterDeleteAndVoid() {
+        // 회차를 만들 때는 휴강이 아니던 5주차(8월 5일)의 회차 행만 남은 상태다.
+        StudyRound third = fx.studyRound(menmen, 3, LocalDate.of(2026, 8, 5));
+
+        StudyRecordsResponse response = save(menmen, 3, StudyRow.MENMEN, null, create(seoyeon, Status.PRESENT));
+
+        assertThat(response.studyRound().studyRoundId()).isEqualTo(third.getId());
+        assertThat(response.studyRound().heldOn()).isEqualTo(LocalDate.of(2026, 8, 12));
+        assertThat(em.find(StudyRound.class, third.getId()).getHeldOn()).isEqualTo(LocalDate.of(2026, 8, 12));
+        assertThat(response.results().get(0).result()).isEqualTo(AttendanceRecordService.Result.CREATED);
     }
 }

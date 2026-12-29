@@ -79,7 +79,7 @@ public class StudyRecordCommandService {
         if (round.isPending()) {
             throw new CustomException(ErrorCode.SUBMISSION_PENDING);
         }
-        LocalDate before = round.studyRound() == null ? null : round.studyRound().getHeldOn();
+        LocalDate before = board.fixedHeldOn(round);
         LocalDate heldOn = heldOn(board, round, before, request.getHeldOn());
 
         Set<Long> members = rosterPolicy.lockMembers(group.getId(),
