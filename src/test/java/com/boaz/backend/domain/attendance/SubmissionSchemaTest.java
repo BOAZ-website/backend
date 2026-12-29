@@ -148,4 +148,17 @@ class SubmissionSchemaTest extends TestcontainersBase {
         assertViolates(() -> em.persistAndFlush(evidence(submissionId, EvidenceType.PHOTO, null)),
                 "uk_submission_evidence_current");
     }
+
+    @Test
+    @DisplayName("TC-006 [예외] 같은 그룹·회차의 회차 행 두 개, 없는 그룹의 회차 → uk_study_round_group_round, fk_study_round_group 위반. "
+            + "진행일은 비워 둘 수 있고 다른 그룹은 같은 번호를 쓴다")
+    void studyRoundConstraints() {
+        ActivityGroup study = fx.generalStudy(period, "SQL 스터디");
+        fx.studyRound(study, 1, null);
+        fx.studyRound(fx.generalStudy(period, "통계 스터디"), 1, null);
+
+        assertViolates(() -> fx.studyRound(study, 1, LocalDate.of(2026, 7, 8)), "uk_study_round_group_round");
+        assertViolates(() -> sql("INSERT INTO study_round (group_id, round_no) VALUES (999999, 1)"),
+                "fk_study_round_group");
+    }
 }

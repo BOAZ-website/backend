@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * local 프로필처럼 Flyway 없이 Hibernate가 만든 테이블({@code ddl-auto: create})에도 제출 테이블 세 개의 인덱스와 생성 컬럼
+ * local 프로필처럼 Flyway 없이 Hibernate가 만든 테이블({@code ddl-auto: create})에도 제출 테이블 세 개와 스터디 회차 테이블의 인덱스와 생성 컬럼
  * UNIQUE가 마이그레이션과 같게 생기는지 본다. 방식은 {@link GroupLocalSchemaTest}와 같다.
  */
 @DataJpaTest(properties = {"spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create"})
@@ -50,7 +50,7 @@ class SubmissionLocalSchemaTest {
     private static final String FLYWAY_DB = "boaz_flyway_submission";
 
     private static final List<String> TABLES = List.of("attendance_submission", "submission_item",
-            "submission_evidence");
+            "submission_evidence", "study_round");
 
     /** 공용 컨테이너를 꺼내 쓰려고 둔 하위 클래스. */
     private static final class SharedMysql extends TestcontainersBase {
@@ -71,7 +71,7 @@ class SubmissionLocalSchemaTest {
     @Autowired TestEntityManager em;
 
     @Test
-    @DisplayName("TC-001 Hibernate가 만든 제출 테이블 세 개의 모든 인덱스가 마이그레이션과 이름·컬럼 순서까지 같다")
+    @DisplayName("TC-001 Hibernate가 만든 제출 테이블 세 개와 스터디 회차 테이블의 모든 인덱스가 마이그레이션과 이름·컬럼 순서까지 같다")
     void keysMatchMigrations() {
         JdbcTemplate server = new JdbcTemplate(rootDataSource(""));
         server.execute("DROP DATABASE IF EXISTS `" + FLYWAY_DB + "`");
@@ -88,6 +88,7 @@ class SubmissionLocalSchemaTest {
                 .contains("uk_submission_item_slot_enrollment(submission_id,slot_key,enrollment_id)");
         assertThat(migrated.get("submission_evidence"))
                 .contains("uk_submission_evidence_current(submission_id,current_evidence_type)");
+        assertThat(migrated.get("study_round")).contains("uk_study_round_group_round(group_id,round_no)");
         assertThat(hibernate).isEqualTo(migrated);
     }
 

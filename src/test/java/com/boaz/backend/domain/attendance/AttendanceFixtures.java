@@ -13,6 +13,7 @@ import com.boaz.backend.domain.attendance.entity.ScoreRule;
 import com.boaz.backend.domain.attendance.entity.ScoreRuleSet;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
+import com.boaz.backend.domain.attendance.entity.StudyRound;
 import com.boaz.backend.domain.attendance.entity.SubmissionItem;
 import com.boaz.backend.domain.attendance.service.RequiredScoreRuleKeys;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule;
@@ -277,6 +278,17 @@ public class AttendanceFixtures {
                 .enrollmentId(member.getId()).status(AttendanceRecord.Status.PRESENT)
                 .build());
         return submission;
+    }
+
+    /** 스터디 회차 행. */
+    public StudyRound studyRound(ActivityGroup study, int roundNo, LocalDate heldOn) {
+        return em.persistFlushFind(StudyRound.builder().groupId(study.getId()).roundNo(roundNo).heldOn(heldOn).build());
+    }
+
+    /** 회차·출결 행 출석부의 공식 기록. 출석부가 없으면 만든다. */
+    public AttendanceRecord studyRecord(ActivityGroup study, StudyRound round, AttendanceSession.StudyRow row,
+                                        MemberEnrollment member, AttendanceRecord.Status status) {
+        return record(AttendanceSession.study(study.getActivitySeasonId(), round.getId(), row), member, status);
     }
 
     /** 부문·주차 BASE 출석부의 공식 기록. 출석부가 없으면 {@code heldOn} 진행일로 만든다. */
