@@ -180,7 +180,8 @@ class StudyRecordCommandServiceTest extends StudyServiceTestBase {
     }
 
     @Test
-    @DisplayName("TC-004 진행일을 바꾸면 상태가 같은 칸도 UPDATED이고 이력에 앞뒤 진행일과 사유가 남는다")
+    @DisplayName("TC-004 진행일을 바꾸면 상태가 같은 칸도 UPDATED이고 이력에 앞뒤 진행일과 사유가 남는다. version도 올라 바꾸기 전 화면의 "
+            + "요청은 CONFLICT다")
     void changeHeldOn() {
         StudyRound round = direct(1, JULY_22, Status.ABSENT_STUDY);
         AttendanceRecord absent = record(round, jihun);
@@ -193,6 +194,11 @@ class StudyRecordCommandServiceTest extends StudyServiceTestBase {
         assertThat(response.studyRound().heldOn()).isEqualTo(JULY_23);
         assertThat(em.find(StudyRound.class, round.getId()).getHeldOn()).isEqualTo(JULY_23);
         assertThat(lastHistory(present.getId())).containsExactly("2026-07-22", "2026-07-23", REASON);
+
+        assertThat(response.results()).extracting(r -> r.record().version()).containsOnly(1L);
+        StudyRecordsResponse stale = save(general, 1, StudyRow.GENERAL, null,
+                correct(present, Status.ABSENT_STUDY, REASON));
+        assertThat(stale.results().getFirst().result()).isEqualTo(Result.CONFLICT);
 
         StudyRecordsResponse same = save(general, 1, StudyRow.GENERAL, JULY_23,
                 correct(record(round, seoyeon), Status.PRESENT, null));

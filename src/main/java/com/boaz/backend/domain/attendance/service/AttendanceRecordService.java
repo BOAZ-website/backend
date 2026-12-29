@@ -545,8 +545,14 @@ public class AttendanceRecordService {
 
     private AttendanceRecord update(AttendanceRecord record, WriteContext context, Cell cell, String reason) {
         String before = snapshot(record, context.heldOn(), context.heldOnBefore());
+        Long versionBefore = record.getVersion();
         record.change(cell.status(), cell.modifier(), context.source(), context.recordedBy());
         flush();
+        if (record.getVersion().equals(versionBefore)) {
+            // 스터디 진행일만 바뀌면 이 행에는 바뀐 컬럼이 없다. 바꾸기 전 화면에서 온 요청이 충돌하도록 version을 올린다.
+            attendanceRecordRepository.bumpVersion(record.getId(), LocalDateTime.now());
+            entityManager.refresh(record);
+        }
         attendanceRecordHistoryRepository.save(
                 AttendanceRecordHistory.updated(record, before,
                         snapshot(record, context.heldOn(), context.heldOnAfter()), reason, context.actorAdminId()));
