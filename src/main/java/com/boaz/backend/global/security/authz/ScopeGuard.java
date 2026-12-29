@@ -175,6 +175,24 @@ public class ScopeGuard {
      */
     public void checkGroupEntry(Admin admin, Set<Permission> permissions, ActivityGroup group, ActivitySeason season,
                                 AccessAction action, SeasonSchedule schedule, Integer weekNo) {
+        checkGroupLeader(admin, permissions, group, season, action);
+        if (action == AccessAction.WRITE && group.getGroupType() == ActivityGroup.GroupType.ADV_TEAM) {
+            if (schedule == null || weekNo == null) {
+                throw new IllegalArgumentException("ADV 쓰기에는 주차 계산과 주차 번호가 필요함: group=" + group.getId());
+            }
+            if (!schedule.isAdvLeaderEntryOpen(weekNo, season.getAdvLeaderEntryFromWeekNo())) {
+                throw new CustomException(ErrorCode.LEADER_ENTRY_NOT_OPEN);
+            }
+        }
+    }
+
+    /**
+     * {@link #checkGroupEntry}의 1~3단계(담당 그룹 permission, 현재 그룹장, 그룹 삭제 안 됨·반기 ACTIVE)만 본다. 주차를 읽기
+     * 전에 403을 먼저 가려야 하는 쓰기(ATT-69: 다른 팀이 있는지 알려 주지 않도록 404 {@code WEEK_NOT_FOUND}보다 403이 먼저)가
+     * 부르고, 주차를 읽은 뒤 {@link #checkGroupEntry}로 리더 입력 시작 주차까지 본다.
+     */
+    public void checkGroupLeader(Admin admin, Set<Permission> permissions, ActivityGroup group, ActivitySeason season,
+                                 AccessAction action) {
         if (!Objects.equals(group.getActivitySeasonId(), season.getId())) {
             throw new IllegalArgumentException("그룹의 반기가 아님: group=" + group.getId() + ", season=" + season.getId());
         }
@@ -186,14 +204,6 @@ public class ScopeGuard {
         }
         if (group.isDeleted() || season.getStatus() != ActivitySeason.Status.ACTIVE) {
             throw new CustomException(ErrorCode.ACCESS_DENIED);
-        }
-        if (action == AccessAction.WRITE && group.getGroupType() == ActivityGroup.GroupType.ADV_TEAM) {
-            if (schedule == null || weekNo == null) {
-                throw new IllegalArgumentException("ADV 쓰기에는 주차 계산과 주차 번호가 필요함: group=" + group.getId());
-            }
-            if (!schedule.isAdvLeaderEntryOpen(weekNo, season.getAdvLeaderEntryFromWeekNo())) {
-                throw new CustomException(ErrorCode.LEADER_ENTRY_NOT_OPEN);
-            }
         }
     }
 

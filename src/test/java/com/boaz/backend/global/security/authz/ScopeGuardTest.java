@@ -596,6 +596,48 @@ class ScopeGuardTest {
     }
 
     @Nested
+    @DisplayName("축 ② 담당 그룹 — checkGroupLeader(주차를 읽기 전 판정)")
+    class CheckGroupLeader {
+
+        private ActivitySeason activeSeason() {
+            ActivitySeason season = ActivitySeason.builder().name("2026-2").status(ActivitySeason.Status.ACTIVE)
+                    .advLeaderEntryFromWeekNo(4).build();
+            ReflectionTestUtils.setField(season, "id", 1L);
+            return season;
+        }
+
+        private ActivityGroup advTeam() {
+            ActivityGroup group = ActivityGroup.builder().activitySeasonId(1L).groupType(GroupType.ADV_TEAM)
+                    .name("ADV 1팀").build();
+            ReflectionTestUtils.setField(group, "id", 20L);
+            return group;
+        }
+
+        private Admin leader() {
+            Admin admin = Admin.builder().username("host").password("ENC").role(Admin.Role.HOST).name("박지훈")
+                    .track(Track.ENGINEERING).term(27).teamName(Admin.TeamName.그룹리더).memberId(70L).build();
+            ReflectionTestUtils.setField(admin, "id", 901L);
+            return admin;
+        }
+
+        @Test
+        @DisplayName("TC-048 동작에 맞는 담당 그룹 permission·현재 그룹장·반기 ACTIVE만 보고 리더 입력 시작 주차는 보지 않는다. "
+                + "쓰기는 쓰기 permission만 있으면 통과하고 조회 permission만으로는 403")
+        void leaderOnly() {
+            CurrentGroupLeader current = mock(CurrentGroupLeader.class);
+            when(current.getMemberId()).thenReturn(70L);
+            when(leaderRepository.findCurrentLeader(20L)).thenReturn(Optional.of(current));
+
+            assertThatCode(() -> scopeGuard.checkGroupLeader(leader(),
+                    EnumSet.of(ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE), advTeam(), activeSeason(), AccessAction.WRITE))
+                    .doesNotThrowAnyException();
+            assertThatThrownBy(() -> scopeGuard.checkGroupLeader(leader(),
+                    EnumSet.of(ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ), advTeam(), activeSeason(), AccessAction.WRITE))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    @Nested
     @DisplayName("축 ② 제출 그룹 종류 — checkSubmissionReview 격자")
     class CheckSubmissionReview {
 

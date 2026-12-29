@@ -21,7 +21,9 @@ import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Result
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.WriteContext;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.AccessAction;
 import com.boaz.backend.global.security.authz.Permission;
+import com.boaz.backend.global.security.authz.ScopeGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -42,7 +44,7 @@ import java.util.stream.Collectors;
  * 운영진의 제출 승인(ATT-46). 제출 항목을 공식 기록({@code source=SUBMISSION}, {@code recorded_by}=제출자)으로 반영하고 제출을
  * CONFIRMED로 바꾼다. 지금은 ADV 제출만 승인한다. 스터디 제출의 회차·진행일 처리는 출결-06(#284)에서 더한다.
  *
- * <p><b>판정 순서.</b> 404 {@code SUBMISSION_NOT_FOUND} → 403(그룹 종류에 맞는 승인 권한) → 409 {@code SEASON_ARCHIVED} → 409
+ * <p><b>판정 순서.</b> 404 {@code SUBMISSION_NOT_FOUND} → 403(그룹 종류에 맞는 승인 권한, {@link ScopeGuard#checkSubmissionReview}) → 409 {@code SEASON_ARCHIVED} → 409
  * {@code SUBMISSION_NOT_PENDING} → 409 {@code OPTIMISTIC_LOCK_CONFLICT} → 400 {@code SUBMISSION_EVIDENCE_REQUIRED}(현재 사진
  * 없음) → 409 {@code SESSION_HAS_DIRECT_RECORDS} → 400 {@code INVALID_INPUT_VALUE}(사유). 지각 제출과 휴강 주차는 막지 않는다.
  *
@@ -74,6 +76,7 @@ public class SubmissionApprovalService {
     private final AttendanceRecordService recordService;
     private final AttendanceRecordRepository recordRepository;
     private final AdminRepository adminRepository;
+    private final ScopeGuard scopeGuard;
     private final Clock clock;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -81,7 +84,7 @@ public class SubmissionApprovalService {
                                              Set<Permission> permissions) {
         AttendanceSubmissionRepository.Target target = submissionRepository.findTargetById(submissionId)
                 .orElseThrow(() -> new CustomException(ErrorCode.SUBMISSION_NOT_FOUND));
-        SubmissionReviewAccess.checkWrite(permissions, target.getGroupType());
+        scopeGuard.checkSubmissionReview(permissions, target.getGroupType(), AccessAction.WRITE);
         if (target.getGroupType() != ActivityGroup.GroupType.ADV_TEAM) {
             throw new IllegalStateException("스터디 제출 승인은 아직 없다: " + submissionId);
         }

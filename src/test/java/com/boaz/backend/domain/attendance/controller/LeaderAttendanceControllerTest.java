@@ -48,6 +48,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -77,6 +78,11 @@ class LeaderAttendanceControllerTest {
     @MockitoBean LeaderGroupQueryService leaderGroupQueryService;
     @MockitoBean AdvLeaderWeekQueryService advLeaderWeekQueryService;
     @MockitoBean AdvLeaderSubmissionService advLeaderSubmissionService;
+
+    /** 요청 계정(id 901)을 그대로 서비스에 넘기는지. 유효 권한은 인증 때 계산한 값을 같이 넘긴다. */
+    private static Admin principal901() {
+        return argThat(admin -> admin != null && Long.valueOf(901L).equals(admin.getId()));
+    }
 
     /** 박지훈(HOST 901). 담당 그룹 권한은 #285 전까지 파생되지 않아 직접 넣는다. */
     private static UsernamePasswordAuthenticationToken host() {
@@ -136,7 +142,7 @@ class LeaderAttendanceControllerTest {
         @DisplayName("TC-011 응답은 명세의 snake_case 필드이고 submitted_at·url_expires_at은 +09:00이 붙은 문자열이다")
         void week() throws Exception {
             OffsetDateTime expiresAt = OffsetDateTime.parse("2026-08-02T09:05:00+09:00");
-            when(advLeaderWeekQueryService.getWeek(901L, 20L, 104L)).thenReturn(new AdvLeaderWeekResponse(
+            when(advLeaderWeekQueryService.getWeek(principal901(), any(), eq(20L), eq(104L))).thenReturn(new AdvLeaderWeekResponse(
                     new AdvLeaderWeekResponse.Group(20L, "ADV 1팀", Track.ENGINEERING),
                     new AdvLeaderWeekResponse.Week(104L, 4, 4, SeasonPeriod.Type.VACATION, 4,
                             LocalDate.of(2026, 7, 27), LocalDate.of(2026, 8, 2), false, true, false),
@@ -181,14 +187,14 @@ class LeaderAttendanceControllerTest {
         @Test
         @DisplayName("TC-012 [예외] 서비스의 403 ACCESS_DENIED·404 WEEK_NOT_FOUND를 그대로 응답한다")
         void errors() throws Exception {
-            when(advLeaderWeekQueryService.getWeek(901L, 20L, 104L))
+            when(advLeaderWeekQueryService.getWeek(principal901(), any(), eq(20L), eq(104L)))
                     .thenThrow(new CustomException(ErrorCode.ACCESS_DENIED));
             mockMvc.perform(get(ADV_WEEK).with(authentication(host())))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
 
             doThrow(new CustomException(ErrorCode.WEEK_NOT_FOUND))
-                    .when(advLeaderWeekQueryService).getWeek(901L, 20L, 104L);
+                    .when(advLeaderWeekQueryService).getWeek(principal901(), any(), eq(20L), eq(104L));
             mockMvc.perform(get(ADV_WEEK).with(authentication(host())))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.error_code").value("WEEK_NOT_FOUND"));
@@ -224,7 +230,7 @@ class LeaderAttendanceControllerTest {
         @DisplayName("TC-017 data·photo·pdf 파트를 서비스에 넘기고, 응답은 명세의 snake_case 필드다. submitted_at은 +09:00, held_on은 null")
         void submit() throws Exception {
             OffsetDateTime expiresAt = OffsetDateTime.parse("2026-07-31T21:15:00+09:00");
-            when(advLeaderSubmissionService.submit(eq(901L), eq(20L), eq(104L), any(), any(), any()))
+            when(advLeaderSubmissionService.submit(principal901(), any(), eq(20L), eq(104L), any(), any(), any()))
                     .thenReturn(new AdvLeaderSubmissionResponse(701L, AttendanceSubmission.Status.PENDING, 0L,
                             OffsetDateTime.parse("2026-07-31T21:10:00+09:00"), null, 2,
                             new AdvLeaderWeekResponse.Evidences(
@@ -250,7 +256,7 @@ class LeaderAttendanceControllerTest {
             ArgumentCaptor<AdvLeaderSubmissionRequest> request = ArgumentCaptor.forClass(AdvLeaderSubmissionRequest.class);
             ArgumentCaptor<List<MultipartFile>> photos = ArgumentCaptor.captor();
             ArgumentCaptor<List<MultipartFile>> pdfs = ArgumentCaptor.captor();
-            verify(advLeaderSubmissionService).submit(eq(901L), eq(20L), eq(104L), request.capture(), photos.capture(),
+            verify(advLeaderSubmissionService).submit(principal901(), any(), eq(20L), eq(104L), request.capture(), photos.capture(),
                     pdfs.capture());
             assertThat(request.getValue().getVersion()).isEqualTo(JsonNullable.of(null));
             assertThat(request.getValue().getItems()).extracting(AdvLeaderSubmissionRequest.Item::getEnrollmentId,
@@ -272,7 +278,7 @@ class LeaderAttendanceControllerTest {
             ArgumentCaptor<AdvLeaderSubmissionRequest> request = ArgumentCaptor.forClass(AdvLeaderSubmissionRequest.class);
             ArgumentCaptor<List<MultipartFile>> photos = ArgumentCaptor.captor();
             ArgumentCaptor<List<MultipartFile>> pdfs = ArgumentCaptor.captor();
-            verify(advLeaderSubmissionService).submit(eq(901L), eq(20L), eq(104L), request.capture(), photos.capture(),
+            verify(advLeaderSubmissionService).submit(principal901(), any(), eq(20L), eq(104L), request.capture(), photos.capture(),
                     pdfs.capture());
             assertThat(request.getValue().getVersion().isPresent()).isFalse();
             assertThat(photos.getValue()).hasSize(2);
@@ -313,7 +319,7 @@ class LeaderAttendanceControllerTest {
         @Test
         @DisplayName("TC-021 [예외] 서비스의 409·400·403 에러를 그대로 응답한다")
         void errors() throws Exception {
-            when(advLeaderSubmissionService.submit(any(), any(), any(), any(), any(), any()))
+            when(advLeaderSubmissionService.submit(any(), any(), any(), any(), any(), any(), any()))
                     .thenThrow(new CustomException(ErrorCode.LEADER_ENTRY_NOT_OPEN));
             mockMvc.perform(multipart(HttpMethod.PUT, ADV_WEEK).file(data(DATA)).file(photo())
                             .with(authentication(writer())))
@@ -322,14 +328,14 @@ class LeaderAttendanceControllerTest {
                     .andExpect(jsonPath("$.message").value("이 주차는 운영지원팀이 직접 입력합니다."));
 
             doThrow(CustomException.withMessage(ErrorCode.SUBMISSION_EVIDENCE_REQUIRED, "사진 증빙이 필요합니다."))
-                    .when(advLeaderSubmissionService).submit(any(), any(), any(), any(), any(), any());
+                    .when(advLeaderSubmissionService).submit(any(), any(), any(), any(), any(), any(), any());
             mockMvc.perform(multipart(HttpMethod.PUT, ADV_WEEK).file(data(DATA)).with(authentication(writer())))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error_code").value("SUBMISSION_EVIDENCE_REQUIRED"))
                     .andExpect(jsonPath("$.message").value("사진 증빙이 필요합니다."));
 
             doThrow(new CustomException(ErrorCode.ACCESS_DENIED))
-                    .when(advLeaderSubmissionService).submit(any(), any(), any(), any(), any(), any());
+                    .when(advLeaderSubmissionService).submit(any(), any(), any(), any(), any(), any(), any());
             mockMvc.perform(multipart(HttpMethod.PUT, ADV_WEEK).file(data(DATA)).file(photo())
                             .with(authentication(writer())))
                     .andExpect(status().isForbidden())

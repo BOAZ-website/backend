@@ -40,6 +40,7 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.boaz.backend.global.exception.GlobalExceptionHandler;
+import com.boaz.backend.global.security.authz.EffectivePermissions;
 import com.boaz.backend.global.security.authz.Permission;
 import com.boaz.backend.global.util.S3Service;
 import com.boaz.backend.support.CommittedRuleSet;
@@ -143,6 +144,7 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
     @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
+    @Autowired EffectivePermissions effectivePermissions;
     @MockitoBean S3Service s3Service;
     @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
     @MockitoSpyBean ActivityGroupRepository groupRepository;
@@ -524,7 +526,8 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
                     "status", status.name())));
             body.put("items", list);
             List<MultipartFile> photo = List.of(new MockMultipartFile("photo", "photo.png", "image/png", PNG));
-            return submissionService.submit(team.hostId(), team.id(), weekId(weekNo),
+            Admin host = tx.execute(status -> em.find(Admin.class, team.hostId()));
+            return submissionService.submit(host, effectivePermissions.of(host), team.id(), weekId(weekNo),
                     SeasonRequests.read(body, AdvLeaderSubmissionRequest.class), photo, null);
         };
     }
