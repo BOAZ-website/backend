@@ -13,6 +13,7 @@ import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.http.HttpMessageConvertersAutoConfiguration;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
+import org.springframework.boot.autoconfigure.web.embedded.EmbeddedWebServerFactoryCustomizerAutoConfiguration;
 import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration;
 import org.springframework.boot.autoconfigure.web.servlet.MultipartAutoConfiguration;
 import org.springframework.boot.autoconfigure.web.servlet.ServletWebServerFactoryAutoConfiguration;
@@ -20,7 +21,6 @@ import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguratio
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.context.annotation.Import;
-import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -30,8 +30,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.util.LinkedMultiValueMap;
-import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,6 +38,8 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.HandlerExecutionChain;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,7 +47,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * 업로드 한도는 실제 서블릿 컨테이너가 요청을 읽을 때 적용되고 MockMvc에서는 적용되지 않는다.
- * 그래서 DB 없이 웹 계층만 띄운 내장 Tomcat에 실제 HTTP 요청을 보낸다. 한도 값은 test 프로필 설정을 쓴다.
+ * 그래서 DB 없이 웹 계층만 띄운 내장 Tomcat에 실제 HTTP 요청을 보낸다. 한도와 {@code max-swallow-size}는 test 프로필 설정을 쓴다.
  *
  * <p>실제 업로드 API(ATT-69 증빙, archive 이미지)도 같은 응답인지 본다. 한도는 핸들러를 찾기 전 multipart를 읽을 때 걸리므로,
  * 보안 필터와 서비스 없이 컨트롤러만 등록한다(서비스는 목). 한도 안의 요청은 이 구성에서 인증 정보가 없어 처리되지 않으므로
@@ -59,11 +59,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 class MultipartUploadLimitTest {
 
     private static final int MB = 1024 * 1024;
+    private static final String BOUNDARY = "boaz-upload-test";
     private static final String EVIDENCE_PATH = "/api/v1/admin/attendance/leader/groups/1/weeks/1/submission";
     private static final String ARCHIVE_PATH = "/api/v1/admin/archiving/projects";
 
     @SpringBootConfiguration
     @ImportAutoConfiguration({
+            EmbeddedWebServerFactoryCustomizerAutoConfiguration.class,
             ServletWebServerFactoryAutoConfiguration.class,
             DispatcherServletAutoConfiguration.class,
             WebMvcAutoConfiguration.class,
@@ -166,23 +168,27 @@ class MultipartUploadLimitTest {
         return exchange(HttpMethod.POST, "/test/upload", partSizes);
     }
 
-    /** 파트 크기대로 만든 multipart 요청. 실제 API에는 {@code data} JSON 파트를 함께 넣는다. */
+    /**
+     * 파트 크기대로 만든 multipart 요청. 브라우저처럼 요청 전체 길이는 {@code Content-Length}로 보내고 파트마다 길이는 보내지 않는다.
+     * 실제 API에는 {@code data} JSON 파트를 함께 넣는다.
+     */
     private ResponseEntity<String> exchange(HttpMethod method, String path, Map<String, Integer> partSizes) {
-        MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
         if (!path.startsWith("/test/")) {
-            HttpHeaders json = new HttpHeaders();
-            json.setContentType(MediaType.APPLICATION_JSON);
-            body.add("data", new HttpEntity<>("{}", json));
+            body.writeBytes(("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"data\"\r\n"
+                    + "Content-Type: application/json\r\n\r\n{}\r\n").getBytes(StandardCharsets.UTF_8));
         }
-        partSizes.forEach((name, size) -> body.add(name, new ByteArrayResource(new byte[size]) {
-            @Override
-            public String getFilename() {
-                return name + ".bin";
-            }
-        }));
+        partSizes.forEach((name, size) -> {
+            body.writeBytes(("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"" + name + "\"; filename=\""
+                    + name + ".bin\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            body.writeBytes(new byte[size]);
+            body.writeBytes("\r\n".getBytes(StandardCharsets.UTF_8));
+        });
+        body.writeBytes(("--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8));
         HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-        return restTemplate.exchange(path, method, new HttpEntity<>(body, headers), String.class);
+        headers.set(HttpHeaders.CONTENT_TYPE, "multipart/form-data; boundary=" + BOUNDARY);
+        return restTemplate.exchange(path, method, new HttpEntity<>(body.toByteArray(), headers), String.class);
     }
 
     private static void assertFileSizeExceeded(ResponseEntity<String> response) {

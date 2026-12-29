@@ -46,6 +46,7 @@ import com.boaz.backend.support.CommittedRuleSet;
 import com.boaz.backend.support.ConcurrentTestThreads;
 import com.boaz.backend.support.TestcontainersBase;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -58,12 +59,16 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.sql.Connection;
@@ -135,6 +140,7 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
     @Autowired SeasonCommandService seasonService;
     @Autowired SeasonWeekCommandService weekService;
     @Autowired EntityManager em;
+    @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean S3Service s3Service;
@@ -260,14 +266,30 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
         }
     }
 
-    private static Callable<Outcome> outcomeOf(Callable<?> action) {
+    private Callable<Outcome> outcomeOf(Callable<?> action) {
         return () -> {
             try {
-                return new Outcome(action.call(), null);
+                return new Outcome(inWebRequest(action), null);
             } catch (CustomException e) {
                 return new Outcome(null, e);
             }
         };
+    }
+
+    /**
+     * 실제 API 요청처럼 요청이 끝날 때까지 영속성 컨텍스트 하나를 쓴다(open-in-view). 서비스를 그냥 부르면 트랜잭션마다 컨텍스트가
+     * 새로 생겨, 앞 트랜잭션에서 읽은 옛 엔티티를 잠근 뒤에 다시 받는 문제가 드러나지 않는다.
+     */
+    private <T> T inWebRequest(Callable<T> action) throws Exception {
+        OpenEntityManagerInViewInterceptor openInView = new OpenEntityManagerInViewInterceptor();
+        openInView.setEntityManagerFactory(entityManagerFactory);
+        WebRequest request = new ServletWebRequest(new MockHttpServletRequest());
+        openInView.preHandle(request);
+        try {
+            return action.call();
+        } finally {
+            openInView.afterCompletion(request, null);
+        }
     }
 
     private static Callable<?> after(CountDownLatch locked, Callable<?> action) {
@@ -367,7 +389,7 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
             statement.executeUpdate("UPDATE season_week SET is_void = NOT is_void WHERE activity_season_id = " + seasonId);
             statement.executeQuery("SELECT id FROM attendance_submission WHERE id = " + submissionId + " FOR UPDATE")
                     .close();
-            Future<?> pending = pool.submit(request);
+            Future<?> pending = pool.submit(() -> inWebRequest(request));
             awaitLockWait();
             statement.executeQuery("SELECT id FROM activity_group WHERE id = " + team.id() + " FOR UPDATE").close();
             Throwable failure = catchThrowable(() -> pending.get(30, TimeUnit.SECONDS));
@@ -387,6 +409,22 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
             assertThat(response.getBody().getErrorCode()).isEqualTo("CONCURRENT_REQUEST_CONFLICT");
         });
+    }
+
+    /** 요청이 사전 검사를 통과하고 파일을 올리는 동안 다른 요청이 끝까지 처리되게 한다. */
+    private void duringUpload(Callable<?> other) {
+        AtomicBoolean first = new AtomicBoolean(true);
+        doAnswer(call -> {
+            if (first.getAndSet(false)) {
+                ExecutorService pool = threads.pool(1);
+                try {
+                    pool.submit(other).get(30, TimeUnit.SECONDS);
+                } finally {
+                    pool.shutdownNow();
+                }
+            }
+            return null;
+        }).when(s3Service).uploadFile(any(), any(), any(), any());
     }
 
     /** 반기 행을 배타 잠금하고 종료(ARCHIVED)로 바꾸는 트랜잭션이 커밋하기 전에 요청이 와서 기다리게 한다. */
@@ -1054,6 +1092,59 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
 
         submitNow(team, 2, 0L, items(minsu, Status.LATE));
         assertThat(submittedItems(submissionId)).isEqualTo(items(minsu, Status.LATE));
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-038 [예외] 재제출이 파일을 올리는 사이 승인이 끝나면, 사전 검사 때 읽은 옛 상태가 아니라 잠근 뒤의 상태로 보아 "
+            + "409 SUBMISSION_ALREADY_CONFIRMED다. 승인된 항목·증빙은 그대로고 올린 파일은 지운다")
+    void approvedWhileUploading() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+        Long submissionId = submitNow(team, 2, null, items(minsu, Status.PRESENT)).submissionId();
+        List<String> approvedPhoto = currentEvidenceKeys(submissionId);
+
+        duringUpload(approve(submissionId, 0L));
+        Outcome outcome = outcomeOf(submit(team, 2, 0L, items(minsu, Status.LATE))).call();
+
+        assertThat(outcome.code()).isEqualTo(ErrorCode.SUBMISSION_ALREADY_CONFIRMED);
+        assertThat(submittedItems(submissionId)).isEqualTo(items(minsu, Status.PRESENT));
+        assertThat(currentEvidenceKeys(submissionId)).isEqualTo(approvedPhoto);
+        assertThat(submissionStatus(submissionId)).isEqualTo("CONFIRMED");
+        assertThat(submissionVersion(submissionId)).isEqualTo(1L);
+        assertThat(records(team, 2)).containsOnly(Map.entry(minsu, "PRESENT/SUBMISSION"));
+        String lost = uploadedKeys().stream().filter(key -> !approvedPhoto.contains(key)).findFirst().orElseThrow();
+        verify(s3Service).deleteFile(BUCKET, lost);
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-039 [예외] 재제출이 파일을 올리는 사이 같은 version의 다른 재제출이 끝나면 409 OPTIMISTIC_LOCK_CONFLICT이고, "
+            + "먼저 끝난 재제출의 항목을 덮어쓰지 않는다")
+    void resubmittedWhileUploading() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+        Long submissionId = submitNow(team, 2, null, items(minsu, Status.PRESENT)).submissionId();
+
+        duringUpload(submit(team, 2, 0L, items(minsu, Status.REMOTE)));
+        Outcome outcome = outcomeOf(submit(team, 2, 0L, items(minsu, Status.LATE))).call();
+
+        assertThat(outcome.code()).isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(submittedItems(submissionId)).isEqualTo(items(minsu, Status.REMOTE));
+        assertThat(submissionVersion(submissionId)).isEqualTo(1L);
+        assertThat(currentEvidenceKeys(submissionId)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-040 [예외] 파일을 올리는 사이 반기 종료가 이미 커밋됐으면 403 ACCESS_DENIED이고 제출을 만들지 않는다")
+    void seasonArchivedDuringUpload() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu);
+
+        duringUpload(() -> jdbc.update("UPDATE activity_season SET status = 'ARCHIVED' WHERE id = ?", seasonId));
+        Outcome outcome = outcomeOf(submit(team, 2, null, items(minsu, Status.PRESENT))).call();
+
+        assertThat(outcome.code()).isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThat(submissions(team)).isZero();
+        verifyUploadsDeleted(team);
     }
 
     // ── ATT-46 승인 ─────────────────────────────────────────────────
