@@ -154,6 +154,8 @@ class HostAccountCleanerTest extends TestcontainersBase {
         Admin deletedHost = fx.admin(fx.member("정다은"));
         em.find(Admin.class, deletedHost.getId()).softDelete();
         em.flush();
+        // DB에 저장된 값(마이크로초)과 비교하려고 다시 읽는다. 메모리 값은 OS에 따라 나노초까지 있다.
+        em.clear();
         LocalDateTime deletedAt = em.find(Admin.class, deletedHost.getId()).getDeletedAt();
 
         archive(active);
