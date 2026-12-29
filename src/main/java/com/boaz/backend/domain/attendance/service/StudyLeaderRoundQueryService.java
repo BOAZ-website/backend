@@ -66,8 +66,9 @@ public class StudyLeaderRoundQueryService {
 
     /** 정해진 진행일이 먼저고, 없는 일반 스터디 회차는 이번 주를 보여 주는 화면이라 오늘이다. */
     private static LocalDate suggestedHeldOn(StudyBoard board, StudyBoard.Round round, Week week) {
-        if (round.heldOn() != null || board.calendar().isMenmen() || week == null) {
-            return round.heldOn();
+        LocalDate heldOn = board.inputHeldOn(round);
+        if (heldOn != null || board.calendar().isMenmen() || week == null) {
+            return heldOn;
         }
         return board.calendar().today();
     }

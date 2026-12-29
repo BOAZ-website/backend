@@ -302,8 +302,19 @@ final class StudyBoard {
                 .map(Round::roundNo).findFirst().orElse(null);
     }
 
+    /**
+     * HOST 입력 화면에 보여 줄 진행일. 승인 대기 제출이 있으면 공식 진행일이 아니라 제출한 날짜다. 화면의 항목이 제출한 값이라 날짜도
+     * 맞춰야 그대로 다시 냈을 때 옛 날짜로 돌아가지 않는다. 모르면 null이다.
+     */
+    LocalDate inputHeldOn(Round round) {
+        return round.pendingHeldOn() != null ? round.pendingHeldOn() : round.heldOn();
+    }
+
     /** HOST 입력 화면에 보여 줄 주차. 진행일을 모르는 일반 스터디 회차는 이번 주(기간 사이 빈 주면 null)다. */
     Week inputWeek(Round round) {
+        if (round.pendingHeldOn() != null) {
+            return calendar.weekOf(round.pendingHeldOn()).orElse(null);
+        }
         if (round.week() != null || calendar.isMenmen()) {
             return round.week();
         }

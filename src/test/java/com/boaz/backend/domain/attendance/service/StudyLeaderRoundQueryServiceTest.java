@@ -8,6 +8,7 @@ import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.attendance.entity.StudyRound;
 import com.boaz.backend.domain.attendance.entity.SubmissionEvidence;
 import com.boaz.backend.global.exception.ErrorCode;
 import org.junit.jupiter.api.DisplayName;
@@ -136,6 +137,29 @@ class StudyLeaderRoundQueryServiceTest extends StudyServiceTestBase {
         assertThat(response.suggestedHeldOn()).isNull();
         assertThat(response.isClosed()).isFalse();
         assertThat(response.canSubmit()).isTrue();
+    }
+
+    @Test
+    @DisplayName("TC-007 공식 진행일이 있는 회차에 다른 날짜의 정정 제출이 승인 대기면, 제출한 진행일과 그 주차를 준다. 승인되면 공식 "
+            + "진행일을 준다")
+    void pendingCorrection() {
+        StudyRound official = direct(1, JULY_22, Status.PRESENT);
+        AttendanceSubmission submission = fx.studySubmission(general, s.week(4), 1, LocalDate.of(2026, 7, 29),
+                AttendanceSubmission.Status.PENDING, seoyeon);
+
+        StudyLeaderRoundResponse response = round(general, 1);
+
+        assertThat(response.suggestedHeldOn()).isEqualTo(LocalDate.of(2026, 7, 29));
+        assertThat(response.week().weekNo()).isEqualTo(4);
+        assertThat(response.isClosed()).isFalse();
+        assertThat(response.canSubmit()).isTrue();
+
+        em.getEntityManager().createQuery("UPDATE AttendanceSubmission a SET a.status = :status WHERE a.id = :id")
+                .setParameter("status", AttendanceSubmission.Status.CONFIRMED).setParameter("id", submission.getId())
+                .executeUpdate();
+        response = round(general, 1);
+        assertThat(response.suggestedHeldOn()).isEqualTo(official.getHeldOn());
+        assertThat(response.week().weekNo()).isEqualTo(3);
     }
 
     @Test
