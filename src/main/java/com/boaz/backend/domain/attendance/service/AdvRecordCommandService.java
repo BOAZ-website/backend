@@ -12,6 +12,7 @@ import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
+import com.boaz.backend.domain.attendance.service.AttendanceRecordService.WriteContext;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -81,7 +82,7 @@ public class AdvRecordCommandService {
         AttendanceSession session = sessionService.getOrCreate(
                 AttendanceSession.adv(group.getActivitySeasonId(), weekId, groupId));
         List<BaseRecordsResponse.Result> results =
-                BaseRecordCommandService.write(recordService, session, adminId, members, cells);
+                BaseRecordCommandService.write(recordService, session, WriteContext.direct(adminId), members, cells);
 
         Map<Long, AttendanceRecord> records = recordRepository.findBySessionId(session.getId()).stream()
                 .collect(Collectors.toMap(AttendanceRecord::getEnrollmentId, Function.identity()));

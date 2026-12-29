@@ -24,6 +24,7 @@ import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -51,6 +52,8 @@ import java.util.stream.IntStream;
  *         만들면 새 기록의 {@code version}도 0이라, {@code record_id}까지 봐야 예전 화면의 요청을 가려낸다</li>
  *     <li>같은 값: 저장값과 같음(기록 없음에 미기록 요청 포함) → {@link Result#UNCHANGED}. 사유를 보지 않는다.
  *         무엇을 같은 값으로 보는지는 {@link CellValue#sameAs}에 있다</li>
+ *     <li>스터디 증빙: 직접 입력으로 결석 기록을 출석으로 바꿈 → {@link Result#INVALID}({@code SUBMISSION_EVIDENCE_REQUIRED}).
+ *         증빙 사진이 필요해 리더의 정정 제출(ATT-71)로만 바꾼다</li>
  *     <li>사유: 기존 기록을 정정·삭제하는데 사유가 없거나, 공백·특수기호·이모지를 뺀 글자가 5자 미만 → {@link Result#INVALID}.
  *         정정 승인({@link ReasonPolicy#REQUIRED_ON_STATUS_CHANGE})은 상태가 바뀌거나 지울 때만 본다</li>
  *     <li>저장 → {@link Result#CREATED}·{@link Result#UPDATED}·{@link Result#DELETED}</li>
@@ -132,27 +135,35 @@ public class AttendanceRecordService {
      *
      * @param actorAdminId 변경을 수행한 계정. 이력의 {@code actor_admin_id}
      * @param recordedBy   기록에 남길 계정. 직접 입력이면 수행 계정, 제출 승인이면 제출한 리더
+     * @param heldOn       스터디 회차의 진행일. 스터디가 아니면 {@code null}
      */
-    public record WriteContext(Source source, ReasonPolicy reasonPolicy, Long actorAdminId, Long recordedBy) {
+    public record WriteContext(Source source, ReasonPolicy reasonPolicy, Long actorAdminId, Long recordedBy,
+                               HeldOnChange heldOn) {
 
         public WriteContext {
             Objects.requireNonNull(source);
             Objects.requireNonNull(reasonPolicy);
         }
 
-        /** BASE·ADV·스터디 운영지원팀 직접 입력. */
+        /** BASE·ADV 운영지원팀 직접 입력. */
         public static WriteContext direct(Long actorAdminId) {
-            return new WriteContext(Source.DIRECT, ReasonPolicy.REQUIRED_ON_CORRECTION, actorAdminId, actorAdminId);
+            return new WriteContext(Source.DIRECT, ReasonPolicy.REQUIRED_ON_CORRECTION, actorAdminId, actorAdminId,
+                    null);
+        }
+
+        /** 스터디 운영지원팀 직접 입력(ATT-50). 진행일이 바뀌면 상태가 같은 칸도 정정이다. */
+        public static WriteContext studyDirect(Long actorAdminId, LocalDate heldOnBefore, LocalDate heldOnAfter) {
+            return direct(actorAdminId).withHeldOn(heldOnBefore, heldOnAfter);
         }
 
         /** 행사 직접 입력. 사유는 선택이다. */
         public static WriteContext directReasonOptional(Long actorAdminId) {
-            return new WriteContext(Source.DIRECT, ReasonPolicy.OPTIONAL, actorAdminId, actorAdminId);
+            return new WriteContext(Source.DIRECT, ReasonPolicy.OPTIONAL, actorAdminId, actorAdminId, null);
         }
 
         /** 리더 제출 승인 반영. 기록에는 제출한 리더를, 이력에는 승인한 계정을 남긴다. */
         public static WriteContext submission(Long approverAdminId, Long submitterAdminId) {
-            return new WriteContext(Source.SUBMISSION, ReasonPolicy.NONE, approverAdminId, submitterAdminId);
+            return new WriteContext(Source.SUBMISSION, ReasonPolicy.NONE, approverAdminId, submitterAdminId, null);
         }
 
         /**
@@ -162,8 +173,25 @@ public class AttendanceRecordService {
          */
         public static WriteContext submissionCorrection(Long approverAdminId, Long submitterAdminId) {
             return new WriteContext(Source.SUBMISSION, ReasonPolicy.REQUIRED_ON_STATUS_CHANGE, approverAdminId,
-                    submitterAdminId);
+                    submitterAdminId, null);
         }
+
+        /** 스터디 회차의 진행일을 더한다. 처음 정하는 회차면 {@code before}가 {@code null}이다. */
+        public WriteContext withHeldOn(LocalDate before, LocalDate after) {
+            return new WriteContext(source, reasonPolicy, actorAdminId, recordedBy, new HeldOnChange(before, after));
+        }
+
+        private LocalDate heldOnBefore() {
+            return heldOn == null ? null : heldOn.before();
+        }
+
+        private LocalDate heldOnAfter() {
+            return heldOn == null ? null : heldOn.after();
+        }
+    }
+
+    /** 이 요청 앞뒤의 회차 진행일. */
+    public record HeldOnChange(LocalDate before, LocalDate after) {
     }
 
     /**
@@ -204,8 +232,8 @@ public class AttendanceRecordService {
     /**
      * 셀 하나의 결과.
      *
-     * @param errorCode {@link Result#INVALID}면 {@code INVALID_INPUT_VALUE}, {@link Result#CONFLICT}면
-     *                  {@code OPTIMISTIC_LOCK_CONFLICT}. 성공이면 {@code null}
+     * @param errorCode {@link Result#INVALID}면 {@code INVALID_INPUT_VALUE}(스터디 결석 → 출석은
+     *                  {@code SUBMISSION_EVIDENCE_REQUIRED}), {@link Result#CONFLICT}면 {@code OPTIMISTIC_LOCK_CONFLICT}. 성공이면 {@code null}
      * @param record    저장 결과, 또는 충돌이면 최신 기록. 미기록이면 {@code null}
      */
     public record CellResult(Long enrollmentId, Long guestId, Result result, ErrorCode errorCode,
@@ -219,33 +247,39 @@ public class AttendanceRecordService {
             };
             return new CellResult(cell.enrollmentId(), cell.guestId(), result, errorCode, record);
         }
+
+        private static CellResult invalid(Cell cell, ErrorCode errorCode, AttendanceRecord record) {
+            return new CellResult(cell.enrollmentId(), cell.guestId(), Result.INVALID, errorCode, record);
+        }
     }
 
     /**
      * 같은 값 판정과 이력 JSON이 함께 보는 칸의 값. 두 곳이 서로 다른 값을 보지 않도록 한곳에 모았다.
      *
      * <p>판정·이력에 넣을 값이 늘면 이 레코드에 필드를 더하고 {@link #of}·{@link #requested}·{@link #sameAs}를 함께
-     * 고친다. 예: 출결-06(#284)의 일반 스터디 진행일 변경(ATT-50)은 상태가 같아도 {@code UPDATED}이고 사유가 필수이며,
-     * 이력에 변경 전후 {@code held_on}을 남긴다. 회차 진행일을 {@link WriteContext}로 넘겨 여기에 {@code heldOn}을
-     * 더하면, 이 서비스를 우회하지 않고 같은 판정 순서·사유 검사·이력을 그대로 쓴다.
+     * 고친다. {@code heldOn}은 스터디 회차의 진행일이다. 기록이 아니라 회차에 저장하지만, 진행일만 바꿔도(ATT-50) 정정이라
+     * 상태가 같은 칸도 {@code UPDATED}이고 이력에 앞뒤 진행일이 남는다. 스터디가 아니면 {@code null}이다.
      */
-    record CellValue(Status status, Modifier modifier, Source source, Long recordedBy) {
+    record CellValue(Status status, Modifier modifier, Source source, Long recordedBy, LocalDate heldOn) {
 
-        static CellValue of(AttendanceRecord record) {
-            return new CellValue(record.getStatus(), record.getModifier(), record.getSource(), record.getRecordedBy());
+        static CellValue of(AttendanceRecord record, LocalDate heldOn) {
+            return new CellValue(record.getStatus(), record.getModifier(), record.getSource(), record.getRecordedBy(),
+                    heldOn);
         }
 
         static CellValue requested(Cell cell, WriteContext context) {
-            return new CellValue(cell.status(), cell.modifier(), context.source(), context.recordedBy());
+            return new CellValue(cell.status(), cell.modifier(), context.source(), context.recordedBy(),
+                    context.heldOnAfter());
         }
 
         /**
-         * 저장값({@code this})과 요청값이 같은가. 직접 입력은 상태·신입 특칙만 본다. 제출 승인 반영은 입력 경로와 기록
+         * 저장값({@code this})과 요청값이 같은가. 직접 입력은 상태·신입 특칙과 진행일만 본다. 제출 승인 반영은 입력 경로와 기록
          * 계정도 본다. 승인하면 기록이 {@code source=SUBMISSION}, {@code recorded_by=제출자}로 바뀌고 이력이 남아야 하므로
          * (ATT-46), 상태가 같아도 직접 입력 기록이나 다른 제출자의 기록이면 {@code UPDATED}다.
          */
         boolean sameAs(CellValue requested) {
-            boolean sameStatus = status == requested.status && modifier == requested.modifier;
+            boolean sameStatus = status == requested.status && modifier == requested.modifier
+                    && Objects.equals(heldOn, requested.heldOn);
             if (requested.source != Source.SUBMISSION) {
                 return sameStatus;
             }
@@ -357,22 +391,33 @@ public class AttendanceRecordService {
         }
 
         // ③ 같은 값
-        if (CellValue.of(existing).sameAs(CellValue.requested(cell, context))) {
+        if (CellValue.of(existing, context.heldOnBefore()).sameAs(CellValue.requested(cell, context))) {
             return CellResult.of(cell, Result.UNCHANGED, existing);
         }
 
-        // ④ 정정·삭제 사유
+        // ④ 스터디 증빙
+        if (needsEvidence(session, context, existing, cell)) {
+            return CellResult.invalid(cell, ErrorCode.SUBMISSION_EVIDENCE_REQUIRED, existing);
+        }
+
+        // ⑤ 정정·삭제 사유
         if (requiresReason(context, existing, cell) && !hasEnoughReason(cell.reason())) {
             return CellResult.of(cell, Result.INVALID, existing);
         }
 
-        // ⑤ 저장
+        // ⑥ 저장
         String reason = correctionReason(context, existing, cell);
         if (cell.status() == null) {
             delete(existing, context, reason);
             return CellResult.of(cell, Result.DELETED, null);
         }
         return CellResult.of(cell, Result.UPDATED, update(existing, context, cell, reason));
+    }
+
+    private static boolean needsEvidence(AttendanceSession session, WriteContext context, AttendanceRecord existing,
+                                         Cell cell) {
+        return session.getActivityType() == AttendanceSession.ActivityType.STUDY && context.source() == Source.DIRECT
+                && existing.getStatus() == Status.ABSENT_STUDY && cell.status() == Status.PRESENT;
     }
 
     private static boolean isValidFormat(AttendanceSession session, Cell cell) {
@@ -450,7 +495,7 @@ public class AttendanceRecordService {
             return CellResult.of(cell, Result.CONFLICT, record);
         }
         attendanceRecordHistoryRepository.save(
-                AttendanceRecordHistory.created(record, snapshot(record), null, context.actorAdminId()));
+                AttendanceRecordHistory.created(record, snapshot(record, context.heldOn(), context.heldOnAfter()), null, context.actorAdminId()));
         return CellResult.of(cell, Result.CREATED, record);
     }
 
@@ -484,16 +529,17 @@ public class AttendanceRecordService {
     }
 
     private AttendanceRecord update(AttendanceRecord record, WriteContext context, Cell cell, String reason) {
-        String before = snapshot(record);
+        String before = snapshot(record, context.heldOn(), context.heldOnBefore());
         record.change(cell.status(), cell.modifier(), context.source(), context.recordedBy());
         flush();
         attendanceRecordHistoryRepository.save(
-                AttendanceRecordHistory.updated(record, before, snapshot(record), reason, context.actorAdminId()));
+                AttendanceRecordHistory.updated(record, before,
+                        snapshot(record, context.heldOn(), context.heldOnAfter()), reason, context.actorAdminId()));
         return record;
     }
 
     private void delete(AttendanceRecord record, WriteContext context, String reason) {
-        String before = snapshot(record);
+        String before = snapshot(record, context.heldOn(), context.heldOnBefore());
         attendanceRecordRepository.delete(record);
         flush();
         attendanceRecordHistoryRepository.save(
@@ -512,14 +558,18 @@ public class AttendanceRecordService {
         }
     }
 
-    private static String snapshot(AttendanceRecord record) {
-        CellValue value = CellValue.of(record);
+    /** {@code held_on}은 스터디({@code change}가 있을 때)만 넣는다. */
+    private static String snapshot(AttendanceRecord record, HeldOnChange change, LocalDate heldOn) {
+        CellValue value = CellValue.of(record, heldOn);
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("status", value.status().name());
         values.put("modifier", value.modifier() == null ? null : value.modifier().name());
         values.put("source", value.source().name());
         values.put("recorded_by", value.recordedBy());
         values.put("version", record.getVersion());
+        if (change != null) {
+            values.put("held_on", heldOn == null ? null : heldOn.toString());
+        }
         try {
             return HISTORY_JSON.writeValueAsString(values);
         } catch (JsonProcessingException e) {

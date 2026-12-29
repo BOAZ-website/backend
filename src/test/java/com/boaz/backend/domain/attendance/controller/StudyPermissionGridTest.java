@@ -1,6 +1,7 @@
 package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.attendance.service.StudyRecordCommandService;
 import com.boaz.backend.domain.attendance.service.StudySheetQueryService;
 import com.boaz.backend.global.config.JacksonConfig;
 import com.boaz.backend.global.security.authz.Permission;
@@ -16,6 +17,7 @@ import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfi
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -32,10 +34,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** 스터디 출결 API의 {@code @PreAuthorize}(2층)만 본다. 기대값은 ATT-48·49의 권한에서 옮겼다. */
+/** 스터디 출결 API의 {@code @PreAuthorize}(2층)만 본다. 기대값은 ATT-48·49·50의 권한에서 옮겼다. */
 @ActiveProfiles("test")
 @WebMvcTest(
     controllers = StudyAttendanceController.class,
@@ -50,6 +53,7 @@ class StudyPermissionGridTest {
     @Autowired MockMvc mockMvc;
 
     @MockitoBean StudySheetQueryService studySheetQueryService;
+    @MockitoBean StudyRecordCommandService studyRecordCommandService;
 
     private record Subject(String label, Admin.Role role, Admin.TeamName team) {
 
@@ -84,20 +88,25 @@ class StudyPermissionGridTest {
 
     private static final List<Endpoint> ENDPOINTS = List.of(
             new Endpoint("ATT-48 GET /study/groups/{id}/sheet", () -> get(BASE + "/study/groups/22/sheet")),
-            new Endpoint("ATT-49 GET /study/groups/{id}/rounds", () -> get(BASE + "/study/groups/22/rounds"))
+            new Endpoint("ATT-49 GET /study/groups/{id}/rounds", () -> get(BASE + "/study/groups/22/rounds")),
+            new Endpoint("ATT-50 PUT /study/records", () -> put(BASE + "/study/records")
+                    .contentType(MediaType.APPLICATION_JSON).content("""
+                            {"group_id": 22, "round_no": 1, "study_row": "GENERAL", "held_on": "2026-07-22",
+                             "cells": [{"enrollment_id": 201, "status": "PRESENT", "record_id": null, "version": null}]}
+                            """))
     );
 
     /** O = 2층 통과, X = 403. */
     private static final String[] GRID = {
-            //                       48    49
-            "(MASTER,서비스운영팀)       O     O",
-            "(SUPER,대표진)             O     O",
-            "(SUPER,차기대표진)          O     O",
-            "(TEAM,서비스운영팀)         X     X",
-            "(TEAM,운영지원팀)           O     O",
-            "(TEAM,기획팀)폴백           X     X",
-            "(HOST,그룹리더)            X     X",
-            "(SUPER,그룹리더)권한0       X     X",
+            //                       48    49    50
+            "(MASTER,서비스운영팀)       O     O     O",
+            "(SUPER,대표진)             O     O     X",
+            "(SUPER,차기대표진)          O     O     X",
+            "(TEAM,서비스운영팀)         X     X     X",
+            "(TEAM,운영지원팀)           O     O     O",
+            "(TEAM,기획팀)폴백           X     X     X",
+            "(HOST,그룹리더)            X     X     X",
+            "(SUPER,그룹리더)권한0       X     X     X",
     };
 
     static Stream<Arguments> grid() {
@@ -129,7 +138,7 @@ class StudyPermissionGridTest {
     }
 
     private void verifyNoServiceCalls() {
-        verifyNoInteractions(studySheetQueryService);
+        verifyNoInteractions(studySheetQueryService, studyRecordCommandService);
     }
 
     @ParameterizedTest(name = "{0}, {1}: {2}")
@@ -148,17 +157,21 @@ class StudyPermissionGridTest {
     }
 
     @Test
-    @DisplayName("TC-002 권한 하나만 가진 계정: 스터디 조회 권한만 조회를 통과하고, ADV 조회·그룹 관리 권한으로는 못 본다")
+    @DisplayName("TC-002 권한 하나만 가진 계정: 스터디 조회 권한은 조회만, 쓰기 권한은 입력만 통과하고, 다른 권한으로는 모두 못 한다")
     void singlePermission() throws Exception {
         Admin admin = AuthFixtures.admin(1L, Admin.Role.TEAM, Admin.TeamName.운영지원팀);
         UsernamePasswordAuthenticationToken studyRead =
                 AuthFixtures.adminAuth(admin, Set.of(Permission.ATTENDANCE_STUDY_READ));
+        UsernamePasswordAuthenticationToken studyWrite =
+                AuthFixtures.adminAuth(admin, Set.of(Permission.ATTENDANCE_STUDY_WRITE));
         UsernamePasswordAuthenticationToken others = AuthFixtures.adminAuth(admin,
                 Set.of(Permission.ATTENDANCE_ADV_READ, Permission.ATTENDANCE_GROUP_WRITE,
                         Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ));
 
         for (Endpoint endpoint : ENDPOINTS) {
-            assertThat(outcomeOf(endpoint, studyRead)).as("스터디 조회 %s", endpoint).isEqualTo("통과");
+            boolean write = endpoint.label().startsWith("ATT-50");
+            assertThat(outcomeOf(endpoint, studyRead)).as("스터디 조회 %s", endpoint).isEqualTo(expected(!write));
+            assertThat(outcomeOf(endpoint, studyWrite)).as("스터디 쓰기 %s", endpoint).isEqualTo(expected(write));
             assertThat(outcomeOf(endpoint, others)).as("다른 권한 %s", endpoint).isEqualTo("거부");
         }
     }

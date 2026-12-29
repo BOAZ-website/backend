@@ -40,7 +40,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, StudyBoardLoader.class, AdvRosterPolicy.class, SeasonQueryService.class,
-        StudySheetQueryService.class, MutableClock.Config.class})
+        StudySheetQueryService.class, StudyRecordCommandService.class, GroupWriteGuard.class, SeasonWriteGuard.class,
+        AttendanceSessionService.class, AttendanceRecordService.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 abstract class StudyServiceTestBase extends TestcontainersBase {
 

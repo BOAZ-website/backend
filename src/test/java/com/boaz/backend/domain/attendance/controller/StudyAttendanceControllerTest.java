@@ -1,8 +1,11 @@
 package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.attendance.dto.request.StudyRecordsRequest;
+import com.boaz.backend.domain.attendance.dto.response.BaseRecordsResponse;
 import com.boaz.backend.domain.attendance.dto.response.BaseSheetResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
+import com.boaz.backend.domain.attendance.dto.response.StudyRecordsResponse;
 import com.boaz.backend.domain.attendance.dto.response.StudyRoundsResponse;
 import com.boaz.backend.domain.attendance.dto.response.StudySheetResponse;
 import com.boaz.backend.domain.attendance.dto.response.SubmissionDetailResponse;
@@ -13,7 +16,9 @@ import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
+import com.boaz.backend.domain.attendance.service.AttendanceRecordService;
 import com.boaz.backend.domain.attendance.service.StudyDisplayStatus;
+import com.boaz.backend.domain.attendance.service.StudyRecordCommandService;
 import com.boaz.backend.domain.attendance.service.StudyResult;
 import com.boaz.backend.domain.attendance.service.StudySheetQueryService;
 import com.boaz.backend.global.common.enums.Track;
@@ -24,24 +29,35 @@ import com.boaz.backend.support.AuthFixtures;
 import com.boaz.backend.support.TestSecurityConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -60,6 +76,7 @@ class StudyAttendanceControllerTest {
     @Autowired MockMvc mockMvc;
 
     @MockitoBean StudySheetQueryService studySheetQueryService;
+    @MockitoBean StudyRecordCommandService studyRecordCommandService;
 
     private static UsernamePasswordAuthenticationToken auth() {
         return AuthFixtures.adminAuth(1L, Admin.Role.TEAM, Admin.TeamName.운영지원팀);
@@ -150,5 +167,83 @@ class StudyAttendanceControllerTest {
         mockMvc.perform(get(BASE + "/groups/9/sheet").with(authentication(auth())))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error_code").value("GROUP_NOT_FOUND"));
+    }
+
+    private static final String CELL =
+            "{\"enrollment_id\": 204, \"status\": \"PRESENT\", \"record_id\": null, \"version\": null}";
+
+    private ResultActions save(String body) throws Exception {
+        return mockMvc.perform(put(BASE + "/records").with(authentication(auth()))
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private static String body(String fields) {
+        return "{\"group_id\": 22, \"round_no\": 5, \"study_row\": \"GENERAL\", " + fields + "}";
+    }
+
+    @Test
+    @DisplayName("ATT-50 TC-012 요청 값과 요청 계정 id를 넘기고 응답은 snake_case다. held_on을 빼면 null로 넘긴다")
+    void saveRecords() throws Exception {
+        when(studyRecordCommandService.save(any(), eq(1L))).thenReturn(new StudyRecordsResponse(
+                new StudyRecordsResponse.Round(555L, 5, LocalDate.of(2026, 8, 5)),
+                new StudyRecordsResponse.Session(535L, StudyRow.GENERAL), true, 1, 1,
+                List.of(new BaseRecordsResponse.Result(204L, AttendanceRecordService.Result.CREATED, null,
+                        new BaseSheetResponse.Record(641L, AttendanceRecord.Status.PRESENT,
+                                AttendanceRecord.Source.DIRECT, 0L)))));
+
+        save(body("\"held_on\": \"2026-08-05\", \"cells\": [" + CELL + "]")).andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"status": 200, "data": {
+                          "study_round": {"study_round_id": 555, "round_no": 5, "held_on": "2026-08-05"},
+                          "session": {"session_id": 535, "study_row": "GENERAL"},
+                          "is_direct_completed": true, "required_count": 1, "recorded_count": 1,
+                          "results": [{"enrollment_id": 204, "result": "CREATED", "error_code": null,
+                            "record": {"record_id": 641, "status": "PRESENT", "source": "DIRECT", "version": 0}}]}}
+                        """, JsonCompareMode.STRICT));
+        save(body("\"cells\": [" + CELL + "]")).andExpect(status().isOk());
+
+        ArgumentCaptor<StudyRecordsRequest> captor = ArgumentCaptor.forClass(StudyRecordsRequest.class);
+        verify(studyRecordCommandService, times(2)).save(captor.capture(), eq(1L));
+        StudyRecordsRequest request = captor.getAllValues().getFirst();
+        assertThat(request.getGroupId()).isEqualTo(22L);
+        assertThat(request.getRoundNo()).isEqualTo(5);
+        assertThat(request.getStudyRow()).isEqualTo(StudyRow.GENERAL);
+        assertThat(request.getHeldOn()).isEqualTo(LocalDate.of(2026, 8, 5));
+        assertThat(request.getCells().getFirst().getEnrollmentId()).isEqualTo(204L);
+        assertThat(captor.getAllValues().getLast().getHeldOn()).isNull();
+    }
+
+    @Test
+    @DisplayName("ATT-50 TC-013 [예외] 본문 형식 오류 → 400 INVALID_INPUT_VALUE, 서비스는 부르지 않는다: 필수 필드 누락, 문자열 숫자, "
+            + "enum·날짜가 아닌 값, cells의 null 항목, 모르는 필드")
+    void invalidRecordsBody() throws Exception {
+        String cells = "\"cells\": [" + CELL + "]";
+        for (String body : List.of(
+                "{\"round_no\": 5, \"study_row\": \"GENERAL\", " + cells + "}",
+                "{\"group_id\": 22, \"study_row\": \"GENERAL\", " + cells + "}",
+                "{\"group_id\": 22, \"round_no\": 5, " + cells + "}",
+                "{\"group_id\": 22, \"round_no\": \"5\", \"study_row\": \"GENERAL\", " + cells + "}",
+                "{\"group_id\": 22, \"round_no\": 5, \"study_row\": \"BASE\", " + cells + "}",
+                body("\"held_on\": \"2026-08-32\", " + cells),
+                body("\"held_on\": \"2026-08-05\""),
+                body("\"cells\": [null]"),
+                body("\"held_on_reason\": \"정정\", " + cells))) {
+            save(body).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+        }
+        verifyNoInteractions(studyRecordCommandService);
+    }
+
+    @Test
+    @DisplayName("ATT-50 TC-014 [예외] 같은 날 제한 → 409, 교착·잠금 대기 시간 초과 → 409 CONCURRENT_REQUEST_CONFLICT")
+    void recordsConflict() throws Exception {
+        when(studyRecordCommandService.save(any(), eq(1L)))
+                .thenThrow(new CustomException(ErrorCode.STUDY_WEEKLY_ROUND_LIMIT_EXCEEDED))
+                .thenThrow(new CannotAcquireLockException("deadlock"));
+
+        save(body("\"cells\": [" + CELL + "]")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error_code").value("STUDY_WEEKLY_ROUND_LIMIT_EXCEEDED"));
+        save(body("\"cells\": [" + CELL + "]")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error_code").value("CONCURRENT_REQUEST_CONFLICT"));
     }
 }
