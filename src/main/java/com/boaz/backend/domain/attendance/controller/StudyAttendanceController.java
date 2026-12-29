@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** 운영진의 스터디 출결(출결-06). */
-@Tag(name = "Attendance Study", description = "스터디 회차 출결 API")
+@Tag(name = "[Admin] Attendance Study", description = "스터디 회차 출결 API")
 @SecurityRequirement(name = "bearerAuth")
 @RestController
 @RequiredArgsConstructor
