@@ -17,7 +17,7 @@
 
 ### Backend
 - **Language:** Java 21
-- **Framework:** Spring Boot 3.4.3
+- **Framework:** Spring Boot 3.5.16
 - **Database:** MySQL
 - **Database Access:** Spring Data JPA, Hibernate
 - **Security:** Spring Security, JWT, OAuth 2.0

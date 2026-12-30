@@ -13,7 +13,7 @@ prod DB의 스키마 변경은 `db/migration/`의 Flyway 마이그레이션 파�
 
 - Flyway는 DB 안의 `flyway_schema_history` 테이블에 실행한 버전을 기록하고, 기록에 없는 파일만 실행한다.
 - `V1__init.sql`은 2026-11-09 기준 prod 스키마(prod `mysqldump --no-data` 결과)다. prod에는 실행하지 않고, 첫 배포 때 "V1까지 적용됨"으로 기록만 한다(아래 "첫 prod 배포").
-- Spring Boot 3.4.3이 관리하는 Flyway 10.20.1은 MySQL 8.1까지만 공식 지원한다. RDS MySQL 8.4에서는 업그레이드 권고 경고(`Flyway upgrade recommended`)가 나오지만 실행은 막지 않는다.
+- Spring Boot 3.5.16이 관리하는 Flyway 11.7.2는 MySQL 8.1까지만 공식 지원한다. RDS MySQL 8.4에서는 업그레이드 권고 경고(`Flyway upgrade recommended`)가 나오지만 실행은 막지 않는다.
 
 ## 엔티티를 바꿀 때
 
@@ -69,7 +69,7 @@ prod DB의 스키마 변경은 `db/migration/`의 Flyway 마이그레이션 파�
    ```sql
    DELETE FROM flyway_schema_history WHERE success = 0 AND version = '<실패한 버전>';
    ```
-   Flyway `repair` 명령은 실패 기록 삭제 외에 체크섬 재정렬도 하므로 쓰지 않는다. 꼭 필요하면 앱과 같은 Flyway 버전(10.20.1)으로, 실패한 배포 커밋의 `src/main/resources/db/migration`을 위치로 지정해 실행한다.
+   Flyway `repair` 명령은 실패 기록 삭제 외에 체크섬 재정렬도 하므로 쓰지 않는다. 꼭 필요하면 앱과 같은 Flyway 버전(11.7.2)으로, 실패한 배포 커밋의 `src/main/resources/db/migration`을 위치로 지정해 실행한다.
 7. 다시 배포한다. 실패한 파일을 고쳐도 되는지는 다른 공유 DB의 기록에 따라 다르다.
    - 어느 공유 DB(prod, dev)에도 성공 기록이 없으면: 파일을 고쳐 PR로 올린다.
    - 다른 공유 DB(예: dev)에서 이미 성공했으면: 파일은 그대로 둔다. 고치면 그 DB에서 체크섬 불일치로 앱이 뜨지 않는다. 실패 원인(기존 데이터, 잠금 등)과 실제 스키마를 복구한 뒤 같은 파일로 다시 배포한다.

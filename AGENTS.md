@@ -75,7 +75,7 @@
 
 ## 이 저장소
 
-BOAZ 홈페이지와 관리자 콘솔이 쓰는 API 서버(Java 21, Spring Boot 3.4, JPA, MySQL). 설치·환경 변수·실행은 `README.md` "Getting Started"를 본다.
+BOAZ 홈페이지와 관리자 콘솔이 쓰는 API 서버(Java 21, Spring Boot 3.5, JPA, MySQL). 설치·환경 변수·실행은 `README.md` "Getting Started"를 본다.
 
 - PR 전 검사: `./gradlew test`. Repository·통합 테스트가 Testcontainers를 쓰므로 Docker를 켜 둔다.
 - `local` 프로필은 시작할 때 테이블을 새로 만들고 `data.sql`로 비운 뒤 초기 데이터를 넣는다. 남겨야 할 데이터를 로컬 DB에 두지 않는다.
