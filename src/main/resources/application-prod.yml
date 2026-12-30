@@ -87,6 +87,8 @@ server:
   tomcat:
     # 업로드 한도를 넘은 요청의 남은 본문을 읽고 버리는 크기. 기본 2MB를 넘게 남으면 400 응답 전에 연결을 끊는다
     max-swallow-size: 50MB
+    # multipart 파트 하나의 헤더 한도. 기본 512B면 긴 한글 파일 이름을 올릴 때 거부된다(#339)
+    max-part-header-size: 8KB
   forward-headers-strategy: native
 
 springdoc:
