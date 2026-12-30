@@ -42,16 +42,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 담당 그룹 판정 격자. 실제 MySQL에 그룹장 관계를 만들고, 유효 권한({@link EffectivePermissions}의 리더십 파생)과
  * {@link ScopeGuard#checkGroupEntry}를 이어 본다. ADV 리더 입력(ATT-67~69, 출결-05)은 서비스가 있지만 스터디 리더 입력
  * (ATT-70·71, 출결-06)은 아직 없어, 두 그룹 종류를 같은 격자로 보려고 서비스 대신 두 컴포넌트를 직접 부른다. 기대값은
- * ATT-67~71의 "필요한 permission"·"대상 조건"과 #285 오너 결정(2026-12-24)에서 옮겼다.
+ * ATT-67~71에서 옮겼다.
  *
- * <ul>
- *   <li>리더 경로는 HOST 전용이라 모든 그룹 권한(운영지원팀)으로는 통과하지 않는다.</li>
- *   <li>반기 ACTIVE면 스터디 운영 기간이 끝나도 통과한다. DRAFT·ARCHIVED 반기 그룹은 그룹장이어도 403이다.</li>
- *   <li>마감이 지난 주차도 막지 않는다(지각 제출). ADV는 리더 입력 시작 주차 전이면 409 LEADER_ENTRY_NOT_OPEN이다.</li>
- * </ul>
- *
- * <p>설계 6.2의 주체 중 "담당 그룹 permission을 오버라이드로 회수한 스터디장"은 없다. 커스텀 권한(ADMIN-12)이
- * {@code _OWN_GROUP_} 권한을 받지 않는다. 동작 중 삭제는 리더 경로에 없다.
+ * <p>커스텀 권한(ADMIN-12)으로는 {@code _OWN_GROUP_} 권한을 주거나 회수할 수 없어 그런 주체는 격자에 없다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)

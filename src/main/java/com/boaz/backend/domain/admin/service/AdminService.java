@@ -110,7 +110,7 @@ public class AdminService {
 
     /**
      * 계정 발급 검증의 첫 단계. 회원을 {@code FOR SHARE}로 잠그고 상태를 본다. 운영진 계정 생성(ADMIN-02)과 HOST 계정
-     * 발급(ATT-81)이 같이 쓰고 상태 조건({@link AccountHolderRule})만 다르게 넘긴다(HOST 설계 3.2 "발급 검증").
+     * 발급(ATT-81)이 같이 쓰고 상태 조건({@link AccountHolderRule})만 다르게 넘긴다.
      * 잠금은 탈퇴 처리와 동시에 실행돼도 탈퇴한 회원에게 계정이 생기지 않게 하려는 것이다.
      *
      * @throws CustomException 회원이 없거나 삭제됐으면 404 {@code MEMBER_NOT_FOUND}, 상태가 맞지 않으면 409

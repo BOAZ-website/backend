@@ -9,8 +9,8 @@ import jakarta.validation.constraints.Pattern;
 import lombok.Getter;
 
 /**
- * HOST 계정 발급(ATT-81). 대상은 경로 그룹의 현재 그룹장이고, {@code enrollment_id}로 발급 창을 연 뒤 그룹장이 바뀌지
- * 않았는지 확인한다. 이름·기수·부문·역할·팀은 받지 않는다. username·비밀번호 형식은 운영진 계정 생성(ADMIN-02)과 같다.
+ * HOST 계정 발급(ATT-81). 서비스는 {@code enrollment_id}가 경로 그룹의 현재 그룹장 등록과 같은지 본다. 이름·기수·부문·역할·팀은
+ * 받지 않는다. username·비밀번호 형식 검증은 운영진 계정 생성(ADMIN-02)과 같은 정규식을 쓴다.
  */
 @Getter
 public class HostAccountIssueRequest extends BaseRequest {

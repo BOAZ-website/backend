@@ -99,9 +99,8 @@ public interface AdminGroupLeaderRepository extends JpaRepository<AdminGroupLead
 
     /**
      * 회원이 HOST 계정을 유지할 그룹을 맡고 있는지(그룹장 교체·그룹 삭제 뒤 HOST 계정 정리). 삭제되지 않은 그룹의 현재
-     * 그룹장이고 그 그룹의 반기가 DRAFT 또는 ACTIVE이면 유지한다. 스터디 운영 기간이 끝나도 반기가 ACTIVE면 HOST가 제출할 수
-     * 있어(ATT-70·71, 출결 담당 결정 2026-12-19) 운영 기간으로 거르지 않는다(#285 오너 결정 2026-12-24). 시작 전 반기의
-     * 그룹장도 유지한다. 반기 종료 정리는 이 판정을 쓰지 않고 HOST 계정을 모두 지운다(ATT-11).
+     * 그룹장이고 그 그룹의 반기가 DRAFT 또는 ACTIVE이면 유지한다. 스터디 운영 기간으로는 거르지 않는다(ATT-28·31). 반기 종료
+     * 정리(ATT-11)는 이 판정을 쓰지 않는다.
      *
      * @param excludedGroupId 방금 해임한 그룹. 없으면 null
      */

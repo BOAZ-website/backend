@@ -34,8 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * HOST 계정 발급(ATT-81)의 {@code @PreAuthorize}(2층)만 본다. 기대값은 명세서 "필요한 permission"(HOST_ACCOUNT_WRITE)과
- * "기본으로 가진 계정"(서비스운영팀장 MASTER, 운영지원팀)에서 옮겼다. 그룹장 자신(HOST)도 발급할 수 없다.
+ * HOST 계정 발급(ATT-81)의 {@code @PreAuthorize}(2층)만 본다. 기대값은 ATT-81에서 옮겼다.
  */
 @ActiveProfiles("test")
 @WebMvcTest(

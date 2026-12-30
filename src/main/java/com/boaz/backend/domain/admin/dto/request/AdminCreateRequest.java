@@ -16,7 +16,7 @@ import lombok.Getter;
 @Getter
 public class AdminCreateRequest extends BaseRequest {
 
-    /** 로그인 ID 형식. HOST 계정 발급(ATT-81)도 같다(BE 7차 회의 2026-11-15 결정). */
+    /** 로그인 ID 형식. HOST 계정 발급(ATT-81)도 같다. */
     public static final String USERNAME_REGEXP = "^[a-z0-9_]{4,20}$";
 
     /** 초기 비밀번호 형식. HOST 계정 발급(ATT-81)도 같다. */

@@ -13,9 +13,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * HOST 전용 계정을 서버가 정리한다(HOST 설계 3.4). 운영지원팀이 직접 지우는 경로는 없다. 운영진 계정(MASTER·SUPER·TEAM)은
- * 그룹장을 그만두거나 반기가 끝나도 유지한다. 지울 때는 계정 삭제(ADMIN-05)처럼 {@code deleted_at}을 기록하고 그 계정의
- * refresh token을 지운다. 다음 요청부터 인증이 실패한다.
+ * HOST 전용 계정 정리(ATT-11·28·31). 운영진 계정(MASTER·SUPER·TEAM)은 지우지 않는다. 지울 때는 계정 삭제(ADMIN-05)처럼
+ * {@code deleted_at}을 기록하고 그 계정의 refresh token을 지운다. 다음 요청부터 인증이 실패한다.
  *
  * <ul>
  *   <li>그룹장 교체(ATT-31)·그룹 삭제(ATT-28): 해임한 뒤 {@link #cleanupAfterRevoke}. 맡은 그룹이 남지 않은 계정만 지운다.
@@ -53,8 +52,7 @@ public class HostAccountCleaner {
 
     /**
      * 반기 종료 정리(ATT-11). 삭제되지 않은 HOST 계정을 모두 지운다. 다음 반기(DRAFT) 그룹장이어도, 그 반기에 그룹장 행이 없는
-     * 계정이어도 지운다(ATT-11 2026-11-15 결정, #285 오너 결정 2026-12-29). 다음 반기 그룹장은 그 반기가 ACTIVE가 된 뒤 HOST
-     * 계정 발급(ATT-81)으로 새 계정을 받는다. 계정 행은 id 오름차순으로 하나씩 잠근다.
+     * 계정이어도 지운다. 계정 행은 id 오름차순으로 하나씩 잠근다.
      *
      * <p>호출하는 쪽은 반기 행을 배타 잠금하고 ARCHIVED로 바꾼 뒤 같은 트랜잭션에서 부른다. HOST 계정 발급(ATT-81)은 ACTIVE
      * 반기를 공유 잠금한 뒤에만 되므로, 반기를 배타 잠금한 뒤에는 새 HOST 계정이 생기지 않는다.

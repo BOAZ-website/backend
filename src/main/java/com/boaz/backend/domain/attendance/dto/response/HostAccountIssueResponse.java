@@ -4,7 +4,7 @@ import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.member.entity.Member;
 import io.swagger.v3.oas.annotations.media.Schema;
 
-/** HOST 계정 발급(ATT-81) 결과. 비밀번호는 담지 않는다. FE는 {@code leader}로 "발급 필요" 표시를 지운다. */
+/** HOST 계정 발급(ATT-81) 결과. 비밀번호는 담지 않는다. */
 public record HostAccountIssueResponse(
         @Schema(description = "만든 계정 id", example = "903") Long adminId,
         @Schema(description = "로그인 ID", example = "minsu_kim") String username,
