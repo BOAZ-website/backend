@@ -42,7 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * HOST 리더 입력 API의 {@code @PreAuthorize}(2층)만 본다. 기대값은 명세서(ATT-67~69)의 "필요한 permission"·"기본으로 가진
+ * HOST 리더 입력 API의 {@code @PreAuthorize}(2층)만 본다. 기대값은 명세서(ATT-67~71)의 "필요한 permission"·"기본으로 가진
  * 계정"에서 옮겼다. 담당 그룹 권한은 기본 세트에 없고 현재 그룹장에게 파생되므로(#285), 기본 세트만 가진 계정은 모두 403이다.
  */
 @ActiveProfiles("test")

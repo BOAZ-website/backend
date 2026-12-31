@@ -9,9 +9,7 @@ import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.security.JwtProvider;
-import com.boaz.backend.global.security.authz.Permission;
 import com.boaz.backend.global.util.S3Service;
-import com.boaz.backend.support.AuthFixtures;
 import com.boaz.backend.support.TestcontainersBase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,13 +34,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -51,7 +47,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * HOST 스터디 회차 제출(ATT-70·71)부터 운영진 확인·승인(ATT-44·46)과 출결표(ATT-48)까지를 실제 필터·컨트롤러·서비스·MySQL로 잇는다.
- * S3만 목이다. 계정과 권한을 넣는 방법은 {@link SubmissionIntegrationTest}와 같다.
+ * S3만 목이다. HOST도 운영진도 실제 토큰으로 불러, 그룹장에게 파생된 담당 그룹 권한과 담당 그룹 판정({@code ScopeGuard})까지 실제로
+ * 거친다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -122,11 +119,9 @@ class StudySubmissionIntegrationTest extends TestcontainersBase {
                   {"enrollment_id": %d, "study_row": "GENERAL", "status": "%s"},
                   {"enrollment_id": %d, "study_row": "GENERAL", "status": "PRESENT"}]}
                 """.formatted(version, heldOn, jihun.getId(), jihunStatus, seoyeon.getId());
-        return perform(multipart(HttpMethod.PUT, leaderPath)
+        return perform(withToken(multipart(HttpMethod.PUT, leaderPath)
                 .file(new MockMultipartFile("data", "", MediaType.APPLICATION_JSON_VALUE, data.getBytes()))
-                .file(new MockMultipartFile("photo", "evidence.png", "image/png", PNG))
-                .with(authentication(AuthFixtures.adminAuth(host,
-                        Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE)))));
+                .file(new MockMultipartFile("photo", "evidence.png", "image/png", PNG)), host));
     }
 
     private MockHttpServletRequestBuilder withToken(MockHttpServletRequestBuilder request, Admin admin) {
@@ -199,8 +194,7 @@ class StudySubmissionIntegrationTest extends TestcontainersBase {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(3));
         assertThat(records()).isEqualTo(List.of("2026-07-29/PRESENT/SUBMISSION", "2026-07-29/PRESENT/SUBMISSION"));
         assertSheet(operator, "CONFIRMED", 1);
-        perform(get(leaderPath).with(authentication(AuthFixtures.adminAuth(host,
-                Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ))))).andExpect(status().isOk())
+        perform(withToken(get(leaderPath), host)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.can_submit").value(true))
                 .andExpect(jsonPath("$.data.suggested_round_no").value(2));
     }

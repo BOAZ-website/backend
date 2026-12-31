@@ -28,6 +28,7 @@ import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.EffectivePermissions;
 import com.boaz.backend.global.security.authz.Permission;
 import com.boaz.backend.global.util.S3Service;
 import com.boaz.backend.support.CommittedRuleSet;
@@ -109,6 +110,7 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
     @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
+    @Autowired EffectivePermissions effectivePermissions;
     @MockitoBean S3Service s3Service;
     @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
 
@@ -314,13 +316,19 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
 
     // ── 도우미: 요청 ─────────────────────────────────────────────────
 
+    /** 제출하는 계정. 유효 권한은 인증 때처럼 요청마다 계산한다. */
+    private Admin host() {
+        return tx.execute(status -> em.find(Admin.class, hostId));
+    }
+
     private Callable<StudyLeaderSubmissionResponse> submit(int roundNo, Long version, String heldOn, String status) {
         return () -> {
             Map<String, Object> body = new HashMap<>();
             body.put("version", version);
             body.put("held_on", heldOn);
             body.put("items", List.of(Map.of("enrollment_id", enrollmentId, "study_row", "GENERAL", "status", status)));
-            return submissionService.submit(hostId, studyId, roundNo,
+            Admin host = host();
+            return submissionService.submit(host, effectivePermissions.of(host), studyId, roundNo,
                     SeasonRequests.read(body, StudyLeaderSubmissionRequest.class),
                     List.of(new MockMultipartFile("photo", "photo.png", "image/png", PNG)), null);
         };
@@ -575,7 +583,8 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
             body.put("items", List.of(
                     Map.of("enrollment_id", enrollmentId, "study_row", "MENMEN", "status", PRESENT),
                     Map.of("enrollment_id", enrollmentId, "study_row", "CHINBA", "status", PRESENT)));
-            return submissionService.submit(hostId, studyId, 7,
+            Admin host = host();
+            return submissionService.submit(host, effectivePermissions.of(host), studyId, 7,
                     SeasonRequests.read(body, StudyLeaderSubmissionRequest.class),
                     List.of(new MockMultipartFile("photo", "photo.png", "image/png", PNG)), null);
         };

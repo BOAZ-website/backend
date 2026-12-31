@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.request.StudyLeaderSubmissionRequest;
 import com.boaz.backend.domain.attendance.dto.response.StudyLeaderSubmissionResponse;
 import com.boaz.backend.domain.attendance.dto.response.StudyRoundsResponse;
@@ -16,6 +17,8 @@ import com.boaz.backend.domain.attendance.service.SeasonSchedule.Week;
 import com.boaz.backend.domain.attendance.service.SubmissionEvidenceStorage.UploadedEvidence;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.AccessAction;
+import com.boaz.backend.global.security.authz.Permission;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -79,20 +82,20 @@ class StudyLeaderSubmissionWriter {
 
     /** 파일을 올리기 전에 잠그지 않고 같은 판정을 한다. 통과해도 {@link #save}가 잠근 뒤 다시 본다. */
     @Transactional(readOnly = true)
-    void precheck(Long adminId, Long groupId, int roundNo, StudyLeaderSubmissionRequest request, boolean photoSent,
-                  boolean pdfSent) {
-        ActivityGroup study = leaderGroupAccess.study(adminId, groupId);
+    void precheck(Admin admin, Set<Permission> permissions, Long groupId, int roundNo,
+                  StudyLeaderSubmissionRequest request, boolean photoSent, boolean pdfSent) {
+        ActivityGroup study = leaderGroupAccess.study(admin, permissions, groupId, AccessAction.WRITE);
         StoredSeasonSchedule stored = seasonQueryService.load(seasonQueryService.findSeason(study.getActivitySeasonId()));
         verify(boardLoader.load(stored, study), roundNo, request, photoSent, pdfSent);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    StudyLeaderSubmissionResponse save(Long adminId, Long groupId, int roundNo, StudyLeaderSubmissionRequest request,
-                                       List<UploadedEvidence> uploaded) {
+    StudyLeaderSubmissionResponse save(Admin admin, Set<Permission> permissions, Long groupId, int roundNo,
+                                       StudyLeaderSubmissionRequest request, List<UploadedEvidence> uploaded) {
         // open-in-view라 사전 검사 때 읽은 엔티티가 남아 있다. 비워야 파일을 올리는 사이 끝난 승인·재제출·반기 종료를 본다.
         entityManager.clear();
         GroupWriteGuard.LockedGroup locked =
-                leaderGroupWriteGuard.lock(adminId, groupId, ActivityGroup.GroupType.STUDY);
+                leaderGroupWriteGuard.lock(admin, permissions, groupId, ActivityGroup.GroupType.STUDY);
         Optional<AttendanceSubmission> existing = submissionRepository.findStudyForUpdate(groupId, roundNo);
         // 지울 항목과 넣을 항목의 등록을 먼저 공유 잠금한다(SeasonWriteGuard 잠금 순서).
         Set<Long> touched = request.getItems().stream().map(StudyLeaderSubmissionRequest.Item::getEnrollmentId)
@@ -110,7 +113,7 @@ class StudyLeaderSubmissionWriter {
         AttendanceSubmission submission = existing.map(s -> resubmit(s, weekId, now)).orElseGet(() ->
                 submissionRepository.save(AttendanceSubmission.builder()
                         .groupId(groupId).weekId(weekId).roundNo(roundNo).status(AttendanceSubmission.Status.PENDING)
-                        .submittedBy(adminId).submittedAt(now)
+                        .submittedBy(admin.getId()).submittedAt(now)
                         .build()));
         // UNIQUE가 걸린 항목은 등록 id 오름차순으로 넣는다. 멘멘의 진행일은 주차와 활동 요일로 정해져 저장하지 않는다.
         itemRepository.saveAll(request.getItems().stream()

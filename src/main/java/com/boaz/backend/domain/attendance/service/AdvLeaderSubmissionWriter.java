@@ -46,7 +46,7 @@ import java.util.stream.Collectors;
  * 막는 이유({@link AdvWeekState#leaderSubmitBlockedReason}) → 409 {@code OPTIMISTIC_LOCK_CONFLICT} → 400
  * {@code SUBMISSION_ITEM_NOT_MEMBER} → 400 {@code INVALID_INPUT_VALUE}(빠진 팀원) → 400 {@code SUBMISSION_EVIDENCE_REQUIRED}.
  *
- * <p><b>잠금 순서.</b> 반기 S → 그룹 X({@link GroupWriteGuard}) → 제출 X → 항목의 반기 등록 S(id 오름차순) → 항목·증빙. 그룹 X라
+ * <p><b>잠금 순서.</b> 반기 S → 그룹 X({@link LeaderGroupWriteGuard}) → 제출 X → 항목의 반기 등록 S(id 오름차순) → 항목·증빙. 그룹 X라
  * 같은 팀의 제출, 직접 입력(ATT-42), 구성원 변경(ATT-29·30), 그룹장 교체(ATT-31)와 한 줄로 선다. 잠금을 기다리는 동안 커밋된
  * 값을 일반 읽기로 보려고 READ COMMITTED로 실행한다.
  */
@@ -55,8 +55,8 @@ import java.util.stream.Collectors;
 class AdvLeaderSubmissionWriter {
 
     private final LeaderGroupAccess leaderGroupAccess;
+    private final LeaderGroupWriteGuard leaderGroupWriteGuard;
     private final ScopeGuard scopeGuard;
-    private final GroupWriteGuard groupWriteGuard;
     private final SeasonQueryService seasonQueryService;
     private final SeasonWeekRepository weekRepository;
     private final AttendanceSubmissionRepository submissionRepository;
@@ -86,7 +86,8 @@ class AdvLeaderSubmissionWriter {
         // 요청 하나가 영속성 컨텍스트를 계속 쓰므로(open-in-view) 사전 검사 때 읽은 엔티티가 남아 있다. 비우지 않으면 잠금 읽기가 그
         // 옛 엔티티를 돌려줘, 파일을 올리는 사이 끝난 승인·재제출·반기 종료를 놓친다.
         entityManager.clear();
-        GroupWriteGuard.LockedGroup locked = lockOwnTeam(admin, permissions, groupId);
+        GroupWriteGuard.LockedGroup locked =
+                leaderGroupWriteGuard.lock(admin, permissions, groupId, ActivityGroup.GroupType.ADV_TEAM);
         ActivitySeason season = locked.season();
         Optional<AttendanceSubmission> existing = submissionRepository.findAdvForUpdate(groupId, weekId);
         // 지울 항목과 넣을 항목의 등록을 먼저 공유 잠금한다(SeasonWriteGuard 잠금 순서).
@@ -117,24 +118,6 @@ class AdvLeaderSubmissionWriter {
         return new AdvLeaderSubmissionResponse(submission.getId(), submission.getStatus(), submission.getVersion(),
                 submission.getSubmittedAt().atZone(clock.getZone()).toOffsetDateTime(), null,
                 request.getItems().size(), evidenceStorage.currentEvidences(submission.getId()));
-    }
-
-    /**
-     * 반기 S → 그룹 X로 잠그고 담당 ADV 팀인지 잠근 값으로 다시 본다({@link LeaderGroupAccess#checkLockedAdvTeam}). 그룹이
-     * 없거나 삭제됐거나 반기가 종료됐으면 다른 그룹이 있는지 알려 주지 않도록 404·409가 아니라 403이다.
-     */
-    private GroupWriteGuard.LockedGroup lockOwnTeam(Admin admin, Set<Permission> permissions, Long groupId) {
-        GroupWriteGuard.LockedGroup locked;
-        try {
-            locked = groupWriteGuard.lock(groupId);
-        } catch (CustomException e) {
-            if (e.getErrorCode() == ErrorCode.GROUP_NOT_FOUND || e.getErrorCode() == ErrorCode.SEASON_ARCHIVED) {
-                throw new CustomException(ErrorCode.ACCESS_DENIED);
-            }
-            throw e;
-        }
-        leaderGroupAccess.checkLockedAdvTeam(admin, permissions, locked);
-        return locked;
     }
 
     /** 같은 행을 고친다. 제출 id와 {@code submitted_by}는 그대로고 {@code submitted_at}과 version이 바뀐다. 항목은 다시 넣는다. */

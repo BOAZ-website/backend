@@ -72,8 +72,8 @@ import static org.mockito.Mockito.when;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, AdvLeaderSubmissionService.class, AdvLeaderSubmissionWriter.class, LeaderGroupAccess.class,
-        GroupWriteGuard.class, SeasonWriteGuard.class, SeasonQueryService.class, AdvRosterPolicy.class,
-        SubmissionEvidenceStorage.class, EffectivePermissions.class, ScopeGuard.class,
+        LeaderGroupWriteGuard.class, GroupWriteGuard.class, SeasonWriteGuard.class, SeasonQueryService.class,
+        AdvRosterPolicy.class, SubmissionEvidenceStorage.class, EffectivePermissions.class, ScopeGuard.class,
         MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("HOST ADV 주차 출결 제출")

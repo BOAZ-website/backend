@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderWeekResponse;
 import com.boaz.backend.domain.attendance.dto.response.StudyLeaderRoundResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
@@ -8,6 +9,8 @@ import com.boaz.backend.domain.attendance.entity.SubmissionItem;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.TeamMemberRow;
 import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Week;
+import com.boaz.backend.global.security.authz.AccessAction;
+import com.boaz.backend.global.security.authz.Permission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +20,7 @@ import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -36,8 +40,8 @@ public class StudyLeaderRoundQueryService {
     private final Clock clock;
 
     /** 담당 스터디가 아니면 403, 회차가 계획 회차 밖이면 400이다. 담당 검사를 먼저 해 다른 그룹이 있는지 알려 주지 않는다. */
-    public StudyLeaderRoundResponse getRound(Long adminId, Long groupId, int roundNo) {
-        ActivityGroup study = leaderGroupAccess.study(adminId, groupId);
+    public StudyLeaderRoundResponse getRound(Admin admin, Set<Permission> permissions, Long groupId, int roundNo) {
+        ActivityGroup study = leaderGroupAccess.study(admin, permissions, groupId, AccessAction.READ);
         StoredSeasonSchedule stored = seasonQueryService.load(seasonQueryService.findSeason(study.getActivitySeasonId()));
         StudyBoard board = boardLoader.load(stored, study);
         StudyBoard.Round round = board.round(roundNo);

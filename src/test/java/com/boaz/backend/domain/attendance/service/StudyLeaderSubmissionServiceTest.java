@@ -14,6 +14,7 @@ import com.boaz.backend.domain.attendance.entity.SubmissionEvidence;
 import com.boaz.backend.domain.attendance.entity.SubmissionItem;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.Permission;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.openapitools.jackson.nullable.JsonNullable;
@@ -26,7 +27,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -88,8 +91,8 @@ class StudyLeaderSubmissionServiceTest extends StudyServiceTestBase {
     private StudyLeaderSubmissionResponse submit(ActivityGroup group, int roundNo, StudyLeaderSubmissionRequest request,
                                                  List<MultipartFile> photo, List<MultipartFile> pdf) {
         flushAndClear();
-        StudyLeaderSubmissionResponse response =
-                service.submit(jihunAdmin.getId(), group.getId(), roundNo, request, photo, pdf);
+        StudyLeaderSubmissionResponse response = service.submit(jihunAdmin, permissionsOf(jihunAdmin), group.getId(),
+                roundNo, request, photo, pdf);
         flushAndClear();
         return response;
     }
@@ -335,7 +338,8 @@ class StudyLeaderSubmissionServiceTest extends StudyServiceTestBase {
 
         assertRejected(ErrorCode.ACCESS_DENIED, others, 1, request);
         assertRejected(ErrorCode.ACCESS_DENIED, team, 1, request);
-        assertError(() -> service.submit(jihunAdmin.getId(), 999_999L, 1, request, PHOTO, null), ErrorCode.ACCESS_DENIED);
+        assertError(() -> service.submit(jihunAdmin, permissionsOf(jihunAdmin), 999_999L, 1, request, PHOTO, null),
+                ErrorCode.ACCESS_DENIED);
         setSeasonStatus(ActivitySeason.Status.ARCHIVED);
         assertRejected(ErrorCode.ACCESS_DENIED, general, 1, request);
         verifyNothingUploaded();
@@ -354,5 +358,29 @@ class StudyLeaderSubmissionServiceTest extends StudyServiceTestBase {
 
         verify(s3Service).deleteFile(anyString(), endsWith(".png"));
         verify(s3Service).deleteFile(anyString(), endsWith(".pdf"));
+    }
+
+    @Test
+    @DisplayName("TC-017 [예외] 그룹장이어도 스터디 담당 그룹 쓰기 권한이 없으면 403. 그 권한이 있어도 해임됐거나 스터디가 삭제됐거나 반기가 "
+            + "진행 중이 아니면 403 ACCESS_DENIED이고 파일을 올리지 않는다")
+    void ownGroupOnly() {
+        Set<Permission> write = Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE);
+        Set<Permission> others = EnumSet.complementOf(EnumSet.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE));
+        flushAndClear();
+        assertDenied(others, general, generalRequest(null, JULY_31, Status.PRESENT));
+
+        setSeasonStatus(ActivitySeason.Status.DRAFT);
+        assertDenied(write, general, generalRequest(null, JULY_31, Status.PRESENT));
+        setSeasonStatus(ActivitySeason.Status.ACTIVE);
+        deleteGroup(general);
+        assertDenied(write, general, generalRequest(null, JULY_31, Status.PRESENT));
+        revokeLeader(menmen);
+        assertDenied(write, menmen, menmenRequest(null));
+        verifyNothingUploaded();
+    }
+
+    private void assertDenied(Set<Permission> permissions, ActivityGroup group, StudyLeaderSubmissionRequest request) {
+        assertError(() -> service.submit(jihunAdmin, permissions, group.getId(), 1, request, PHOTO, PDF),
+                ErrorCode.ACCESS_DENIED);
     }
 }

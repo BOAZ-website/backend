@@ -11,6 +11,7 @@ import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.StudyRound;
 import com.boaz.backend.domain.attendance.entity.SubmissionEvidence;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.Permission;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,7 +19,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -32,7 +35,7 @@ class StudyLeaderRoundQueryServiceTest extends StudyServiceTestBase {
 
     private StudyLeaderRoundResponse round(ActivityGroup group, int roundNo) {
         flushAndClear();
-        return service.getRound(jihunAdmin.getId(), group.getId(), roundNo);
+        return service.getRound(jihunAdmin, permissionsOf(jihunAdmin), group.getId(), roundNo);
     }
 
     @Test
@@ -174,7 +177,8 @@ class StudyLeaderRoundQueryServiceTest extends StudyServiceTestBase {
         fx.assignLeader(team, jihun);
         assertError(() -> round(others, 1), ErrorCode.ACCESS_DENIED);
         assertError(() -> round(team, 1), ErrorCode.ACCESS_DENIED);
-        assertError(() -> service.getRound(jihunAdmin.getId(), 999_999L, 1), ErrorCode.ACCESS_DENIED);
+        assertError(() -> service.getRound(jihunAdmin, permissionsOf(jihunAdmin), 999_999L, 1),
+                ErrorCode.ACCESS_DENIED);
 
         setSeasonStatus(ActivitySeason.Status.ARCHIVED);
         assertError(() -> round(general, 1), ErrorCode.ACCESS_DENIED);
@@ -193,5 +197,25 @@ class StudyLeaderRoundQueryServiceTest extends StudyServiceTestBase {
         assertThat(response.week().weekNo()).isEqualTo(4);
         assertThat(response.canSubmit()).isTrue();
         assertThat(response.blockedReason()).isNull();
+    }
+
+    @Test
+    @DisplayName("TC-009 [예외] 그룹장이어도 스터디 담당 그룹 조회 권한이 없으면 403. 그 권한이 있어도 해임됐거나 스터디가 삭제됐거나 반기가 "
+            + "진행 중이 아니면 403 ACCESS_DENIED")
+    void ownGroupOnly() {
+        Set<Permission> read = Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ);
+        flushAndClear();
+        assertThat(service.getRound(jihunAdmin, read, general.getId(), 1).roundNo()).isEqualTo(1);
+
+        Set<Permission> others = EnumSet.complementOf(EnumSet.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ));
+        assertError(() -> service.getRound(jihunAdmin, others, general.getId(), 1), ErrorCode.ACCESS_DENIED);
+
+        setSeasonStatus(ActivitySeason.Status.DRAFT);
+        assertError(() -> service.getRound(jihunAdmin, read, general.getId(), 1), ErrorCode.ACCESS_DENIED);
+        setSeasonStatus(ActivitySeason.Status.ACTIVE);
+        deleteGroup(general);
+        assertError(() -> service.getRound(jihunAdmin, read, general.getId(), 1), ErrorCode.ACCESS_DENIED);
+        revokeLeader(menmen);
+        assertError(() -> service.getRound(jihunAdmin, read, menmen.getId(), 1), ErrorCode.ACCESS_DENIED);
     }
 }

@@ -135,7 +135,8 @@ public class LeaderAttendanceController {
             @AuthenticationPrincipal AdminUserDetails userDetails
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
-                studyLeaderRoundQueryService.getRound(userDetails.getAdmin().getId(), groupId, roundNo)));
+                studyLeaderRoundQueryService.getRound(userDetails.getAdmin(), userDetails.getPermissions(), groupId,
+                        roundNo)));
     }
 
     @Operation(summary = "스터디 회차 출결 제출 (ATT-71)",
@@ -168,7 +169,7 @@ public class LeaderAttendanceController {
             @RequestPart(value = "pdf", required = false) List<MultipartFile> pdfs,
             @AuthenticationPrincipal AdminUserDetails userDetails
     ) {
-        return ResponseEntity.ok(ApiResponse.ok(studyLeaderSubmissionService.submit(userDetails.getAdmin().getId(),
-                groupId, roundNo, request, photos, pdfs)));
+        return ResponseEntity.ok(ApiResponse.ok(studyLeaderSubmissionService.submit(userDetails.getAdmin(),
+                userDetails.getPermissions(), groupId, roundNo, request, photos, pdfs)));
     }
 }

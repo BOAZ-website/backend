@@ -15,6 +15,8 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.EffectivePermissions;
+import com.boaz.backend.global.security.authz.Permission;
 import com.boaz.backend.global.security.authz.ScopeGuard;
 import com.boaz.backend.global.util.S3Service;
 import com.boaz.backend.support.MutableClock;
@@ -31,7 +33,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -54,12 +58,14 @@ import static org.mockito.Mockito.when;
         AttendanceSessionService.class, AttendanceRecordService.class, LeaderGroupAccess.class,
         SubmissionEvidenceStorage.class, StudyLeaderRoundQueryService.class, LeaderGroupWriteGuard.class,
         StudyLeaderSubmissionService.class, StudyLeaderSubmissionWriter.class,
-        SubmissionQueryService.class, SubmissionApprovalService.class, ScopeGuard.class, MutableClock.Config.class})
+        SubmissionQueryService.class, SubmissionApprovalService.class, EffectivePermissions.class, ScopeGuard.class,
+        MutableClock.Config.class})
 @ActiveProfiles("test")
 abstract class StudyServiceTestBase extends TestcontainersBase {
 
     @Autowired TestEntityManager em;
     @Autowired SeasonQueryService seasonQueryService;
+    @Autowired EffectivePermissions effectivePermissions;
     @Autowired MutableClock clock;
 
     @MockitoBean S3Service s3Service;
@@ -108,6 +114,12 @@ abstract class StudyServiceTestBase extends TestcontainersBase {
         em.clear();
     }
 
+    /** 인증 때 계산하는 유효 권한(리더십 파생 포함). */
+    Set<Permission> permissionsOf(Admin admin) {
+        em.flush();
+        return effectivePermissions.of(admin);
+    }
+
     /** 두 구성원의 GENERAL 기록이 모두 있는 직접 입력 회차. 이서연은 출석이다. */
     StudyRound direct(int roundNo, LocalDate heldOn, AttendanceRecord.Status jihunStatus) {
         StudyRound round = fx.studyRound(general, roundNo, heldOn);
@@ -126,6 +138,21 @@ abstract class StudyServiceTestBase extends TestcontainersBase {
         em.flush();
         em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.status = :status WHERE s.id = :id")
                 .setParameter("status", status).setParameter("id", season.getId()).executeUpdate();
+        em.clear();
+    }
+
+    void deleteGroup(ActivityGroup group) {
+        em.flush();
+        em.getEntityManager().createQuery("UPDATE ActivityGroup g SET g.deletedAt = :now WHERE g.id = :id")
+                .setParameter("now", LocalDateTime.now()).setParameter("id", group.getId()).executeUpdate();
+        em.clear();
+    }
+
+    /** 지금 그룹장을 해임한다. 다음 그룹장은 정하지 않는다. */
+    void revokeLeader(ActivityGroup group) {
+        em.flush();
+        em.getEntityManager().createQuery("UPDATE AdminGroupLeader l SET l.revokedAt = :now WHERE l.groupId = :id")
+                .setParameter("now", LocalDateTime.now()).setParameter("id", group.getId()).executeUpdate();
         em.clear();
     }
 

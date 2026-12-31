@@ -18,9 +18,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * HOST 담당 그룹(ATT-67~69). 담당 그룹 판정(현재 그룹장, 반기 ACTIVE, 삭제 안 됨, 담당 그룹 권한)은
+ * HOST 담당 그룹(ATT-67~71). 담당 그룹 판정(현재 그룹장, 반기 ACTIVE, 삭제 안 됨, 담당 그룹 권한)은
  * {@link ScopeGuard#checkGroupEntry}가 한다. 여기서는 판정에 넘길 그룹·반기를 찾고, 다른 그룹이 있는지 알려 주지 않도록 없는
- * 그룹·다른 종류 그룹도 403으로 바꾼다.
+ * 그룹·다른 종류 그룹도 403으로 바꾼다. 제출이 그룹을 잠근 뒤 다시 하는 판정은 {@link LeaderGroupWriteGuard}가 한다.
  */
 @Component
 @RequiredArgsConstructor
@@ -45,40 +45,26 @@ class LeaderGroupAccess {
      * 주차까지 본다({@code AdvLeaderSubmissionWriter}).
      */
     ActivityGroup advTeam(Admin admin, Set<Permission> permissions, Long groupId, AccessAction action) {
-        ActivityGroup team = groupRepository.findById(groupId)
-                .filter(group -> group.getGroupType() == ActivityGroup.GroupType.ADV_TEAM)
-                .orElseThrow(() -> new CustomException(ErrorCode.ACCESS_DENIED));
-        ActivitySeason season = seasonRepository.findById(team.getActivitySeasonId())
-                .orElseThrow(() -> new CustomException(ErrorCode.ACCESS_DENIED));
-        scopeGuard.checkGroupLeader(admin, permissions, team, season, action);
-        return team;
+        return ownGroup(admin, permissions, groupId, ActivityGroup.GroupType.ADV_TEAM, action);
     }
 
     /**
-     * 잠근 그룹·반기로 담당 ADV 팀인지 본다(ATT-69 저장). 그룹장 교체(ATT-31)도 그룹을 배타 잠금하므로 잠근 뒤의 판정은 최신
-     * 그룹장으로 한다. 리더 입력 시작 주차는 주차를 읽은 뒤 본다.
+     * 요청 계정이 지금 그룹장인 스터디(ATT-70 조회는 {@link AccessAction#READ}, ATT-71 제출의 사전 검사는
+     * {@link AccessAction#WRITE}). 아니면 {@link #advTeam}과 같은 이유로 모두 403이다. 스터디에는 리더 입력 시작 주차가 없어
+     * {@link ScopeGuard#checkGroupLeader}로 판정이 끝난다.
      */
-    void checkLockedAdvTeam(Admin admin, Set<Permission> permissions, GroupWriteGuard.LockedGroup locked) {
-        if (locked.group().getGroupType() != ActivityGroup.GroupType.ADV_TEAM) {
-            throw new CustomException(ErrorCode.ACCESS_DENIED);
-        }
-        scopeGuard.checkGroupLeader(admin, permissions, locked.group(), locked.season(), AccessAction.WRITE);
+    ActivityGroup study(Admin admin, Set<Permission> permissions, Long groupId, AccessAction action) {
+        return ownGroup(admin, permissions, groupId, ActivityGroup.GroupType.STUDY, action);
     }
 
-    /** 요청 계정이 지금 그룹장인 스터디(ATT-70·71). 아니면 {@link #advTeam}과 같은 이유로 모두 403이다. */
-    ActivityGroup study(Long adminId, Long groupId) {
-        return currentGroups(adminId).stream()
-                .filter(group -> group.getId().equals(groupId))
-                .filter(group -> group.getGroupType() == ActivityGroup.GroupType.STUDY)
-                .findFirst()
+    private ActivityGroup ownGroup(Admin admin, Set<Permission> permissions, Long groupId,
+                                   ActivityGroup.GroupType type, AccessAction action) {
+        ActivityGroup group = groupRepository.findById(groupId)
+                .filter(found -> found.getGroupType() == type)
                 .orElseThrow(() -> new CustomException(ErrorCode.ACCESS_DENIED));
-    }
-
-    /** 요청 계정이 그룹의 현재 그룹장인지. 스터디 제출(ATT-71)이 그룹을 배타 잠금한 뒤 다시 본다. */
-    boolean isCurrentLeader(Long adminId, Long groupId) {
-        return leaderRepository.findCurrentLeader(groupId)
-                .map(AdminGroupLeaderRepository.CurrentGroupLeader::getAdminId)
-                .filter(adminId::equals)
-                .isPresent();
+        ActivitySeason season = seasonRepository.findById(group.getActivitySeasonId())
+                .orElseThrow(() -> new CustomException(ErrorCode.ACCESS_DENIED));
+        scopeGuard.checkGroupLeader(admin, permissions, group, season, action);
+        return group;
     }
 }

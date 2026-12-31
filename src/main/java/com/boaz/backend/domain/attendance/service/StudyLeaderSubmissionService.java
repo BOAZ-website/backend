@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.request.StudyLeaderSubmissionRequest;
 import com.boaz.backend.domain.attendance.dto.response.StudyLeaderSubmissionResponse;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
@@ -7,6 +8,7 @@ import com.boaz.backend.domain.attendance.entity.SubmissionEvidence;
 import com.boaz.backend.domain.attendance.service.EvidenceFilePolicy.EvidenceFile;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.Permission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -34,16 +36,16 @@ public class StudyLeaderSubmissionService {
      * @param photos {@code photo} 파트. 없으면 null
      * @param pdfs   {@code pdf} 파트. 없으면 null
      */
-    public StudyLeaderSubmissionResponse submit(Long adminId, Long groupId, int roundNo,
+    public StudyLeaderSubmissionResponse submit(Admin admin, Set<Permission> permissions, Long groupId, int roundNo,
                                                 StudyLeaderSubmissionRequest request, List<MultipartFile> photos,
                                                 List<MultipartFile> pdfs) {
         validate(request);
         Optional<EvidenceFile> photo = EvidenceFilePolicy.single(photos, SubmissionEvidence.EvidenceType.PHOTO);
         Optional<EvidenceFile> pdf = EvidenceFilePolicy.single(pdfs, SubmissionEvidence.EvidenceType.PDF);
-        writer.precheck(adminId, groupId, roundNo, request, photo.isPresent(), pdf.isPresent());
+        writer.precheck(admin, permissions, groupId, roundNo, request, photo.isPresent(), pdf.isPresent());
         return evidenceStorage.uploadAndSave("study/" + groupId + "/" + roundNo,
                 Stream.concat(photo.stream(), pdf.stream()).toList(),
-                uploaded -> writer.save(adminId, groupId, roundNo, request, uploaded));
+                uploaded -> writer.save(admin, permissions, groupId, roundNo, request, uploaded));
     }
 
     /** 요청만으로 보는 400 {@code INVALID_INPUT_VALUE}: {@code version} 필드 누락, 같은 등록·출결 행 중복, 스터디에 없는 상태. */

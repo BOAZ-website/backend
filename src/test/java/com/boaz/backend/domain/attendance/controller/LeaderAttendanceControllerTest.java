@@ -96,11 +96,14 @@ class LeaderAttendanceControllerTest {
         return argThat(admin -> admin != null && Long.valueOf(901L).equals(admin.getId()));
     }
 
+    /** {@link #host}의 유효 권한. */
+    private static final Set<Permission> HOST_PERMISSIONS = Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ,
+            Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ);
+
     /** 박지훈(HOST 901). 컨트롤러 테스트는 유효 권한 계산(리더십 파생)을 거치지 않아 담당 그룹 권한을 직접 넣는다. */
     private static UsernamePasswordAuthenticationToken host() {
         return AuthFixtures.adminAuth(AuthFixtures.admin(901L, Admin.Role.HOST, Admin.TeamName.그룹리더),
-                Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ,
-                        Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ));
+                HOST_PERMISSIONS);
     }
 
     @Nested
@@ -367,9 +370,10 @@ class LeaderAttendanceControllerTest {
         private static final String ROUND = GROUPS + "/22/rounds/2/submission";
 
         @Test
-        @DisplayName("TC-007 요청 계정 id와 경로 값으로 조회하고 응답은 snake_case다")
+        @DisplayName("TC-007 요청 계정·유효 권한과 경로 값으로 조회하고 응답은 snake_case다")
         void round() throws Exception {
-            when(studyLeaderRoundQueryService.getRound(901L, 22L, 2)).thenReturn(new StudyLeaderRoundResponse(
+            when(studyLeaderRoundQueryService.getRound(principal901(), eq(HOST_PERMISSIONS), eq(22L), eq(2)))
+                    .thenReturn(new StudyLeaderRoundResponse(
                     new StudyLeaderRoundResponse.Group(22L, "SQL 스터디", ActivityGroup.StudyKind.GENERAL, 7), 2, 3,
                     new StudyLeaderRoundResponse.Week(104L, 4, 2, 4, LocalDate.of(2026, 7, 27),
                             LocalDate.of(2026, 8, 2), false), LocalDate.of(2026, 7, 29), StudyDisplayStatus.PENDING,
@@ -405,7 +409,7 @@ class LeaderAttendanceControllerTest {
         @Test
         @DisplayName("TC-008 [예외] 숫자가 아닌 회차 400 INVALID_PARAMETER_TYPE, 담당 스터디가 아니면 403 ACCESS_DENIED")
         void rejected() throws Exception {
-            when(studyLeaderRoundQueryService.getRound(901L, 22L, 2))
+            when(studyLeaderRoundQueryService.getRound(principal901(), eq(HOST_PERMISSIONS), eq(22L), eq(2)))
                     .thenThrow(new CustomException(ErrorCode.ACCESS_DENIED));
 
             mockMvc.perform(get(GROUPS + "/22/rounds/x/submission").with(authentication(host())))
@@ -425,9 +429,12 @@ class LeaderAttendanceControllerTest {
         private static final String ITEM =
                 "{\"enrollment_id\": 204, \"study_row\": \"GENERAL\", \"status\": \"PRESENT\"}";
 
+        private static final Set<Permission> WRITER_PERMISSIONS =
+                Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE);
+
         private static UsernamePasswordAuthenticationToken writer() {
             return AuthFixtures.adminAuth(AuthFixtures.admin(901L, Admin.Role.HOST, Admin.TeamName.그룹리더),
-                    Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE));
+                    WRITER_PERMISSIONS);
         }
 
         private ResultActions submit(String json) throws Exception {
@@ -438,9 +445,10 @@ class LeaderAttendanceControllerTest {
         }
 
         @Test
-        @DisplayName("TC-014 data와 파일 파트를 서비스에 넘기고 응답은 snake_case다. 보내지 않은 pdf는 null이다")
+        @DisplayName("TC-014 요청 계정·유효 권한과 data·파일 파트를 서비스에 넘기고 응답은 snake_case다. 보내지 않은 pdf는 null이다")
         void submitted() throws Exception {
-            when(studyLeaderSubmissionService.submit(eq(901L), eq(22L), eq(1), any(), any(), any()))
+            when(studyLeaderSubmissionService.submit(principal901(), eq(WRITER_PERMISSIONS), eq(22L), eq(1), any(),
+                    any(), any()))
                     .thenReturn(new StudyLeaderSubmissionResponse(704L, AttendanceSubmission.Status.PENDING, 0L, 1,
                             LocalDate.of(2026, 7, 31), new StudyRoundsResponse.RoundWeek(104L, 4, 2),
                             OffsetDateTime.parse("2026-07-31T22:00:00+09:00"), 1,
@@ -458,8 +466,8 @@ class LeaderAttendanceControllerTest {
 
             ArgumentCaptor<StudyLeaderSubmissionRequest> captor =
                     ArgumentCaptor.forClass(StudyLeaderSubmissionRequest.class);
-            verify(studyLeaderSubmissionService).submit(eq(901L), eq(22L), eq(1), captor.capture(),
-                    argThat(photos -> photos.size() == 1), isNull());
+            verify(studyLeaderSubmissionService).submit(principal901(), eq(WRITER_PERMISSIONS), eq(22L), eq(1),
+                    captor.capture(), argThat(photos -> photos.size() == 1), isNull());
             StudyLeaderSubmissionRequest request = captor.getValue();
             assertThat(request.getVersion()).isEqualTo(JsonNullable.of(null));
             assertThat(request.getHeldOn()).isEqualTo(LocalDate.of(2026, 7, 31));
@@ -495,7 +503,7 @@ class LeaderAttendanceControllerTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.error_code").value("MISSING_PARAMETER"));
 
-            when(studyLeaderSubmissionService.submit(any(), any(), eq(1), any(), any(), any()))
+            when(studyLeaderSubmissionService.submit(any(), any(), any(), eq(1), any(), any(), any()))
                     .thenThrow(CustomException.withMessage(ErrorCode.MENMEN_WEEKLY_ROUND_EXCEEDED,
                             "멘멘은 한 주에 한 번만 제출할 수 있습니다."));
             submit("{\"version\": null, \"items\": [" + ITEM + "]}").andExpect(status().isConflict())
