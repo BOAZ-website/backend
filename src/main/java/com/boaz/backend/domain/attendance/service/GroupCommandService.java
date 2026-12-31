@@ -172,7 +172,7 @@ public class GroupCommandService {
     }
 
     /**
-     * ATT-32. 스터디의 계획 회차를 바꾼다. 늘리는 데 상한은 없고, 이미 쓴 회차 번호보다 적게는 줄일 수 없다. 제출·회차를 만드는
+     * ATT-32. 스터디의 계획 회차를 바꾼다. 기간 하한부터 상한 100까지이고, 이미 쓴 회차 번호보다 적게는 줄일 수 없다. 제출·회차를 만드는
      * 쪽도 그룹을 먼저 배타 잠금하므로 잠근 뒤 읽은 회차 번호가 최신이다. READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -192,7 +192,7 @@ public class GroupCommandService {
                 .getPeriodType();
         int plannedSessions = request.getPlannedSessions();
         int periodMin = ActivityGroup.minPlannedSessions(periodType);
-        if (plannedSessions < periodMin) {
+        if (!ActivityGroup.isValidPlannedSessions(periodType, plannedSessions)) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         int maxUsedRoundNo = groupAssembler.maxUsedRoundNo(groupId);
@@ -270,7 +270,7 @@ public class GroupCommandService {
         return kind;
     }
 
-    /** 기간이 이 반기의 것인지, 멘멘이면 방학인지, 계획 회차가 기간 하한 이상인지. 반기를 잠근 뒤라 ATT-04 변경을 기다린 값이다. */
+    /** 기간이 이 반기의 것인지, 멘멘이면 방학인지, 계획 회차가 기간 하한과 상한 안인지. 반기를 잠근 뒤라 ATT-04 변경을 기다린 값이다. */
     private void checkPeriod(Long seasonId, GroupCreateRequest request, ActivityGroup.Kind kind) {
         SeasonPeriod period = periodRepository.findById(request.getSeasonPeriodId())
                 .filter(p -> p.getActivitySeasonId().equals(seasonId))
@@ -278,7 +278,7 @@ public class GroupCommandService {
         if (kind == ActivityGroup.Kind.MENMEN && period.getPeriodType() != SeasonPeriod.Type.VACATION) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
-        if (request.getPlannedSessions() < ActivityGroup.minPlannedSessions(period.getPeriodType())) {
+        if (!ActivityGroup.isValidPlannedSessions(period.getPeriodType(), request.getPlannedSessions())) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
     }

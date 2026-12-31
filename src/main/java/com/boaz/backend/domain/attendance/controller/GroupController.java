@@ -103,8 +103,8 @@ public class GroupController {
     }
 
     @Operation(summary = "스터디 계획 회차 변경 (ATT-32)",
-            description = "ADV 팀이거나 기간 하한(방학 7·학기 10) 미만이면 400. 제출이나 회차가 쓴 가장 큰 번호보다 작으면 409 "
-                    + "PLANNED_SESSIONS_BELOW_ROUNDS. 상한은 없다. 진행 중인 반기에서만 되고 성공하면 version이 1 오른다.")
+            description = "ADV 팀이거나 기간 하한(방학 7·학기 10) 미만이거나 100을 넘으면 400. 제출이나 회차가 쓴 가장 큰 번호보다 작으면 409 "
+                    + "PLANNED_SESSIONS_BELOW_ROUNDS. 진행 중인 반기에서만 되고 성공하면 version이 1 오른다.")
     @PreAuthorize(GROUP_WRITE)
     @PatchMapping("/groups/{groupId}/planned-sessions")
     public ResponseEntity<ApiResponse<PlannedSessionsResponse>> changePlannedSessions(

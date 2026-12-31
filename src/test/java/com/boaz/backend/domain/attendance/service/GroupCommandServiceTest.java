@@ -319,8 +319,9 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-007 [예외] planned_sessions가 기간 하한(방학 7·학기 10) 미만이면 400, 하한이면 통과")
-        void plannedSessionsLowerBound() {
+        @DisplayName("TC-007 [예외] planned_sessions가 기간 하한(방학 7·학기 10) 미만이거나 상한 100을 넘으면 400, 하한과 상한이면 "
+                + "통과")
+        void plannedSessionsRange() {
             MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
             MemberEnrollment member = enroll("이서연", Track.ENGINEERING);
             Long l = leader.getId();
@@ -334,6 +335,10 @@ class GroupCommandServiceTest extends TestcontainersBase {
                     "방학", 7, l, l, m)).plannedSessions()).isEqualTo(7);
             assertThat(service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, semester(), null,
                     "학기", 10, l, l, m)).plannedSessions()).isEqualTo(10);
+            assertError(() -> service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, vacation(),
+                    null, "상한", 101, l, l, m)), ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, vacation(), null,
+                    "상한", 100, l, l, m)).plannedSessions()).isEqualTo(100);
         }
 
         @Test
@@ -1052,7 +1057,7 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-003 계획 회차를 바꾸면 저장하고 version이 1 오른다. 같은 값이어도 version이 오르고 상한은 없다")
+        @DisplayName("TC-003 계획 회차를 바꾸면 저장하고 version이 1 오른다. 같은 값이어도 version이 오른다")
         void changes() {
             fx.studyRound(study, 3, null);
 
@@ -1079,7 +1084,7 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-005 [예외] 기간 하한(방학 7·학기 10) 미만, ADV 팀 → 400 INVALID_INPUT_VALUE")
+        @DisplayName("TC-005 [예외] 기간 하한(방학 7·학기 10) 미만, 상한 100 초과, ADV 팀 → 400 INVALID_INPUT_VALUE")
         void invalid() {
             ActivityGroup semester = fx.generalStudy(schedule.period(SeasonPeriod.Type.SEMESTER), "통계 스터디");
             ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
@@ -1088,7 +1093,10 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertError(() -> service.changePlannedSessions(semester.getId(), request(9, 0L)),
                     ErrorCode.INVALID_INPUT_VALUE);
             assertError(() -> service.changePlannedSessions(adv.getId(), request(10, 0L)), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.changePlannedSessions(study.getId(), request(101, 0L)),
+                    ErrorCode.INVALID_INPUT_VALUE);
             assertThat(service.changePlannedSessions(study.getId(), request(7, 0L)).plannedSessions()).isEqualTo(7);
+            assertThat(service.changePlannedSessions(study.getId(), request(100, 1L)).plannedSessions()).isEqualTo(100);
         }
 
         @Test
