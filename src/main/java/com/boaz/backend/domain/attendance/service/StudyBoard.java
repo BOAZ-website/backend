@@ -122,12 +122,12 @@ final class StudyBoard {
         boolean pending = submission != null && submission.getStatus() == AttendanceSubmission.Status.PENDING;
         LocalDate pendingHeldOn = pending ? submittedHeldOn : null;
         boolean recorded = records.values().stream().anyMatch(rows -> !rows.isEmpty());
-        LocalDate heldOn = heldOn(no, fixedHeldOn(studyRound, submission != null || recorded), submission, pendingHeldOn);
-        Week week = heldOn == null ? null : calendar.weekOf(heldOn).orElse(null);
-        boolean closed = week != null && calendar.isClosed(week);
         boolean directCompleted = !members.isEmpty()
                 && recordedCount(records.getOrDefault(mainRow(), Map.of())) == members.size();
         boolean official = submission != null && (!pending || submission.getReviewedAt() != null) || directCompleted;
+        LocalDate heldOn = heldOn(no, fixedHeldOn(studyRound, official || recorded), submission, pendingHeldOn);
+        Week week = heldOn == null ? null : calendar.weekOf(heldOn).orElse(null);
+        boolean closed = week != null && calendar.isClosed(week);
         StudyDisplayStatus status;
         if (pending) {
             status = StudyDisplayStatus.PENDING;
@@ -159,11 +159,12 @@ final class StudyBoard {
     }
 
     /**
-     * 회차에 정해진 진행일. 없으면 null이다. 기록을 모두 지워 제출도 기록도 없는 멘멘 회차는 회차 행에 옛 진행일이 남아 있어도 정해지지
-     * 않은 회차다. 휴강·부문 변경은 쓰지 않은 회차를 막지 않으므로, 옛 날짜를 쓰면 휴강 주차에 묶여 다시 입력할 수 없다.
+     * 회차에 정해진 진행일. 없으면 null이다. 기록을 모두 지워 기록도 승인한 제출도 없는 멘멘 회차는 회차 행에 옛 진행일이 남아 있어도
+     * 정해지지 않은 회차다. 처음 낸 제출이 승인 대기여도 같다. 휴강·부문 변경은 쓰지 않은 회차를 막지 않으므로, 옛 날짜를 쓰면 휴강
+     * 주차에 묶여 다시 입력하거나 제출할 수 없다.
      */
     LocalDate fixedHeldOn(Round round) {
-        return fixedHeldOn(round.studyRound(), round.submission() != null || round.hasRecord());
+        return fixedHeldOn(round.studyRound(), round.official() || round.hasRecord());
     }
 
     private LocalDate fixedHeldOn(StudyRound studyRound, boolean used) {

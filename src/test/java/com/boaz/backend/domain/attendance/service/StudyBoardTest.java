@@ -295,4 +295,23 @@ class StudyBoardTest extends StudyServiceTestBase {
         flushAndClear();
         return em.find(ActivityGroup.class, study.getId());
     }
+
+    @Test
+    @DisplayName("TC-013 기록을 모두 지운 멘멘 회차에 처음 낸 제출은 회차 행의 옛 진행일이 아니라 제출한 주차로 본다. 승인한 적이 있으면 회차 "
+            + "행의 진행일이다")
+    void menmenFirstSubmissionAfterDelete() {
+        // 회차 행을 만들 때는 휴강이 아니던 5주차(8월 5일)의 진행일이 남은 상태다.
+        fx.studyRound(menmen, 3, LocalDate.of(2026, 8, 5));
+        AttendanceSubmission submission =
+                fx.studySubmission(menmen, s.week(6), 3, null, AttendanceSubmission.Status.PENDING, jihun);
+
+        StudyBoard board = board(menmen);
+        assertThat(board.round(3).heldOn()).isEqualTo(LocalDate.of(2026, 8, 12));
+        assertThat(board.round(3).week().weekNo()).isEqualTo(6);
+        assertThat(board.isVoided(board.round(3))).isFalse();
+        assertThat(board.fixedHeldOn(board.round(3))).isNull();
+
+        updateSubmission(submission, "s.reviewedAt = CURRENT_TIMESTAMP");
+        assertThat(board(menmen).round(3).heldOn()).isEqualTo(LocalDate.of(2026, 8, 5));
+    }
 }
