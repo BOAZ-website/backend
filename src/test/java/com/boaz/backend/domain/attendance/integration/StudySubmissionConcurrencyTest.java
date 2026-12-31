@@ -615,4 +615,22 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
             assertThat(records().contains(no + "/" + heldOn + "/PRESENT/SUBMISSION")).isEqualTo(approved);
         }
     }
+
+    @Test
+    @DisplayName("ATT-46 TC-049 진행일만 바꾸는 승인과, 승인 전 화면에서 온 진행일 정정(ATT-50)이 겹치면 정정은 기다렸다가 409 "
+            + "OPTIMISTIC_LOCK_CONFLICT다. 승인한 진행일을 덮어쓰지 않고 직접 입력 기록의 출처는 그대로다")
+    void approveNewHeldOnAndStaleCorrection() throws Exception {
+        direct(1, "2026-07-31", PRESENT).call();
+        Long recordId = longOf("SELECT r.id FROM attendance_record r WHERE r.enrollment_id = ?", enrollmentId);
+        Long submissionId = submit(1, null, "2026-07-29", PRESENT).call().submissionId();
+
+        assertThat(inOrder(approve(submissionId, 0, false, REASON),
+                direct(1, "2026-07-30", PRESENT, recordId, 0L)))
+                .containsExactly(null, ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        assertThat(records()).containsExactly("1/2026-07-29/PRESENT/DIRECT");
+        assertThat(longOf("SELECT version FROM attendance_record WHERE id = ?", recordId)).isEqualTo(1L);
+
+        assertThat(outcomeOf(direct(1, "2026-07-30", PRESENT, recordId, 1L)).call()).isNull();
+        assertThat(records()).containsExactly("1/2026-07-30/PRESENT/DIRECT");
+    }
 }

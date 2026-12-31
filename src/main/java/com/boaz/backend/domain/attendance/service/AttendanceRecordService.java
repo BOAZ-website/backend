@@ -335,6 +335,30 @@ public class AttendanceRecordService {
         return Arrays.asList(results);
     }
 
+    /**
+     * 제출 승인(ATT-46)이 값을 그대로 두는 직접 입력 기록에 회차 진행일 변경을 남긴다. 상태·출처·입력한 계정은 바꾸지 않고
+     * version을 올려 이력을 남긴다. 진행일이 그대로면 아무것도 하지 않는다. 호출하는 쪽은 그룹을 배타 잠금하고 이 기록들의 반기 등록을
+     * 공유 잠금한 상태여야 한다.
+     *
+     * @param reason 이력에 남길 사유. 없으면 {@code null}
+     */
+    @Transactional
+    public void recordHeldOnChange(List<AttendanceRecord> records, WriteContext context, String reason) {
+        if (Objects.equals(context.heldOnBefore(), context.heldOnAfter())) {
+            return;
+        }
+        try {
+            for (AttendanceRecord record : records) {
+                String before = snapshot(record, context.heldOn(), context.heldOnBefore());
+                bumpVersion(record);
+                attendanceRecordHistoryRepository.save(AttendanceRecordHistory.updated(record, before,
+                        snapshot(record, context.heldOn(), context.heldOnAfter()), reason, context.actorAdminId()));
+            }
+        } catch (PessimisticLockingFailureException e) {
+            throw new CustomException(ErrorCode.CONCURRENT_REQUEST_CONFLICT);
+        }
+    }
+
     private static void validateRequest(List<Cell> cells) {
         if (cells == null || cells.isEmpty()) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
@@ -549,14 +573,18 @@ public class AttendanceRecordService {
         record.change(cell.status(), cell.modifier(), context.source(), context.recordedBy());
         flush();
         if (record.getVersion().equals(versionBefore)) {
-            // 스터디 진행일만 바뀌면 이 행에는 바뀐 컬럼이 없다. 바꾸기 전 화면에서 온 요청이 충돌하도록 version을 올린다.
-            attendanceRecordRepository.bumpVersion(record.getId(), LocalDateTime.now());
-            entityManager.refresh(record);
+            bumpVersion(record);
         }
         attendanceRecordHistoryRepository.save(
                 AttendanceRecordHistory.updated(record, before,
                         snapshot(record, context.heldOn(), context.heldOnAfter()), reason, context.actorAdminId()));
         return record;
+    }
+
+    /** 스터디 진행일만 바뀌면 이 행에는 바뀐 컬럼이 없다. 바꾸기 전 화면에서 온 요청이 충돌하도록 version을 올린다. */
+    private void bumpVersion(AttendanceRecord record) {
+        attendanceRecordRepository.bumpVersion(record.getId(), LocalDateTime.now());
+        entityManager.refresh(record);
     }
 
     private void delete(AttendanceRecord record, WriteContext context, String reason) {

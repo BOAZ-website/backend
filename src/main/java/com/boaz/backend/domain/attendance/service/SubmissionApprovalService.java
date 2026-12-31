@@ -54,7 +54,9 @@ import java.util.stream.Collectors;
  * <p><b>칸마다 처리.</b>
  * <ul>
  *     <li>기록 없음: 새로 넣는다</li>
- *     <li>직접 입력 기록과 상태가 같음: 그대로 둔다({@code source=DIRECT} 유지, 이력 없음). 충돌로 보지 않는다</li>
+ *     <li>직접 입력 기록과 상태가 같음: 그대로 둔다({@code source=DIRECT} 유지). 충돌로 보지 않는다. 승인으로 스터디 회차의
+ *         진행일이 바뀌면 이력을 남기고 version을 올린다. 승인 전 화면에서 온 직접 입력(ATT-50)이 승인한 진행일을 덮어쓰지 않게
+ *         하기 위해서다</li>
  *     <li>직접 입력 기록과 상태가 다름: {@code overwrite=true}가 아니면 409 {@code SESSION_HAS_DIRECT_RECORDS}. 덮어쓰면
  *         상태가 바뀌므로 사유가 필수다</li>
  *     <li>제출 기록: 제출 값으로 바꾼다. 상태가 바뀌면 사유가 필수다</li>
@@ -120,6 +122,7 @@ public class SubmissionApprovalService {
         for (SheetCells sheet : plan.sheets()) {
             write(sheet, context);
         }
+        recordService.recordHeldOnChange(plan.kept(), context, late ? request.getReason() : null);
 
         LocalDateTime now = LocalDateTime.now(clock);
         submission.confirm(adminId, now);
@@ -279,8 +282,12 @@ public class SubmissionApprovalService {
     private record SheetCells(AttendanceSession session, List<Cell> cells) {
     }
 
-    /** 출석부마다 쓸 칸과 덮어쓴 직접 입력 기록 수. */
-    private record Plan(List<SheetCells> sheets, int overwritten) {
+    /**
+     * 출석부마다 쓸 칸과 덮어쓴 직접 입력 기록 수.
+     *
+     * @param kept 제출과 상태가 같아 그대로 두는 직접 입력 기록
+     */
+    private record Plan(List<SheetCells> sheets, List<AttendanceRecord> kept, int overwritten) {
     }
 
     /**
@@ -290,6 +297,7 @@ public class SubmissionApprovalService {
      */
     private static Plan plan(List<Sheet> sheets, SubmissionApproveRequest request, boolean lateStudy) {
         List<SheetCells> planned = new ArrayList<>();
+        List<AttendanceRecord> kept = new ArrayList<>();
         int overwritten = 0;
         boolean reasonRequired = lateStudy;
         for (Sheet sheet : sheets) {
@@ -304,6 +312,7 @@ public class SubmissionApprovalService {
                 boolean statusChanges = record.getStatus() != item.getStatus();
                 if (record.getSource() == AttendanceRecord.Source.DIRECT) {
                     if (!statusChanges) {
+                        kept.add(record);
                         continue;
                     }
                     overwritten++;
@@ -320,6 +329,6 @@ public class SubmissionApprovalService {
         if (reasonRequired && !AttendanceRecordService.isValidReason(request.getReason())) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
-        return new Plan(planned, overwritten);
+        return new Plan(planned, kept, overwritten);
     }
 }

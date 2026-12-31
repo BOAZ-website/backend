@@ -388,4 +388,39 @@ class StudySubmissionReviewServiceTest extends StudyServiceTestBase {
         assertThat(records(general, 2, StudyRow.GENERAL)).extracting(AttendanceRecord::getSource)
                 .containsOnly(Source.DIRECT);
     }
+
+    @Test
+    @DisplayName("TC-014 승인으로 진행일이 바뀌면 상태가 같은 직접 입력 기록도 이력을 남기고 version을 올린다. 출처와 입력한 계정은 그대로고 "
+            + "반영 건수에 세지 않는다. 지각 제출이면 이력에 사유도 남는다. 진행일이 같으면 기록을 건드리지 않는다")
+    void directRecordKeptWithNewHeldOn() {
+        direct(1, JULY_31, Status.PRESENT);
+        List<Long> recordedBy = records(general, 1, StudyRow.GENERAL).stream().map(AttendanceRecord::getRecordedBy)
+                .toList();
+
+        SubmissionApproveResponse response = approve(general(4, 1, JULY_29, Status.PRESENT), 0, null, null);
+
+        assertThat(response.studyRound().heldOn()).isEqualTo(JULY_29);
+        assertThat(response.appliedRecordCount()).isZero();
+        assertThat(response.overwrittenRecordCount()).isZero();
+        List<AttendanceRecord> moved = records(general, 1, StudyRow.GENERAL);
+        assertThat(moved).extracting(AttendanceRecord::getRecordedBy).isEqualTo(recordedBy);
+        assertThat(moved).hasSize(2).allSatisfy(record -> {
+            assertThat(record.getStatus()).isEqualTo(Status.PRESENT);
+            assertThat(record.getSource()).isEqualTo(Source.DIRECT);
+            assertThat(record.getVersion()).isEqualTo(1L);
+            assertThat(history(record)).isEqualTo(List.of("UPDATE/-/2026-07-31/2026-07-29"));
+        });
+
+        direct(2, JULY_22, Status.PRESENT);
+        approve(general(3, 2, JULY_22, Status.PRESENT), 0, null, LATE_REASON);
+        assertThat(records(general, 2, StudyRow.GENERAL)).hasSize(2).allSatisfy(record -> {
+            assertThat(record.getVersion()).isZero();
+            assertThat(history(record)).isEmpty();
+        });
+
+        direct(3, LocalDate.of(2026, 7, 23), Status.PRESENT);
+        approve(general(3, 3, LocalDate.of(2026, 7, 24), Status.PRESENT), 0, null, LATE_REASON);
+        assertThat(records(general, 3, StudyRow.GENERAL)).hasSize(2).allSatisfy(record -> assertThat(history(record))
+                .isEqualTo(List.of("UPDATE/" + LATE_REASON + "/2026-07-23/2026-07-24")));
+    }
 }
