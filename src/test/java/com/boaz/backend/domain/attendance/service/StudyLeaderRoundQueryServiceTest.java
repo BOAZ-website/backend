@@ -179,4 +179,19 @@ class StudyLeaderRoundQueryServiceTest extends StudyServiceTestBase {
         setSeasonStatus(ActivitySeason.Status.ARCHIVED);
         assertError(() -> round(general, 1), ErrorCode.ACCESS_DENIED);
     }
+
+    @Test
+    @DisplayName("TC-008 공식 진행일이 미래 주차인 회차에 이번 주 날짜로 낸 정정 제출이 승인 대기면, 제출한 주차로 보아 다시 낼 수 있다")
+    void pendingCorrectionOfFutureRound() {
+        direct(1, LocalDate.of(2026, 8, 12), Status.PRESENT);
+        assertThat(round(general, 1).blockedReason()).isEqualTo("WEEK_NOT_STARTED");
+        fx.studySubmission(general, s.week(4), 1, LocalDate.of(2026, 7, 29), AttendanceSubmission.Status.PENDING,
+                seoyeon);
+
+        StudyLeaderRoundResponse response = round(general, 1);
+
+        assertThat(response.week().weekNo()).isEqualTo(4);
+        assertThat(response.canSubmit()).isTrue();
+        assertThat(response.blockedReason()).isNull();
+    }
 }

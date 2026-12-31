@@ -323,7 +323,8 @@ final class StudyBoard {
     }
 
     /**
-     * HOST 제출을 막는 이유. 제출할 수 있으면 null이다. 진행일을 모르는 일반 스터디 회차는 막지 않고 제출할 때 날짜를 본다.
+     * HOST 제출을 막는 이유. 제출할 수 있으면 null이다. 진행일을 모르는 일반 스터디 회차는 막지 않고 제출할 때 날짜를 본다. 승인
+     * 대기인 정정 제출이 있으면 공식 진행일이 아니라 제출한 주차로 본다.
      */
     String submitBlockedReason(Round round) {
         if (calendar.isMenmen() && round.week() == null) {
@@ -332,7 +333,8 @@ final class StudyBoard {
         if (isVoided(round)) {
             return ErrorCode.SEASON_WEEK_VOIDED.getCode();
         }
-        return round.week() != null && calendar.isNotStarted(round.week()) ? ErrorCode.WEEK_NOT_STARTED.getCode() : null;
+        Week week = inputWeek(round);
+        return week != null && calendar.isNotStarted(week) ? ErrorCode.WEEK_NOT_STARTED.getCode() : null;
     }
 
     /** 멘멘은 마지막 회차가 아니면 PDF가 필요하다. */
