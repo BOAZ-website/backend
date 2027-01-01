@@ -490,7 +490,7 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-037 휴동 회원은 모든 주차의 항목에서 빠진다. 넣으면 400 INVALID_INPUT_VALUE")
+    @DisplayName("TC-042 휴동 회원은 모든 주차의 항목에서 빠진다. 넣으면 400 INVALID_INPUT_VALUE")
     void onLeaveMember() {
         MemberEnrollment haneul = join("정하늘", Track.ENGINEERING, null, null);
         fx.setOnLeave(haneul, true);
@@ -500,7 +500,7 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-038 배정일이 든 주차(7주차)와 그 뒤 주차는 항목이 있어야 하고, 그 앞 주차는 넣으면 400 INVALID_INPUT_VALUE. 배정일이 "
+    @DisplayName("TC-043 배정일이 든 주차(7주차)와 그 뒤 주차는 항목이 있어야 하고, 그 앞 주차는 넣으면 400 INVALID_INPUT_VALUE. 배정일이 "
             + "없는 기존 회원은 모든 주차에 항목이 있어야 한다")
     void assignedMember() {
         clock.setToday(LocalDate.of(2026, 9, 2));
@@ -512,7 +512,7 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-039 병행 부문 팀에서는 포기일이 든 주차(7주차)부터 항목에서 빠지고 그 앞 주차는 있어야 한다. 본래 부문 팀에서는 포기와 "
+    @DisplayName("TC-044 병행 부문 팀에서는 포기일이 든 주차(7주차)부터 항목에서 빠지고 그 앞 주차는 있어야 한다. 본래 부문 팀에서는 포기와 "
             + "관계없이 항목이 있어야 한다")
     void parallelQuitMember() {
         clock.setToday(LocalDate.of(2026, 9, 2));
@@ -537,8 +537,9 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-040 제출한 뒤 팀원이 휴동하거나 새 팀원이 배정되면 재제출 항목은 지금 대상에 맞춰야 한다. 빠진 회원의 옛 항목은 지운다")
+    @DisplayName("TC-045 제출한 뒤 팀원이 휴동하거나 새 팀원이 배정되면 재제출 항목은 지금 대상에 맞춰야 한다. 빠진 회원의 옛 항목은 지운다")
     void resubmitAfterRosterChange() {
+        // 승인 대기 제출이 있으면 배정 API(ATT-29)는 409라서, 새 팀원은 DB에 직접 넣어 만든다.
         AdvLeaderSubmissionResponse first = submit(6, both(null, Status.PRESENT, Status.LATE), photo(), null);
         fx.setOnLeave(seoyeon, true);
         MemberEnrollment haneul = join("정하늘", Track.ENGINEERING, null, LocalDate.of(2026, 8, 12));
@@ -552,7 +553,7 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-041 [예외] 사전 검사 뒤 파일을 올리는 사이 팀원이 휴동하면 잠근 뒤 다시 보고 400 INVALID_INPUT_VALUE. 올린 파일을 지운다")
+    @DisplayName("TC-046 [예외] 사전 검사 뒤 파일을 올리는 사이 팀원이 휴동하면 잠근 뒤 다시 보고 400 INVALID_INPUT_VALUE. 올린 파일을 지운다")
     void leaveDuringUpload() {
         doAnswer(call -> {
             fx.setOnLeave(seoyeon, true);

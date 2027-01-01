@@ -361,6 +361,33 @@ class BaseRecordConcurrencyTest extends TestcontainersBase {
     }
 
     @Test
+    @DisplayName("ATT-38 TC-024 휴동 처리(ATT-21)와 입력이 같은 등록에 오면 등록 잠금 순서대로 처리한다. 휴동이 먼저면 입력은 기다렸다가 "
+            + "INVALID, 입력이 먼저면 CREATED이고 휴동은 기다렸다가 성공하며 기록은 남는다")
+    void leave() throws Exception {
+        activate();
+        Long first = enroll("김민수", Track.ENGINEERING, null);
+        Long second = enroll("박지훈", Track.ENGINEERING, null);
+
+        CountDownLatch updateLocked = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(enrollmentRepository, updateLocked)).when(enrollmentRepository)
+                .findByIdForUpdate(anyLong());
+        List<Outcome> updateFirst = runConcurrently(updateEnrollment(first, "isOnLeave", true),
+                after(updateLocked, save(1, first, Status.PRESENT)));
+
+        CountDownLatch saveLocked = new CountDownLatch(1);
+        holdBaseRosterLock(saveLocked);
+        List<Outcome> saveFirst = runConcurrently(save(1, second, Status.PRESENT),
+                after(saveLocked, updateEnrollment(second, "isOnLeave", true)));
+
+        assertThat(updateFirst.get(0).error()).isNull();
+        assertThat(updateFirst.get(1).onlyResult()).isEqualTo(Result.INVALID);
+        assertThat(records(first)).isZero();
+        assertThat(saveFirst.get(0).onlyResult()).isEqualTo(Result.CREATED);
+        assertThat(saveFirst.get(1).error()).isNull();
+        assertThat(records(second)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("ATT-38 TC-016 명단 수정(ATT-21)의 구분 변경(BASE→ADV)과 입력이 같은 등록에 오면 등록 잠금 순서대로 처리한다. "
             + "수정이 먼저면 입력은 INVALID, 입력이 먼저면 수정은 기다렸다가 기록을 보고 409 ENROLLMENT_IN_USE")
     void roleChange() throws Exception {

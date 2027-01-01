@@ -605,6 +605,16 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
         };
     }
 
+    /** 휴동 여부 변경(ATT-21). */
+    private Callable<?> changeLeave(Long enrollmentId, boolean onLeave) {
+        return () -> {
+            EnrollmentUpdateRequest request = new EnrollmentUpdateRequest();
+            ReflectionTestUtils.setField(request, "version", enrollmentVersion(enrollmentId));
+            ReflectionTestUtils.setField(request, "isOnLeave", JsonNullable.of(onLeave));
+            return rosterService.updateEnrollment(enrollmentId, request);
+        };
+    }
+
     private Callable<?> cancel(Long enrollmentId) {
         return () -> {
             rosterService.cancelEnrollment(enrollmentId, enrollmentVersion(enrollmentId));
@@ -976,8 +986,9 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("ATT-69 TC-031 첫 제출과 같은 팀 구성원 배정(ATT-29)이 겹치면 그룹 잠금 순서대로 처리한다. 배정이 먼저면 새 팀원이 빠진 "
-            + "제출은 400 INVALID_INPUT_VALUE이고 올린 파일을 지운다. 제출이 먼저면 배정은 409 GROUP_HAS_PENDING_SUBMISSIONS")
+    @DisplayName("ATT-69 TC-031 첫 제출과 같은 팀 구성원 배정(ATT-29)이 겹치면 그룹 잠금 순서대로 처리한다. 배정이 먼저면 제출은 "
+            + "기다렸다가 성공한다. 오늘 배정한 팀원은 지난 주차의 대상이 아니라, 넣어서 재제출하면 400 INVALID_INPUT_VALUE다. 제출이 먼저면 "
+            + "배정은 409 GROUP_HAS_PENDING_SUBMISSIONS")
     void firstSubmitAndAssign() throws Exception {
         Long minsu = enroll("김민수", null);
         Long haneul = enroll("정하늘", null);
@@ -994,10 +1005,10 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
         List<Outcome> submitFirst = runConcurrently(submit(second, 2, null, items(haneul, Status.PRESENT)),
                 after(submitLocked, assign(second.id(), newcomer2)));
 
-        assertThat(assignFirst.get(0).succeeded()).isTrue();
-        assertThat(assignFirst.get(1).code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
-        assertThat(submissions(first)).isZero();
-        verifyUploadsDeleted(first);
+        assertThat(assignFirst).extracting(Outcome::code).containsExactly(null, null);
+        assertThat(membersOf(first)).containsExactly(minsu, newcomer1);
+        assertThat(outcomeOf(submit(first, 2, 0L, items(minsu, Status.PRESENT, newcomer1, Status.PRESENT))).call()
+                .code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         assertThat(submitFirst.get(0).succeeded()).isTrue();
         assertThat(submitFirst.get(1).code()).isEqualTo(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS);
         assertThat(membersOf(second)).containsExactly(haneul);
@@ -1148,6 +1159,87 @@ class SubmissionConcurrencyTest extends TestcontainersBase {
         assertThat(outcome.code()).isEqualTo(ErrorCode.ACCESS_DENIED);
         assertThat(submissions(team)).isZero();
         verifyUploadsDeleted(team);
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-047 첫 제출과 그 제출에 든 회원의 휴동 처리(ATT-21)가 겹치면 등록 잠금 순서대로 처리한다. 휴동이 먼저면 제출은 "
+            + "기다렸다가 400 INVALID_INPUT_VALUE이고 올린 파일을 지운다. 제출이 먼저면 휴동은 기다렸다가 성공하고, 승인은 제출한 항목을 "
+            + "그대로 반영한다")
+    void firstSubmitAndLeave() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Long jihun = enroll("박지훈", null);
+        Long haneul = enroll("정하늘", null);
+        Long seoyeon = enroll("이서연", null);
+        Team first = team("ADV 1팀", Track.ENGINEERING, minsu, jihun);
+        Team second = team("ADV 2팀", Track.ANALYSIS, haneul, seoyeon);
+
+        CountDownLatch leaveLocked = holdAfterEnrollmentLock();
+        List<Outcome> leaveFirst = runConcurrently(changeLeave(jihun, true),
+                after(leaveLocked, submit(first, 2, null, items(minsu, Status.PRESENT, jihun, Status.PRESENT))));
+
+        CountDownLatch submitLocked = holdAfterRosterLock();
+        List<Outcome> submitFirst = runConcurrently(
+                submit(second, 2, null, items(haneul, Status.PRESENT, seoyeon, Status.LATE)),
+                after(submitLocked, changeLeave(seoyeon, true)));
+
+        assertThat(leaveFirst.get(0).succeeded()).isTrue();
+        assertThat(leaveFirst.get(1).code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(submissions(first)).isZero();
+        verifyUploadsDeleted(first);
+
+        assertThat(submitFirst).extracting(Outcome::code).containsExactly(null, null);
+        Long submissionId = submitFirst.get(0).value(AdvLeaderSubmissionResponse.class).submissionId();
+        approve(submissionId, 0L).call();
+        assertThat(records(second, 2)).isEqualTo(Map.of(haneul, "PRESENT/SUBMISSION", seoyeon, "LATE/SUBMISSION"));
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-048 휴동 회원을 뺀 제출과 그 회원의 휴동 해제(ATT-21)가 겹치면, 항목에 없는 팀원의 등록도 잠그므로 차례로 "
+            + "처리한다. 해제가 먼저면 제출은 기다렸다가 400 INVALID_INPUT_VALUE, 제출이 먼저면 해제가 기다렸다가 성공한다")
+    void submitAndReturnFromLeave() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Long jihun = enroll("박지훈", null);
+        Long haneul = enroll("정하늘", null);
+        Long seoyeon = enroll("이서연", null);
+        Team first = team("ADV 1팀", Track.ENGINEERING, minsu, jihun);
+        Team second = team("ADV 2팀", Track.ANALYSIS, haneul, seoyeon);
+        changeLeave(jihun, true).call();
+        changeLeave(seoyeon, true).call();
+
+        CountDownLatch returnLocked = holdAfterEnrollmentLock();
+        List<Outcome> returnFirst = runConcurrently(changeLeave(jihun, false),
+                after(returnLocked, submit(first, 2, null, items(minsu, Status.PRESENT))));
+
+        CountDownLatch submitLocked = holdAfterRosterLock();
+        List<Outcome> submitFirst = runConcurrently(submit(second, 2, null, items(haneul, Status.PRESENT)),
+                after(submitLocked, changeLeave(seoyeon, false)));
+
+        assertThat(returnFirst.get(0).succeeded()).isTrue();
+        assertThat(returnFirst.get(1).code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(submissions(first)).isZero();
+        assertThat(submitFirst).extracting(Outcome::code).containsExactly(null, null);
+        assertThat(submissions(second)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-049 [예외] 재제출이 파일을 올리는 사이 팀원의 휴동 처리가 끝나면, 사전 검사 때 읽은 값이 아니라 잠근 뒤의 값으로 "
+            + "보아 400 INVALID_INPUT_VALUE다. 이미 낸 항목은 그대로고, 그 회원을 빼고 다시 내면 성공한다")
+    void leaveWhileUploading() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Long jihun = enroll("박지훈", null);
+        Team team = team("ADV 1팀", Track.ENGINEERING, minsu, jihun);
+        Map<Long, Status> before = items(minsu, Status.PRESENT, jihun, Status.PRESENT);
+        Long submissionId = submitNow(team, 2, null, before).submissionId();
+
+        duringUpload(changeLeave(jihun, true));
+        Outcome outcome = outcomeOf(submit(team, 2, 0L, items(minsu, Status.LATE, jihun, Status.LATE))).call();
+
+        assertThat(outcome.code()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(submittedItems(submissionId)).isEqualTo(before);
+        assertThat(submissionVersion(submissionId)).isZero();
+
+        submitNow(team, 2, 0L, items(minsu, Status.LATE));
+        assertThat(submittedItems(submissionId)).isEqualTo(items(minsu, Status.LATE));
     }
 
     // ── ATT-46 승인 ─────────────────────────────────────────────────

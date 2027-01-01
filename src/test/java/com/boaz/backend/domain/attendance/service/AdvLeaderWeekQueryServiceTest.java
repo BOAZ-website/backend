@@ -316,7 +316,7 @@ class AdvLeaderWeekQueryServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-011 휴동·포기·배정 전 팀원도 명단에 남기고 배정일·휴동 여부·포기일을 준다. 포기일은 병행 부문 팀에서만 주고, 이미 낸 "
+    @DisplayName("TC-013 휴동·포기·배정 전 팀원도 명단에 남기고 배정일·휴동 여부·포기일을 준다. 포기일은 병행 부문 팀에서만 주고, 이미 낸 "
             + "항목은 그대로 준다")
     void inactiveMembers() {
         MemberEnrollment parallel = fx.enroll(

@@ -364,7 +364,7 @@ class AdvRecordCommandServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-018 휴동 회원의 셀은 새 입력도 정정도 INVALID(INVALID_INPUT_VALUE)이고 기록은 그대로다. 다른 셀은 저장한다")
+    @DisplayName("TC-020 휴동 회원의 셀은 새 입력도 정정도 INVALID(INVALID_INPUT_VALUE)이고 기록은 그대로다. 다른 셀은 저장한다")
     void onLeaveMember() {
         AttendanceRecord recorded = fx.advRecord(team, s.week(3), jihun, Status.LATE);
         fx.setOnLeave(jihun, true);
@@ -380,7 +380,7 @@ class AdvRecordCommandServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-019 배정 전 주차도 입력할 수 있지만 그 회원의 비대면은 응답의 팀 비대면에 세지 않는다. 배정한 주차부터 센다")
+    @DisplayName("TC-021 배정 전 주차도 입력할 수 있지만 그 회원의 비대면은 응답의 팀 비대면에 세지 않는다. 배정한 주차부터 센다")
     void remoteBeforeAssignment() {
         MemberEnrollment haneul = fx.enroll(fx.member("정하늘"), season);
         fx.addMember(team, haneul, s.week(4).getEndDate());
@@ -392,7 +392,7 @@ class AdvRecordCommandServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-020 병행을 포기한 회원의 포기 뒤 주차도 운영진은 입력할 수 있다")
+    @DisplayName("TC-022 병행을 포기한 회원의 포기 뒤 주차도 운영진은 입력할 수 있다")
     void parallelQuitMember() {
         MemberEnrollment haneul = fx.enroll(fx.member("정하늘", null, 27, Track.ANALYSIS, Member.Status.ACTIVE), season,
                 MemberEnrollment.SeasonRole.ADV, Track.ENGINEERING);

@@ -226,7 +226,7 @@ class BaseSheetQueryServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-018 휴동·포기한 회원도 명단과 집계에 남기고 이미 있는 기록을 준다. 포기일은 병행으로 들어온 행에만 주고, 본래 "
+        @DisplayName("TC-021 휴동·포기한 회원도 명단과 집계에 남기고 이미 있는 기록을 준다. 포기일은 병행으로 들어온 행에만 주고, 본래 "
                 + "부문 명단에서는 null이다")
         void inactiveMembers() {
             MemberEnrollment parallel = enroll("이서연", null, 28, Track.VISUALIZATION, SeasonRole.BASE,
