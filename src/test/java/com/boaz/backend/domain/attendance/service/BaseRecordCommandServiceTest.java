@@ -42,6 +42,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
@@ -464,5 +465,32 @@ class BaseRecordCommandServiceTest extends TestcontainersBase {
                 jihun.getId())).isZero();
         assertThat(count("SELECT COUNT(*) FROM attendance_record WHERE id IN (?, ?) AND status = 'LATE'"
                 + " AND version = 0", late.recordId(), hanaLate.recordId())).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("TC-023 휴동 회원의 셀은 새 입력도 기존 기록 정정도 INVALID(INVALID_INPUT_VALUE)이고 기록은 그대로다. 병행을 포기한 "
+            + "회원과 나머지 셀은 저장한다. 휴동을 풀면 다시 입력할 수 있다")
+    void onLeaveMember() {
+        BaseSheetResponse.Record recorded = only(save(request(week(2).getId(), Track.ENGINEERING,
+                create(minsu, Status.LATE)))).record();
+        MemberEnrollment quit = base("이서연", Track.VISUALIZATION, Track.ENGINEERING);
+        fx.quitParallel(quit, LocalDate.of(2026, 7, 6), MemberEnrollment.ParallelQuitType.GIVE_UP);
+        fx.setOnLeave(minsu, true);
+
+        BaseRecordsResponse corrected = save(request(week(2).getId(), Track.ENGINEERING,
+                cell(minsu.getId(), Status.PRESENT, recorded.recordId(), recorded.version(), REASON),
+                create(quit, Status.PRESENT)));
+        assertThat(corrected.results()).extracting(BaseRecordsResponse.Result::result,
+                        BaseRecordsResponse.Result::errorCode)
+                .containsExactly(tuple(Result.INVALID, "INVALID_INPUT_VALUE"), tuple(Result.CREATED, null));
+        assertThat(count("SELECT COUNT(*) FROM attendance_record WHERE id = ? AND status = 'LATE'",
+                recorded.recordId())).isEqualTo(1);
+        assertThat(corrected.summary().recordedCount()).isEqualTo(2);
+        assertThat(only(save(request(week(3).getId(), Track.ENGINEERING, create(minsu, Status.PRESENT)))).result())
+                .isEqualTo(Result.INVALID);
+
+        fx.setOnLeave(minsu, false);
+        assertThat(only(save(request(week(3).getId(), Track.ENGINEERING, create(minsu, Status.PRESENT)))).result())
+                .isEqualTo(Result.CREATED);
     }
 }

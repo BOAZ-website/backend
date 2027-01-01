@@ -54,7 +54,8 @@ import java.util.stream.Collectors;
  *     읽기로는 반기 잠금을 기다리는 사이 커밋된 휴강 변경(ATT-09)을 놓친다. 휴강 변경이 먼저면 이 요청은 기다렸다가 409
  *     {@code SEASON_WEEK_VOIDED}, 이 요청이 먼저면 휴강 변경이 기다렸다가 진행한다(휴강 주차의 기록은 집계에서 빠진다)</li>
  *     <li>부문 명단(취소 안 됨, 이 반기, {@code season_role=BASE}, 회원 부문이나 병행 부문이 이 부문)은 등록을 잠금 읽기한
- *     값으로 판정한다. 명단 수정(ATT-21)의 구분·병행 부문 변경과 취소(ATT-22)가 먼저 커밋되면 그 셀은 {@code INVALID}다.
+ *     값으로 판정한다. 휴동 회원의 셀도 {@code INVALID}다. 명단 수정(ATT-21)의 구분·병행 부문·휴동 변경과 취소(ATT-22)가
+ *     먼저 커밋되면 그 셀은 {@code INVALID}다.
  *     이 요청이 먼저면 ATT-21·22가 기다렸다가 기록을 보고 판정한다(구분 변경·취소는 409 {@code ENROLLMENT_IN_USE}, 병행
  *     부문 변경은 병행 부문 기록이 있을 때만 409). 회원 부문({@code member.track})은 회원 도메인 값이라 잠그지 않고 일반 읽기로 본다</li>
  * </ul>
@@ -128,7 +129,7 @@ public class BaseRecordCommandService {
         }
     }
 
-    /** 셀의 등록 가운데 이 부문 BASE 명단인 id. 있는 등록만 잠근다(없는 키 갭 잠금 방지). */
+    /** 셀의 등록 가운데 이 부문 BASE 명단이고 휴동이 아닌 id. 있는 등록만 잠근다(없는 키 갭 잠금 방지). */
     private Set<Long> lockRoster(Long seasonId, Track track, List<BaseRecordsRequest.Cell> cells) {
         List<Long> existing = enrollmentRepository.findExistingIds(
                 cells.stream().map(BaseRecordsRequest.Cell::getEnrollmentId).toList());
@@ -140,7 +141,7 @@ public class BaseRecordCommandService {
                         locked.stream().map(LockedRosterEnrollment::getMemberId).collect(Collectors.toSet())).stream()
                 .collect(Collectors.toMap(Member::getId, Member::getTrack));
         return locked.stream()
-                .filter(e -> !e.isCancelled() && seasonId.equals(e.getActivitySeasonId())
+                .filter(e -> !e.isCancelled() && !e.isOnLeave() && seasonId.equals(e.getActivitySeasonId())
                         && BASE_ROLE.equals(e.getSeasonRole())
                         && (memberTracks.get(e.getMemberId()) == track || track.name().equals(e.getParallelTrack())))
                 .map(LockedRosterEnrollment::getId)

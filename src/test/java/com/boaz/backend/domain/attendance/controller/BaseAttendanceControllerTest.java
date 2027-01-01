@@ -116,10 +116,11 @@ class BaseAttendanceControllerTest {
                     new BaseSheetResponse.Session(501L, LocalDate.of(2026, 7, 8)), true, null,
                     new BaseSheetResponse.Summary(2, 1, 1,
                             List.of(new BaseSheetResponse.StatusCount(AttendanceRecord.Status.LATE, 1))));
-            BaseSheetResponse.Row row = new BaseSheetResponse.Row(201L, 1L, "김민수", null, 28, false, List.of(
+            BaseSheetResponse.Row row = new BaseSheetResponse.Row(201L, 1L, "김민수", null, 28, false, true, null, List.of(
                     new BaseSheetResponse.Cell(101L, new BaseSheetResponse.Record(601L, AttendanceRecord.Status.LATE,
                             AttendanceRecord.Source.DIRECT, 1L))));
-            BaseSheetResponse.Row empty = new BaseSheetResponse.Row(202L, 2L, "정하늘", null, 28, true,
+            BaseSheetResponse.Row empty = new BaseSheetResponse.Row(202L, 2L, "정하늘", null, 28, true, false,
+                    LocalDate.of(2026, 7, 20),
                     List.of(new BaseSheetResponse.Cell(101L, null)));
             when(baseSheetQueryService.getSheet(isNull(), eq(101L),
                     eq(Track.ENGINEERING))).thenReturn(new BaseSheetResponse(
@@ -159,12 +160,16 @@ class BaseAttendanceControllerTest {
                     .andExpect(jsonPath("$.data.rows[0].name_suffix").value(nullValue()))
                     .andExpect(jsonPath("$.data.rows[0].term").value(28))
                     .andExpect(jsonPath("$.data.rows[0].is_parallel").value(false))
+                    .andExpect(jsonPath("$.data.rows[0].is_on_leave").value(true))
+                    .andExpect(jsonPath("$.data.rows[0].parallel_quit_on").value(nullValue()))
                     .andExpect(jsonPath("$.data.rows[0].cells[0].week_id").value(101))
                     .andExpect(jsonPath("$.data.rows[0].cells[0].record.record_id").value(601))
                     .andExpect(jsonPath("$.data.rows[0].cells[0].record.status").value("LATE"))
                     .andExpect(jsonPath("$.data.rows[0].cells[0].record.source").value("DIRECT"))
                     .andExpect(jsonPath("$.data.rows[0].cells[0].record.version").value(1))
                     .andExpect(jsonPath("$.data.rows[1].is_parallel").value(true))
+                    .andExpect(jsonPath("$.data.rows[1].is_on_leave").value(false))
+                    .andExpect(jsonPath("$.data.rows[1].parallel_quit_on").value("2026-07-20"))
                     .andExpect(jsonPath("$.data.rows[1].cells[0].record").value(nullValue()));
             verify(baseSheetQueryService).getSheet(null, 101L, Track.ENGINEERING);
         }
