@@ -102,7 +102,7 @@ swagger:
   password: ${SWAGGER_PASSWORD}
 
 cors:
-  allowed-origins: "https://www.bigdataboaz.com,https://dev.bigdataboaz.com,https://api.bigdataboaz.com,https://admin.bigdataboaz.com"
+  allowed-origins: "https://www.bigdataboaz.com,https://api.bigdataboaz.com,https://admin.bigdataboaz.com"
 
 jwt:
   secret: ${JWT_SECRET}
@@ -121,12 +121,12 @@ management:
 cookie:
   same-site: Strict
   secure: true
-  domain: bigdataboaz.com
+  legacy-domain: bigdataboaz.com
 
 oauth2:
   redirect-uri: https://www.bigdataboaz.com/auth/callback
   failure-redirect-uri: https://www.bigdataboaz.com/login?error=true
-  allowed-redirect-uris: "https://www.bigdataboaz.com/auth/callback,https://dev.bigdataboaz.com/auth/callback"
+  allowed-redirect-uris: "https://www.bigdataboaz.com/auth/callback"
 
 logging:
   level:

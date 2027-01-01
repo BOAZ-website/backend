@@ -18,6 +18,9 @@ import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.EffectivePermissions;
+import com.boaz.backend.global.security.authz.Permission;
+import com.boaz.backend.global.security.authz.ScopeGuard;
 import com.boaz.backend.global.util.S3Service;
 import com.boaz.backend.support.MutableClock;
 import com.boaz.backend.support.TestcontainersBase;
@@ -44,6 +47,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -68,9 +72,9 @@ import static org.mockito.Mockito.when;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, AdvLeaderSubmissionService.class, AdvLeaderSubmissionWriter.class, LeaderGroupAccess.class,
-        LeaderGroupWriteGuard.class, GroupWriteGuard.class, SeasonWriteGuard.class,
-        SeasonQueryService.class, AdvRosterPolicy.class,
-        SubmissionEvidenceStorage.class, MutableClock.Config.class})
+        GroupWriteGuard.class, SeasonWriteGuard.class, SeasonQueryService.class, AdvRosterPolicy.class,
+        SubmissionEvidenceStorage.class, EffectivePermissions.class, ScopeGuard.class,
+        MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("HOST ADV 주차 출결 제출")
 class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
@@ -81,6 +85,7 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
     private static final byte[] PDF = "%PDF-1.7 test".getBytes();
 
     @Autowired TestEntityManager em;
+    @Autowired EffectivePermissions effectivePermissions;
     @Autowired AdvLeaderSubmissionService service;
     @Autowired MutableClock clock;
 
@@ -157,7 +162,7 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
     private AdvLeaderSubmissionResponse submit(Admin admin, ActivityGroup group, int weekNo,
                                                AdvLeaderSubmissionRequest request, List<MultipartFile> photos,
                                                List<MultipartFile> pdfs) {
-        AdvLeaderSubmissionResponse response = service.submit(admin.getId(), group.getId(), s.week(weekNo).getId(),
+        AdvLeaderSubmissionResponse response = service.submit(admin, permissionsOf(admin), group.getId(), s.week(weekNo).getId(),
                 request, photos, pdfs);
         em.flush();
         em.clear();
@@ -345,7 +350,7 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
         assertError(() -> submit(jihunAdmin, study, 6, both(null, Status.PRESENT, Status.PRESENT), photo(), null),
                 ErrorCode.ACCESS_DENIED);
 
-        assertError(() -> service.submit(jihunAdmin.getId(), 999_999L, s.week(6).getId(),
+        assertError(() -> service.submit(jihunAdmin, permissionsOf(jihunAdmin), 999_999L, s.week(6).getId(),
                 both(null, Status.PRESENT, Status.PRESENT), photo(), null), ErrorCode.ACCESS_DENIED);
 
         em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.status = :v WHERE s.id = :id")
@@ -364,12 +369,12 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-009 [예외] 주차가 없거나 다른 반기 주차 → 404 WEEK_NOT_FOUND")
     void weekNotFound() {
-        assertError(() -> service.submit(jihunAdmin.getId(), team.getId(), 999_999L,
+        assertError(() -> service.submit(jihunAdmin, permissionsOf(jihunAdmin), team.getId(), 999_999L,
                 both(null, Status.PRESENT, Status.PRESENT), photo(), null), ErrorCode.WEEK_NOT_FOUND);
 
         ActivitySeason other = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
         Long otherWeekId = fx.week(fx.period(other, SeasonPeriod.Type.VACATION), 1).getId();
-        assertError(() -> service.submit(jihunAdmin.getId(), team.getId(), otherWeekId,
+        assertError(() -> service.submit(jihunAdmin, permissionsOf(jihunAdmin), team.getId(), otherWeekId,
                 both(null, Status.PRESENT, Status.PRESENT), photo(), null), ErrorCode.WEEK_NOT_FOUND);
     }
 
@@ -464,5 +469,11 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
         ArgumentCaptor<String> uploaded = ArgumentCaptor.forClass(String.class);
         verify(s3Service, times(2)).uploadFile(eq(BUCKET), uploaded.capture(), any(), anyString());
         uploaded.getAllValues().forEach(key -> verify(s3Service).deleteFile(BUCKET, key));
+    }
+
+    /** 인증 때 계산하는 유효 권한(리더십 파생 포함). 담당 그룹 판정은 {@code ScopeGuard#checkGroupEntry}가 이 권한으로 한다. */
+    private Set<Permission> permissionsOf(Admin admin) {
+        em.flush();
+        return effectivePermissions.of(admin);
     }
 }

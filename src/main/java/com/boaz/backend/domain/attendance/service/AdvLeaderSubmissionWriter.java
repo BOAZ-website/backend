@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.request.AdvLeaderSubmissionRequest;
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderSubmissionResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
@@ -17,6 +18,9 @@ import com.boaz.backend.domain.attendance.service.SeasonSchedule.Week;
 import com.boaz.backend.domain.attendance.service.SubmissionEvidenceStorage.UploadedEvidence;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.AccessAction;
+import com.boaz.backend.global.security.authz.Permission;
+import com.boaz.backend.global.security.authz.ScopeGuard;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -42,7 +46,7 @@ import java.util.stream.Collectors;
  * 막는 이유({@link AdvWeekState#leaderSubmitBlockedReason}) → 409 {@code OPTIMISTIC_LOCK_CONFLICT} → 400
  * {@code SUBMISSION_ITEM_NOT_MEMBER} → 400 {@code INVALID_INPUT_VALUE}(빠진 팀원) → 400 {@code SUBMISSION_EVIDENCE_REQUIRED}.
  *
- * <p><b>잠금 순서.</b> 반기 S → 그룹 X({@link LeaderGroupWriteGuard}) → 제출 X → 항목의 반기 등록 S(id 오름차순) → 항목·증빙. 그룹 X라
+ * <p><b>잠금 순서.</b> 반기 S → 그룹 X({@link GroupWriteGuard}) → 제출 X → 항목의 반기 등록 S(id 오름차순) → 항목·증빙. 그룹 X라
  * 같은 팀의 제출, 직접 입력(ATT-42), 구성원 변경(ATT-29·30), 그룹장 교체(ATT-31)와 한 줄로 선다. 잠금을 기다리는 동안 커밋된
  * 값을 일반 읽기로 보려고 READ COMMITTED로 실행한다.
  */
@@ -51,7 +55,8 @@ import java.util.stream.Collectors;
 class AdvLeaderSubmissionWriter {
 
     private final LeaderGroupAccess leaderGroupAccess;
-    private final LeaderGroupWriteGuard leaderGroupWriteGuard;
+    private final ScopeGuard scopeGuard;
+    private final GroupWriteGuard groupWriteGuard;
     private final SeasonQueryService seasonQueryService;
     private final SeasonWeekRepository weekRepository;
     private final AttendanceSubmissionRepository submissionRepository;
@@ -64,24 +69,25 @@ class AdvLeaderSubmissionWriter {
 
     /** 파일을 올리기 전에 잠그지 않고 같은 판정을 한다. 통과해도 {@link #save}가 잠근 뒤 다시 본다. */
     @Transactional(readOnly = true)
-    void precheck(Long adminId, Long groupId, Long weekId, AdvLeaderSubmissionRequest request, boolean photoSent) {
-        ActivityGroup team = leaderGroupAccess.advTeam(adminId, groupId);
+    void precheck(Admin admin, Set<Permission> permissions, Long groupId, Long weekId,
+                  AdvLeaderSubmissionRequest request, boolean photoSent) {
+        ActivityGroup team = leaderGroupAccess.advTeam(admin, permissions, groupId, AccessAction.WRITE);
         ActivitySeason season = seasonQueryService.findSeason(team.getActivitySeasonId());
         AttendanceSubmission submission =
                 submissionRepository.findByGroupIdAndWeekIdAndRoundNoIsNull(groupId, weekId).orElse(null);
         Set<Long> members = rosterPolicy.membersOf(List.of(groupId)).getOrDefault(groupId, List.of()).stream()
                 .map(TeamMemberRow::getEnrollmentId).collect(Collectors.toSet());
-        verify(season, weekId, request, submission, members, photoSent);
+        verify(admin, permissions, team, season, weekId, request, submission, members, photoSent);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    AdvLeaderSubmissionResponse save(Long adminId, Long groupId, Long weekId, AdvLeaderSubmissionRequest request,
-                                     List<UploadedEvidence> uploaded) {
+    AdvLeaderSubmissionResponse save(Admin admin, Set<Permission> permissions, Long groupId, Long weekId,
+                                     AdvLeaderSubmissionRequest request, List<UploadedEvidence> uploaded) {
         // 요청 하나가 영속성 컨텍스트를 계속 쓰므로(open-in-view) 사전 검사 때 읽은 엔티티가 남아 있다. 비우지 않으면 잠금 읽기가 그
         // 옛 엔티티를 돌려줘, 파일을 올리는 사이 끝난 승인·재제출·반기 종료를 놓친다.
         entityManager.clear();
-        ActivitySeason season =
-                leaderGroupWriteGuard.lock(adminId, groupId, ActivityGroup.GroupType.ADV_TEAM).season();
+        GroupWriteGuard.LockedGroup locked = lockOwnTeam(admin, permissions, groupId);
+        ActivitySeason season = locked.season();
         Optional<AttendanceSubmission> existing = submissionRepository.findAdvForUpdate(groupId, weekId);
         // 지울 항목과 넣을 항목의 등록을 먼저 공유 잠금한다(SeasonWriteGuard 잠금 순서).
         Set<Long> touched = new TreeSet<>(enrollmentIds(request));
@@ -91,13 +97,13 @@ class AdvLeaderSubmissionWriter {
                         .map(TeamMemberRow::getEnrollmentId).collect(Collectors.toSet())
                 : rosterPolicy.lockMembers(groupId, touched);
         boolean photoSent = uploaded.stream().anyMatch(u -> u.type() == SubmissionEvidence.EvidenceType.PHOTO);
-        verify(season, weekId, request, existing.orElse(null), members, photoSent);
+        verify(admin, permissions, locked.group(), season, weekId, request, existing.orElse(null), members, photoSent);
 
         LocalDateTime now = LocalDateTime.now(clock);
         AttendanceSubmission submission = existing.map(s -> resubmit(s, now)).orElseGet(() ->
                 submissionRepository.save(AttendanceSubmission.builder()
                         .groupId(groupId).weekId(weekId).status(AttendanceSubmission.Status.PENDING)
-                        .submittedBy(adminId).submittedAt(now)
+                        .submittedBy(admin.getId()).submittedAt(now)
                         .build()));
         // UNIQUE가 걸린 항목은 등록 id 오름차순으로 넣는다.
         itemRepository.saveAll(request.getItems().stream()
@@ -113,6 +119,24 @@ class AdvLeaderSubmissionWriter {
                 request.getItems().size(), evidenceStorage.currentEvidences(submission.getId()));
     }
 
+    /**
+     * 반기 S → 그룹 X로 잠그고 담당 ADV 팀인지 잠근 값으로 다시 본다({@link LeaderGroupAccess#checkLockedAdvTeam}). 그룹이
+     * 없거나 삭제됐거나 반기가 종료됐으면 다른 그룹이 있는지 알려 주지 않도록 404·409가 아니라 403이다.
+     */
+    private GroupWriteGuard.LockedGroup lockOwnTeam(Admin admin, Set<Permission> permissions, Long groupId) {
+        GroupWriteGuard.LockedGroup locked;
+        try {
+            locked = groupWriteGuard.lock(groupId);
+        } catch (CustomException e) {
+            if (e.getErrorCode() == ErrorCode.GROUP_NOT_FOUND || e.getErrorCode() == ErrorCode.SEASON_ARCHIVED) {
+                throw new CustomException(ErrorCode.ACCESS_DENIED);
+            }
+            throw e;
+        }
+        leaderGroupAccess.checkLockedAdvTeam(admin, permissions, locked);
+        return locked;
+    }
+
     /** 같은 행을 고친다. 제출 id와 {@code submitted_by}는 그대로고 {@code submitted_at}과 version이 바뀐다. 항목은 다시 넣는다. */
     private AttendanceSubmission resubmit(AttendanceSubmission submission, LocalDateTime now) {
         submissionRepository.resubmit(submission.getId(), now);
@@ -122,18 +146,25 @@ class AdvLeaderSubmissionWriter {
     }
 
     /**
+     * <p>주차를 찾은 뒤 담당 그룹 판정을 쓰기 동작으로 한 번 더 한다({@link ScopeGuard#checkGroupEntry}). 담당 그룹 쓰기 권한과
+     * 리더 입력 시작 주차(409 {@code LEADER_ENTRY_NOT_OPEN})를 여기서 보고, 미래 주차·승인된 제출은 {@link AdvWeekState}가
+     * 본다. 리더 입력 시작 주차가 {@link AdvWeekState#leaderSubmitBlockedReason}의 첫 판정과 같은 자리라 응답 순서는 그대로다.
+     *
+     * @param team       담당 ADV 팀
      * @param submission 이 팀·주차의 제출. 미제출이면 null
      * @param members    팀 현재 구성원의 등록 id
      * @param photoSent  이 요청에 사진 파트가 있는지
      */
-    private void verify(ActivitySeason season, Long weekId, AdvLeaderSubmissionRequest request,
-                        AttendanceSubmission submission, Set<Long> members, boolean photoSent) {
+    private void verify(Admin admin, Set<Permission> permissions, ActivityGroup team, ActivitySeason season,
+                        Long weekId, AdvLeaderSubmissionRequest request, AttendanceSubmission submission,
+                        Set<Long> members, boolean photoSent) {
         SeasonWeek stored = weekRepository.findById(weekId)
                 .filter(week -> week.getActivitySeasonId().equals(season.getId()))
                 .orElseThrow(() -> new CustomException(ErrorCode.WEEK_NOT_FOUND));
         SeasonSchedule schedule = seasonQueryService.load(season).schedule();
         Week week = schedule.weeks().stream().filter(w -> w.weekNo() == stored.getWeekNo()).findFirst()
                 .orElseThrow();
+        scopeGuard.checkGroupEntry(admin, permissions, team, season, AccessAction.WRITE, schedule, week.weekNo());
         LocalDate today = LocalDate.now(clock);
         ErrorCode blocked = AdvWeekState.of(season, schedule, week, today)
                 .leaderSubmitBlockedReason(week.startDate().isAfter(today),

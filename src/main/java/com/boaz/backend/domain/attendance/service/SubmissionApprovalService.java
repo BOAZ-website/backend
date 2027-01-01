@@ -24,7 +24,9 @@ import com.boaz.backend.domain.attendance.service.AttendanceRecordService.WriteC
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Week;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.AccessAction;
 import com.boaz.backend.global.security.authz.Permission;
+import com.boaz.backend.global.security.authz.ScopeGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -46,7 +48,7 @@ import java.util.stream.Collectors;
  * 운영진의 제출 승인(ATT-46). 제출 항목을 공식 기록({@code source=SUBMISSION}, {@code recorded_by}=제출자)으로 반영하고 제출을
  * CONFIRMED로 바꾼다. 스터디 제출은 회차({@code study_round})를 찾거나 만들어 진행일을 정하고, 출결 행마다 출석부에 반영한다.
  *
- * <p><b>판정 순서.</b> 404 {@code SUBMISSION_NOT_FOUND} → 403(그룹 종류에 맞는 승인 권한) → 409 {@code SEASON_ARCHIVED} → 409
+ * <p><b>판정 순서.</b> 404 {@code SUBMISSION_NOT_FOUND} → 403(그룹 종류에 맞는 승인 권한, {@link ScopeGuard#checkSubmissionReview}) → 409 {@code SEASON_ARCHIVED} → 409
  * {@code SUBMISSION_NOT_PENDING} → 409 {@code OPTIMISTIC_LOCK_CONFLICT} → 400 {@code SUBMISSION_EVIDENCE_REQUIRED}(현재 사진
  * 없음) → 스터디 검사({@link #studyTarget}) → 409 {@code SESSION_HAS_DIRECT_RECORDS} → 400 {@code INVALID_INPUT_VALUE}(사유).
  * 지각 제출은 막지 않지만 스터디는 사유가 필수다. 휴강 주차는 멘멘만 막는다.
@@ -84,6 +86,7 @@ public class SubmissionApprovalService {
     private final StudyBoardLoader boardLoader;
     private final StudyRoundRepository roundRepository;
     private final AdminRepository adminRepository;
+    private final ScopeGuard scopeGuard;
     private final Clock clock;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -91,7 +94,7 @@ public class SubmissionApprovalService {
                                              Set<Permission> permissions) {
         AttendanceSubmissionRepository.Target target = submissionRepository.findTargetById(submissionId)
                 .orElseThrow(() -> new CustomException(ErrorCode.SUBMISSION_NOT_FOUND));
-        SubmissionReviewAccess.checkWrite(permissions, target.getGroupType());
+        scopeGuard.checkSubmissionReview(permissions, target.getGroupType(), AccessAction.WRITE);
 
         GroupWriteGuard.LockedGroup locked = lockGroup(target.getGroupId());
         AttendanceSubmission submission = submissionRepository.findByIdForUpdate(submissionId).orElseThrow();

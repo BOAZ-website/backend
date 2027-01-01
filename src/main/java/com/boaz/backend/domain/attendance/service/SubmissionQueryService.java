@@ -21,7 +21,9 @@ import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository.ItemRow;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.AccessAction;
 import com.boaz.backend.global.security.authz.Permission;
+import com.boaz.backend.global.security.authz.ScopeGuard;
 import com.boaz.backend.global.util.S3Service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -42,7 +44,7 @@ import java.util.stream.Stream;
 
 /**
  * 운영진의 제출 확인: 상세(ATT-44)와 증빙 URL 다시 받기(ATT-45). 판정 순서는 404 {@code SUBMISSION_NOT_FOUND} → 403(그룹 종류에
- * 맞는 조회 권한, {@link SubmissionReviewAccess})이다. 그룹을 알아야 권한을 볼 수 있어 404가 먼저다.
+ * 맞는 조회 권한, {@link ScopeGuard#checkSubmissionReview})이다. 그룹을 알아야 권한을 볼 수 있어 404가 먼저다.
  *
  * <p>직접 입력 충돌(ATT-44 {@code existing_record})은 같은 위치의 공식 기록과 비교한다. ADV는 팀·주차, 스터디는 회차·출결 행이
  * 같은 칸이다.
@@ -71,6 +73,7 @@ public class SubmissionQueryService {
     private final StudyBoardLoader boardLoader;
     private final AdminRepository adminRepository;
     private final SubmissionEvidenceStorage evidenceStorage;
+    private final ScopeGuard scopeGuard;
     private final Clock clock;
 
     public SubmissionDetailResponse getDetail(Long submissionId, Set<Permission> permissions) {
@@ -135,7 +138,7 @@ public class SubmissionQueryService {
     /** 제출 그룹. 삭제된 그룹의 제출도 보여 준다. */
     private ActivityGroup checkedGroup(AttendanceSubmission submission, Set<Permission> permissions) {
         ActivityGroup group = groupRepository.findById(submission.getGroupId()).orElseThrow();
-        SubmissionReviewAccess.checkRead(permissions, group.getGroupType());
+        scopeGuard.checkSubmissionReview(permissions, group.getGroupType(), AccessAction.READ);
         return group;
     }
 

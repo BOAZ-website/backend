@@ -6,7 +6,9 @@ import com.boaz.backend.domain.attendance.entity.StudyRound;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
+import com.boaz.backend.domain.admin.service.HostAccountCleaner;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
+import com.boaz.backend.domain.attendance.HostAccountFixtures;
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
@@ -59,7 +61,7 @@ import static org.mockito.Mockito.doThrow;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, GroupCommandService.class, GroupLeaderService.class, GroupAssembler.class,
         GroupWriteGuard.class, GroupMembershipService.class, GroupQueryService.class, SeasonWriteGuard.class,
-        MutableClock.Config.class})
+        HostAccountCleaner.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("그룹 생성·수정·삭제")
 class GroupCommandServiceTest extends TestcontainersBase {
@@ -70,12 +72,14 @@ class GroupCommandServiceTest extends TestcontainersBase {
     @MockitoSpyBean SeasonWriteGuard seasonWriteGuard;
 
     private AttendanceFixtures fx;
+    private HostAccountFixtures accounts;
     private ActivitySeason season;
     private AttendanceFixtures.Schedule schedule;
 
     @BeforeEach
     void setUp() {
         fx = new AttendanceFixtures(em);
+        accounts = new HostAccountFixtures(em);
         season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
         schedule = fx.schedule(season, LocalDate.of(2026, 7, 6), LocalDate.of(2026, 8, 30),
                 LocalDate.of(2026, 8, 31), LocalDate.of(2026, 12, 20));
@@ -974,14 +978,37 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-006 그룹장 해임만 하고 그룹장 회원의 관리자 계정은 그대로 둔다(HOST 계정 정리는 #285)")
-        void keepsAdminAccount() {
+        @DisplayName("TC-016 그룹장 회원의 HOST 전용 계정은 다른 시작 전·진행 중 담당 그룹이 없으면 soft delete하고 refresh token을 "
+                + "지운다(#285)")
+        void removesIdleHostAccount() {
             ActivityGroup adv = advWithLeader("ADV 1팀");
+            accounts.refreshToken(leaderAdmin);
 
             service.delete(adv.getId(), 0L);
-            em.clear();
 
-            assertThat(em.find(Admin.class, leaderAdmin.getId()).getDeletedAt()).isNull();
+            assertThat(accounts.isDeleted(leaderAdmin.getId())).isTrue();
+            assertThat(accounts.refreshTokenCount(leaderAdmin.getId())).isZero();
+        }
+
+        @Test
+        @DisplayName("TC-017 그룹장 회원의 운영진 계정, 다른 시작 전·진행 중 담당 그룹이 있는 HOST 계정은 그대로 둔다(#285)")
+        void keepsOperatorAndBusyHostAccounts() {
+            Member a = fx.member("최유진", null, 27, Track.ENGINEERING, Member.Status.ACTIVE);
+            Admin operator = accounts.operator(a, Admin.TeamName.운영지원팀);
+            accounts.refreshToken(operator);
+            ActivityGroup adv1 = fx.advTeam(season, "ADV 1팀");
+            fx.assignLeader(adv1, fx.enroll(a, season, SeasonRole.ADV, null));
+            ActivityGroup adv2 = advWithLeader("ADV 2팀");
+            fx.assignLeader(fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "SQL 스터디"), leader);
+            accounts.refreshToken(leaderAdmin);
+
+            service.delete(adv1.getId(), 0L);
+            service.delete(adv2.getId(), 0L);
+
+            assertThat(accounts.isDeleted(operator.getId())).isFalse();
+            assertThat(accounts.isDeleted(leaderAdmin.getId())).isFalse();
+            assertThat(accounts.refreshTokenCount(operator.getId())).isOne();
+            assertThat(accounts.refreshTokenCount(leaderAdmin.getId())).isOne();
         }
 
         @Test

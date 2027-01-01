@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderWeekResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
@@ -14,6 +15,8 @@ import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Week;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.AccessAction;
+import com.boaz.backend.global.security.authz.Permission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +28,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -48,8 +52,8 @@ public class AdvLeaderWeekQueryService {
     private final Clock clock;
 
     /** 담당 팀이 아니면 403, 주차가 없거나 다른 반기 주차면 404다. 팀 검사를 먼저 해 다른 팀이 있는지 알려 주지 않는다. */
-    public AdvLeaderWeekResponse getWeek(Long adminId, Long groupId, Long weekId) {
-        ActivityGroup team = leaderGroupAccess.advTeam(adminId, groupId);
+    public AdvLeaderWeekResponse getWeek(Admin admin, Set<Permission> permissions, Long groupId, Long weekId) {
+        ActivityGroup team = leaderGroupAccess.advTeam(admin, permissions, groupId, AccessAction.READ);
         SeasonWeek selected = weekRepository.findById(weekId)
                 .filter(week -> week.getActivitySeasonId().equals(team.getActivitySeasonId()))
                 .orElseThrow(() -> new CustomException(ErrorCode.WEEK_NOT_FOUND));

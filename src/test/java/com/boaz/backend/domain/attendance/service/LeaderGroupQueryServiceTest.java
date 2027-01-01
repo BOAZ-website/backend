@@ -12,6 +12,7 @@ import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
+import com.boaz.backend.global.security.authz.ScopeGuard;
 import com.boaz.backend.support.MutableClock;
 import com.boaz.backend.support.TestcontainersBase;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, LeaderGroupQueryService.class, LeaderGroupAccess.class, SeasonQueryService.class,
-        StudyBoardLoader.class, AdvRosterPolicy.class, MutableClock.Config.class})
+        StudyBoardLoader.class, AdvRosterPolicy.class, ScopeGuard.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("HOST 담당 그룹 목록")
 class LeaderGroupQueryServiceTest extends TestcontainersBase {

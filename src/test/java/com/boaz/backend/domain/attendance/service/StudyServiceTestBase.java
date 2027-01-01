@@ -15,6 +15,7 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.ScopeGuard;
 import com.boaz.backend.global.util.S3Service;
 import com.boaz.backend.support.MutableClock;
 import com.boaz.backend.support.TestcontainersBase;
@@ -53,7 +54,7 @@ import static org.mockito.Mockito.when;
         AttendanceSessionService.class, AttendanceRecordService.class, LeaderGroupAccess.class,
         SubmissionEvidenceStorage.class, StudyLeaderRoundQueryService.class, LeaderGroupWriteGuard.class,
         StudyLeaderSubmissionService.class, StudyLeaderSubmissionWriter.class,
-        SubmissionQueryService.class, SubmissionApprovalService.class, MutableClock.Config.class})
+        SubmissionQueryService.class, SubmissionApprovalService.class, ScopeGuard.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 abstract class StudyServiceTestBase extends TestcontainersBase {
 

@@ -87,7 +87,8 @@ public class LeaderAttendanceController {
             @AuthenticationPrincipal AdminUserDetails userDetails
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
-                advLeaderWeekQueryService.getWeek(userDetails.getAdmin().getId(), groupId, weekId)));
+                advLeaderWeekQueryService.getWeek(userDetails.getAdmin(), userDetails.getPermissions(), groupId,
+                        weekId)));
     }
 
     @Operation(summary = "ADV 주차 출결 제출 (ATT-69)",
@@ -117,8 +118,8 @@ public class LeaderAttendanceController {
             @RequestPart(value = "pdf", required = false) List<MultipartFile> pdfs,
             @AuthenticationPrincipal AdminUserDetails userDetails
     ) {
-        return ResponseEntity.ok(ApiResponse.ok(advLeaderSubmissionService.submit(userDetails.getAdmin().getId(),
-                groupId, weekId, request, photos, pdfs)));
+        return ResponseEntity.ok(ApiResponse.ok(advLeaderSubmissionService.submit(userDetails.getAdmin(),
+                userDetails.getPermissions(), groupId, weekId, request, photos, pdfs)));
     }
 
     @Operation(summary = "스터디 회차 입력 화면 조회 (ATT-70)",
