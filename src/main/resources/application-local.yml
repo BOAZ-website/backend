@@ -112,7 +112,7 @@ jwt:
 cookie:
   same-site: Lax
   secure: false
-  domain:
+  legacy-domain:
 
 oauth2:
   redirect-uri: http://localhost:3000/auth/callback

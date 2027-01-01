@@ -3,6 +3,8 @@ package com.boaz.backend.domain.attendance.service;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
 import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository.LeaderName;
+import com.boaz.backend.domain.admin.service.AccountHolderRule;
+import com.boaz.backend.domain.admin.service.HostAccountCleaner;
 import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupLeaderChangeResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
@@ -33,8 +35,9 @@ import java.util.stream.Collectors;
 /**
  * 그룹장 행 쓰기(ATT-26 최초 지정, ATT-28 해임, ATT-31 교체). 탈퇴·제명 회원은 그룹장이 될 수 없다. 수료기수는 될 수 있다.
  *
- * <p>HOST 전용 계정 정리는 부르지 않는다(#285가 연결). 교체({@link #change})만 자기 트랜잭션을 열고, 나머지는 호출한 쪽
- * 트랜잭션을 쓴다.
+ * <p>그룹장을 해임하면(교체·그룹 삭제) 이전 그룹장의 HOST 전용 계정을 {@link HostAccountCleaner}로 정리한다. 활성 계정이
+ * 있는 회원을 그룹장으로 넣으면 다음 요청부터 그 그룹의 담당 그룹 권한이 생긴다({@code EffectivePermissions}). 교체
+ * ({@link #change})만 자기 트랜잭션을 열고, 나머지는 호출한 쪽 트랜잭션을 쓴다.
  */
 @Service
 @RequiredArgsConstructor
@@ -47,6 +50,7 @@ public class GroupLeaderService {
     private final MemberEnrollmentRepository enrollmentRepository;
     private final AdminGroupLeaderRepository leaderRepository;
     private final GroupMembershipRepository membershipRepository;
+    private final HostAccountCleaner hostAccountCleaner;
     private final Clock clock;
 
     /**
@@ -56,7 +60,7 @@ public class GroupLeaderService {
      * 그룹 X에서, 소속을 지우는 등록 취소(ATT-22)는 등록 X에서 이 요청과 줄 선다.
      *
      * <p>잠금 순서는 반기 S → 그룹 X({@link GroupWriteGuard}) → 새 그룹장 회원 S → 새 등록·현재 그룹장 등록 S(id 오름차순)
-     * → 현재 그룹장 행 X다. 현재 그룹장 등록도 잠가, 그 등록의 취소(ATT-22)와의 순서를 그룹장 행보다 먼저 등록 단계에서
+     * → 현재 그룹장 행 X → 이전 그룹장 계정 X({@link HostAccountCleaner})다. 현재 그룹장 등록도 잠가, 그 등록의 취소(ATT-22)와의 순서를 그룹장 행보다 먼저 등록 단계에서
      * 정한다. {@link GroupWriteGuard}가 요구하는 대로 READ COMMITTED로 실행한다. 격리 수준은 새 트랜잭션에서만 적용되므로
      * 다른 트랜잭션 안에서 부르지 않는다.
      */
@@ -103,20 +107,16 @@ public class GroupLeaderService {
             }
             throw e;
         }
+        boolean accountRemoved = hostAccountCleaner.cleanupAfterRevoke(current.getMemberId(), groupId);
         groupWriteGuard.bumpVersion(group);
         return new GroupLeaderChangeResponse(groupId,
                 new GroupResponse.Leader(enrollmentId, leader.getId(), leader.getName(), leader.getNameSuffix()),
-                toLeader(current), false, true, group.getVersion());
+                toLeader(current), accountRemoved, true, group.getVersion());
     }
 
-    /** 호출하는 쪽이 그룹장 회원을 공유 잠금으로 읽어 넘긴다. */
+    /** 호출하는 쪽이 그룹장 회원을 공유 잠금으로 읽어 넘긴다. HOST 계정 발급(ATT-81)과 같은 조건이다. */
     void checkEligible(Member leader) {
-        if (leader.getStatus() == Member.Status.WITHDRAWN) {
-            throw new CustomException(ErrorCode.MEMBER_WITHDRAWN);
-        }
-        if (leader.getStatus() == Member.Status.EXPELLED) {
-            throw new CustomException(ErrorCode.MEMBER_EXPELLED);
-        }
+        AccountHolderRule.GROUP_LEADER.check(leader);
     }
 
     /**
@@ -132,11 +132,17 @@ public class GroupLeaderService {
 
     /**
      * 그룹 삭제(ATT-28)에서 현재 그룹장을 해임한다. 행은 남겨 이력을 보존한다. 호출하는 쪽이 그룹 행을 먼저 배타 잠금한다.
-     * 그룹장 회원의 HOST 전용 계정은 정리하지 않는다(#285).
+     * 그룹장 회원에게 맡은 그룹이 남지 않으면 HOST 전용 계정을 정리한다({@link HostAccountCleaner}). 잠금은 현재 그룹장 행 X
+     * → 계정 X 순서다. 그룹장 등록은 값만 읽는다.
      */
     void revokeOnDelete(Long groupId) {
-        leaderRepository.lockCurrentByGroupId(groupId)
-                .ifPresent(leader -> leader.revoke(LocalDateTime.now(clock)));
+        leaderRepository.lockCurrentByGroupId(groupId).ifPresent(leader -> {
+            leader.revoke(LocalDateTime.now(clock));
+            Long memberId = enrollmentRepository.findKeysByIdIn(List.of(leader.getEnrollmentId())).stream()
+                    .findFirst().map(EnrollmentKey::getMemberId)
+                    .orElseThrow(() -> new IllegalStateException("그룹장 등록이 없음: " + leader.getEnrollmentId()));
+            hostAccountCleaner.cleanupAfterRevoke(memberId, groupId);
+        });
     }
 
     private static GroupResponse.Leader toLeader(LeaderName leader) {

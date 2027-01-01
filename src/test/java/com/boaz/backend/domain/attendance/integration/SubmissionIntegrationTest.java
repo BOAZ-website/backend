@@ -51,8 +51,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * HOST 제출(ATT-68·69)부터 운영진 확인·승인(ATT-44~46)까지를 실제 필터·컨트롤러·서비스·MySQL로 잇는다. S3만 목이다.
  *
- * <p>운영진은 실제 토큰으로 부른다(JWT → 유효 권한 → {@code @PreAuthorize} → 그룹 종류별 권한). 담당 그룹 권한은 아직 어느
- * 계정에도 파생되지 않아(#285) HOST 요청에는 그 권한을 직접 넣은 인증을 쓴다. 시계는 실제 시각이고, 제출 주차(2026-08-10 시작)는
+ * <p>운영진은 실제 토큰으로 부른다(JWT → 유효 권한 → {@code @PreAuthorize} → 그룹 종류별 권한). HOST 요청은 담당 그룹 권한을
+ * 직접 넣은 인증을 쓴다. 그 권한이 현재 그룹장에게 파생되는 것은 {@code EffectivePermissionsTest}·{@code GroupEntryScopeGridTest}가
+ * 본다. 담당 그룹 판정({@code ScopeGuard#checkGroupEntry})은 실제로 거친다. 시계는 실제 시각이고, 제출 주차(2026-08-10 시작)는
  * 이미 지난 주차다.
  */
 @SpringBootTest

@@ -20,7 +20,8 @@ public class AdminUserDetailsService {
     private final EffectivePermissions effectivePermissions;
 
     /**
-     * 매 요청 호출된다(JWT에 권한을 싣지 않기 때문). 늘어나는 DB 왕복은 오버라이드 조회 1회.
+     * 매 요청 호출된다(JWT에 권한을 싣지 않기 때문). 계정 조회 말고 늘어나는 DB 왕복은 최대 2회다. 오버라이드 조회
+     * (SUPER·TEAM 계정만)와 리더십 파생의 그룹장 조회(회원 연결이 있는 계정만, {@code EffectivePermissions})다.
      *
      * @throws CustomException 없거나 삭제된 계정이면 401 {@code INVALID_TOKEN}. 계정이 사라진 토큰은
      *                         유효하지 않은 토큰으로 본다.

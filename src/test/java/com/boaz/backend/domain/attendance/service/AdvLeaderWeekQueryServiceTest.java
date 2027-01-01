@@ -16,6 +16,9 @@ import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.EffectivePermissions;
+import com.boaz.backend.global.security.authz.Permission;
+import com.boaz.backend.global.security.authz.ScopeGuard;
 import com.boaz.backend.global.util.S3Service;
 import com.boaz.backend.support.MutableClock;
 import com.boaz.backend.support.TestcontainersBase;
@@ -35,6 +38,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -55,7 +59,8 @@ import static org.mockito.Mockito.when;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, AdvLeaderWeekQueryService.class, LeaderGroupAccess.class, SeasonQueryService.class,
-        AdvRosterPolicy.class, SubmissionEvidenceStorage.class, MutableClock.Config.class})
+        AdvRosterPolicy.class, SubmissionEvidenceStorage.class, EffectivePermissions.class, ScopeGuard.class,
+        MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("HOST ADV 주차 입력 화면 조회")
 class AdvLeaderWeekQueryServiceTest extends TestcontainersBase {
@@ -63,6 +68,7 @@ class AdvLeaderWeekQueryServiceTest extends TestcontainersBase {
     private static final OffsetDateTime URL_EXPIRES_AT = OffsetDateTime.parse("2026-08-12T09:05:00+09:00");
 
     @Autowired TestEntityManager em;
+    @Autowired EffectivePermissions effectivePermissions;
     @Autowired AdvLeaderWeekQueryService service;
     @Autowired MutableClock clock;
 
@@ -109,7 +115,7 @@ class AdvLeaderWeekQueryServiceTest extends TestcontainersBase {
     private AdvLeaderWeekResponse week(Admin admin, ActivityGroup group, int weekNo) {
         em.flush();
         em.clear();
-        return service.getWeek(admin.getId(), group.getId(), s.week(weekNo).getId());
+        return service.getWeek(admin, permissionsOf(admin), group.getId(), s.week(weekNo).getId());
     }
 
     private SubmissionEvidence evidence(AttendanceSubmission submission, SubmissionEvidence.EvidenceType type,
@@ -269,7 +275,7 @@ class AdvLeaderWeekQueryServiceTest extends TestcontainersBase {
         fx.assignLeader(study, jihun);
         assertError(() -> week(jihunAdmin, study, 6), ErrorCode.ACCESS_DENIED);
 
-        assertError(() -> service.getWeek(jihunAdmin.getId(), 999_999L, s.week(6).getId()), ErrorCode.ACCESS_DENIED);
+        assertError(() -> service.getWeek(jihunAdmin, permissionsOf(jihunAdmin), 999_999L, s.week(6).getId()), ErrorCode.ACCESS_DENIED);
 
         em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.status = :v WHERE s.id = :id")
                 .setParameter("v", ActivitySeason.Status.ARCHIVED).setParameter("id", season.getId()).executeUpdate();
@@ -288,11 +294,11 @@ class AdvLeaderWeekQueryServiceTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-009 [예외] 주차가 없거나 다른 반기 주차 → 404 WEEK_NOT_FOUND")
     void weekNotFound() {
-        assertError(() -> service.getWeek(jihunAdmin.getId(), team.getId(), 999_999L), ErrorCode.WEEK_NOT_FOUND);
+        assertError(() -> service.getWeek(jihunAdmin, permissionsOf(jihunAdmin), team.getId(), 999_999L), ErrorCode.WEEK_NOT_FOUND);
 
         ActivitySeason other = fx.season(2027, ActivitySeason.Half.H1, ActivitySeason.Status.DRAFT);
         Long otherWeekId = fx.week(fx.period(other, SeasonPeriod.Type.VACATION), 1).getId();
-        assertError(() -> service.getWeek(jihunAdmin.getId(), team.getId(), otherWeekId), ErrorCode.WEEK_NOT_FOUND);
+        assertError(() -> service.getWeek(jihunAdmin, permissionsOf(jihunAdmin), team.getId(), otherWeekId), ErrorCode.WEEK_NOT_FOUND);
     }
 
     @Test
@@ -307,5 +313,11 @@ class AdvLeaderWeekQueryServiceTest extends TestcontainersBase {
 
         assertThat(week(6).members()).extracting(AdvLeaderWeekResponse.Member::enrollmentId)
                 .containsExactly(junior.getId(), jihun.getId(), seoyeon.getId(), senior.getId());
+    }
+
+    /** 인증 때 계산하는 유효 권한(리더십 파생 포함). 담당 그룹 판정은 {@code ScopeGuard#checkGroupEntry}가 이 권한으로 한다. */
+    private Set<Permission> permissionsOf(Admin admin) {
+        em.flush();
+        return effectivePermissions.of(admin);
     }
 }
