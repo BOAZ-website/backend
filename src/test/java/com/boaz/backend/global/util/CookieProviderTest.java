@@ -1,17 +1,25 @@
 package com.boaz.backend.global.util;
 
+import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.mock.web.MockHttpServletResponse;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 class CookieProviderTest {
 
     private final CookieProvider cookieProvider = new CookieProvider();
-    private final MockHttpServletResponse response = new MockHttpServletResponse();
+    // MockHttpServletResponse는 Set-Cookie를 파싱해 다시 만들므로 원문을 비교하려고 mock을 쓴다.
+    private final HttpServletResponse response = mock(HttpServletResponse.class);
 
     @BeforeEach
     void setUp() {
@@ -27,7 +35,7 @@ class CookieProviderTest {
         cookieProvider.addUserRefreshTokenCookie(response, "user-token");
         cookieProvider.addAdminRefreshTokenCookie(response, "admin-token");
 
-        assertThat(response.getHeaders("Set-Cookie")).containsExactly(
+        assertThat(setCookies()).containsExactly(
                 "user_refresh_token=user-token; Max-Age=604800; Path=/; HttpOnly; Secure; SameSite=Strict",
                 "user_refresh_token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict; Domain=example.com",
                 "admin_refresh_token=admin-token; Max-Age=604800; Path=/; HttpOnly; Secure; SameSite=Strict",
@@ -41,7 +49,7 @@ class CookieProviderTest {
         cookieProvider.expireUserRefreshTokenCookie(response);
         cookieProvider.expireAdminRefreshTokenCookie(response);
 
-        assertThat(response.getHeaders("Set-Cookie")).containsExactly(
+        assertThat(setCookies()).containsExactly(
                 "user_refresh_token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict",
                 "user_refresh_token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict; Domain=example.com",
                 "admin_refresh_token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict",
@@ -54,7 +62,7 @@ class CookieProviderTest {
     void oAuth2StateCookie() {
         cookieProvider.addOAuth2StateCookie(response, "state", "value", 180);
 
-        assertThat(response.getHeaders("Set-Cookie")).containsExactly(
+        assertThat(setCookies()).containsExactly(
                 "state=value; Max-Age=180; Path=/; HttpOnly; Secure; SameSite=Lax",
                 "state=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax; Domain=example.com"
         );
@@ -67,8 +75,14 @@ class CookieProviderTest {
 
         cookieProvider.addUserRefreshTokenCookie(response, "user-token");
 
-        assertThat(response.getHeaders("Set-Cookie")).containsExactly(
+        assertThat(setCookies()).containsExactly(
                 "user_refresh_token=user-token; Max-Age=604800; Path=/; HttpOnly; Secure; SameSite=Strict"
         );
+    }
+
+    private List<String> setCookies() {
+        ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+        verify(response, atLeastOnce()).addHeader(eq("Set-Cookie"), captor.capture());
+        return captor.getAllValues();
     }
 }
