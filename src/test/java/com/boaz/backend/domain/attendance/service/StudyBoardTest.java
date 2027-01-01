@@ -263,7 +263,7 @@ class StudyBoardTest extends StudyServiceTestBase {
         for (int no = 1; no <= 10; no++) {
             direct(no, LocalDate.of(2026, 7, 19).plusDays(no), PRESENT);
         }
-        setOnLeave(jihun, true);
+        fx.setOnLeave(jihun, true);
         assertThat(board(general).studyResult(jihun.getId())).isEqualTo(StudyResult.NOT_EVALUATED);
 
         clock.setToday(LocalDate.of(2026, 9, 7));
@@ -274,14 +274,8 @@ class StudyBoardTest extends StudyServiceTestBase {
         assertThat(board(menmen).studyResult(jihun.getId())).isEqualTo(StudyResult.NOT_EVALUATED);
         assertThat(board(menmen).studyResult(seoyeon.getId())).isEqualTo(StudyResult.FAIL);
 
-        setOnLeave(jihun, false);
+        fx.setOnLeave(jihun, false);
         assertThat(board(general).studyResult(jihun.getId())).isEqualTo(StudyResult.PERFECT);
-    }
-
-    private void setOnLeave(MemberEnrollment enrollment, boolean onLeave) {
-        em.flush();
-        em.getEntityManager().createQuery("UPDATE MemberEnrollment e SET e.isOnLeave = :onLeave WHERE e.id = :id")
-                .setParameter("onLeave", onLeave).setParameter("id", enrollment.getId()).executeUpdate();
     }
 
     /** 이서연은 출석인 멘멘 직접 입력 회차. 진행일은 지금 순번 주차의 활동 날짜다. */

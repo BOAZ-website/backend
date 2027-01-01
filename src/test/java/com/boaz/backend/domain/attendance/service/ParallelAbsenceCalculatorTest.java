@@ -94,10 +94,6 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
                 List.of(em.find(MemberEnrollment.class, enrollment.getId()))).get(enrollment.getId());
     }
 
-    private void leave(MemberEnrollment enrollment, boolean onLeave) {
-        em.find(MemberEnrollment.class, enrollment.getId()).changeActivity(false, onLeave, null, null, null);
-    }
-
     private void leaderEntryFrom(int advWeekNo) {
         em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.advLeaderEntryFromWeekNo = :n WHERE s.id = :id")
                 .setParameter("n", advWeekNo).setParameter("id", season.getId()).executeUpdate();
@@ -202,13 +198,13 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
         baseRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
         advRecords(analysis, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
 
-        leave(base, true);
-        leave(adv, true);
+        fx.setOnLeave(base, true);
+        fx.setOnLeave(adv, true);
         assertThat(absenceOf(base)).isEqualTo(new ParallelAbsence(0, 0));
         assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(0, 0));
 
-        leave(base, false);
-        leave(adv, false);
+        fx.setOnLeave(base, false);
+        fx.setOnLeave(adv, false);
         assertThat(absenceOf(base)).isEqualTo(new ParallelAbsence(4, 4));
         // ADV는 마감된 10·11주차의 미제출까지 센다.
         assertThat(absenceOf(adv).totalCount()).isGreaterThan(4);

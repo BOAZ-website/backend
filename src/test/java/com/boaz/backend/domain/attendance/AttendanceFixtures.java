@@ -180,6 +180,15 @@ public class AttendanceFixtures {
         em.clear();
     }
 
+    /** 휴동 여부 변경(ATT-21). version도 1 오른다. */
+    public void setOnLeave(MemberEnrollment enrollment, boolean onLeave) {
+        MemberEnrollment managed = em.find(MemberEnrollment.class, enrollment.getId());
+        managed.changeActivity(managed.getBaseSessionPresented(), onLeave, managed.getParallelQuitOn(),
+                managed.getParallelQuitType(), managed.getParallelQuitReason());
+        em.flush();
+        em.clear();
+    }
+
     /** 병행 포기 정보 입력(ATT-21). version도 1 오른다. */
     public void quitParallel(MemberEnrollment enrollment, LocalDate quitOn, MemberEnrollment.ParallelQuitType type) {
         MemberEnrollment managed = em.find(MemberEnrollment.class, enrollment.getId());
@@ -334,9 +343,13 @@ public class AttendanceFixtures {
 
     /** 반기는 그룹의 반기로 넣는다. 등록이 다른 반기면 복합 FK가 막는다. */
     public GroupMembership addMember(ActivityGroup group, MemberEnrollment enrollment) {
+        return addMember(group, enrollment, null);
+    }
+
+    public GroupMembership addMember(ActivityGroup group, MemberEnrollment enrollment, LocalDate assignedOn) {
         return em.persistFlushFind(GroupMembership.builder()
                 .groupId(group.getId()).enrollmentId(enrollment.getId())
-                .activitySeasonId(group.getActivitySeasonId())
+                .activitySeasonId(group.getActivitySeasonId()).assignedOn(assignedOn)
                 .build());
     }
 
