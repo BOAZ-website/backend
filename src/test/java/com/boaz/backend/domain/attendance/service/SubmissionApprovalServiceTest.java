@@ -57,7 +57,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, SubmissionApprovalService.class, GroupWriteGuard.class, SeasonWriteGuard.class,
         AdvRosterPolicy.class, AttendanceSessionService.class, AttendanceRecordService.class,
-        ScopeGuard.class, MutableClock.Config.class})
+        SeasonQueryService.class, StudyBoardLoader.class, ScopeGuard.class,
+        MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("제출 승인")
 class SubmissionApprovalServiceTest extends TestcontainersBase {

@@ -145,11 +145,11 @@ public class ScopeGuard {
     /**
      * 축 ② 담당 그룹 — HOST 출결 입력(ATT-67~71). 서비스가 그룹·반기를 읽고 그룹·주차 검증(그룹 종류,
      * 반기·기간 안 주차 등 누가 호출해도 같은 검증)을 한 뒤 부른다. 쓰기(제출)는 잠그기 전 사전 검사에서도 부르고,
-     * {@code GroupWriteGuard}로 반기 S → 그룹 X를 잠근 뒤 잠근 값으로 다시 부른다(ADV 제출
-     * {@code AdvLeaderSubmissionWriter}). 주차를 읽기 전에는 1~3단계만 보는 {@link #checkGroupLeader}를 쓴다. 반기를 잠글 때
-     * ({@code SeasonWriteGuard#lockForWrite}) 나는 ARCHIVED 반기의 409 {@code SEASON_ARCHIVED}를 그대로 알릴지 403으로
-     * 바꿀지는 부르는 쪽이 정한다(ADV 제출은 다른 팀이 있는지 알리지 않도록 403). 여기까지 온 ARCHIVED 반기는 3단계의 403이
-     * 된다. 판정 순서와 실패 응답:
+     * {@code GroupWriteGuard}로 반기 S → 그룹 X를 잠근 뒤 잠근 값으로 다시 부른다(ADV·스터디 제출
+     * {@code LeaderGroupWriteGuard}). 주차를 읽기 전이나 스터디에는 1~3단계만 보는 {@link #checkGroupLeader}를 쓴다. 반기를
+     * 잠글 때({@code SeasonWriteGuard#lockForWrite}) 나는 ARCHIVED 반기의 409 {@code SEASON_ARCHIVED}를 그대로 알릴지
+     * 403으로 바꿀지는 부르는 쪽이 정한다(제출은 다른 그룹이 있는지 알리지 않도록 403). 여기까지 온 ARCHIVED 반기는 3단계의
+     * 403이 된다. 판정 순서와 실패 응답:
      * <ol>
      *   <li>그룹 종류·동작의 담당 그룹 permission({@code ATTENDANCE_*_ENTRY_OWN_GROUP_*})이 없으면 403</li>
      *   <li>요청 계정의 회원이 이 그룹의 현재 그룹장이 아니면 403(해임된 그룹장, 다른 그룹 그룹장 포함)</li>
@@ -184,7 +184,7 @@ public class ScopeGuard {
     /**
      * {@link #checkGroupEntry}의 1~3단계(담당 그룹 permission, 현재 그룹장, 그룹 삭제 안 됨·반기 ACTIVE)만 본다. 주차를 읽기
      * 전에 403을 먼저 가려야 하는 쓰기(ATT-69, 404 {@code WEEK_NOT_FOUND}보다 403이 먼저)가 부르고, 주차를 읽은 뒤
-     * {@link #checkGroupEntry}로 리더 입력 시작 주차까지 본다.
+     * {@link #checkGroupEntry}로 리더 입력 시작 주차까지 본다. 스터디(ATT-70·71)는 리더 입력 시작 주차가 없어 이 판정으로 끝난다.
      */
     public void checkGroupLeader(Admin admin, Set<Permission> permissions, ActivityGroup group, ActivitySeason season,
                                  AccessAction action) {

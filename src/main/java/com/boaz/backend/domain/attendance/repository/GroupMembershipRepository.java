@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 
@@ -139,7 +140,8 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
     /** {@link #findMembers}를 여러 그룹에 한 번에 한다(ATT-41·42, {@code AdvRosterPolicy}). */
     @Query("""
             SELECT gm.groupId AS groupId, gm.id AS membershipId, e.id AS enrollmentId, m.id AS memberId,
-                   m.name AS name, m.nameSuffix AS nameSuffix, m.term AS term, e.seasonRole AS seasonRole
+                   m.name AS name, m.nameSuffix AS nameSuffix, m.term AS term, e.seasonRole AS seasonRole,
+                   e.leaveOn AS leaveOn
             FROM GroupMembership gm
             JOIN MemberEnrollment e ON e.id = gm.enrollmentId
             JOIN Member m ON m.id = e.memberId
@@ -149,6 +151,9 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
 
     interface TeamMemberRow extends MemberRow {
         Long getGroupId();
+
+        /** 휴동 시작일. 휴동하지 않았으면 null. */
+        LocalDate getLeaveOn();
     }
 
     interface MemberRow {

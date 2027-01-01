@@ -24,8 +24,13 @@ import java.time.LocalDate;
 }, indexes = @Index(name = "ix_submission_item_enrollment", columnList = "enrollment_id"))
 public class SubmissionItem {
 
-    /** ADV 제출 항목의 {@link #slotKey}. 스터디는 {@code R{round_no}:{study_row}}다. */
+    /** ADV 제출 항목의 {@link #slotKey}. */
     public static final String ADV_SLOT_KEY = "ADV";
+
+    /** 스터디 제출 항목의 {@link #slotKey}. */
+    public static String studySlotKey(int roundNo, AttendanceSession.StudyRow row) {
+        return "R" + roundNo + ":" + row.name();
+    }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

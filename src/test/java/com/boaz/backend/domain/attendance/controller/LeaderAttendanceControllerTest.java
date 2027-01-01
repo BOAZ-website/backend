@@ -2,16 +2,24 @@ package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.request.AdvLeaderSubmissionRequest;
+import com.boaz.backend.domain.attendance.dto.request.StudyLeaderSubmissionRequest;
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderSubmissionResponse;
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderWeekResponse;
 import com.boaz.backend.domain.attendance.dto.response.LeaderGroupResponse;
+import com.boaz.backend.domain.attendance.dto.response.StudyLeaderRoundResponse;
+import com.boaz.backend.domain.attendance.dto.response.StudyLeaderSubmissionResponse;
+import com.boaz.backend.domain.attendance.dto.response.StudyRoundsResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.service.AdvLeaderSubmissionService;
 import com.boaz.backend.domain.attendance.service.AdvLeaderWeekQueryService;
 import com.boaz.backend.domain.attendance.service.LeaderGroupQueryService;
+import com.boaz.backend.domain.attendance.service.StudyDisplayStatus;
+import com.boaz.backend.domain.attendance.service.StudyLeaderRoundQueryService;
+import com.boaz.backend.domain.attendance.service.StudyLeaderSubmissionService;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JacksonConfig;
 import com.boaz.backend.global.exception.CustomException;
@@ -37,6 +45,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
@@ -50,6 +59,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -78,16 +88,22 @@ class LeaderAttendanceControllerTest {
     @MockitoBean LeaderGroupQueryService leaderGroupQueryService;
     @MockitoBean AdvLeaderWeekQueryService advLeaderWeekQueryService;
     @MockitoBean AdvLeaderSubmissionService advLeaderSubmissionService;
+    @MockitoBean StudyLeaderRoundQueryService studyLeaderRoundQueryService;
+    @MockitoBean StudyLeaderSubmissionService studyLeaderSubmissionService;
 
     /** 요청 계정(id 901)을 그대로 서비스에 넘기는지. 유효 권한은 인증 때 계산한 값을 같이 넘긴다. */
     private static Admin principal901() {
         return argThat(admin -> admin != null && Long.valueOf(901L).equals(admin.getId()));
     }
 
+    /** {@link #host}의 유효 권한. */
+    private static final Set<Permission> HOST_PERMISSIONS = Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ,
+            Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ);
+
     /** 박지훈(HOST 901). 컨트롤러 테스트는 유효 권한 계산(리더십 파생)을 거치지 않아 담당 그룹 권한을 직접 넣는다. */
     private static UsernamePasswordAuthenticationToken host() {
         return AuthFixtures.adminAuth(AuthFixtures.admin(901L, Admin.Role.HOST, Admin.TeamName.그룹리더),
-                Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ));
+                HOST_PERMISSIONS);
     }
 
     @Nested
@@ -95,7 +111,7 @@ class LeaderAttendanceControllerTest {
     class Groups {
 
         @Test
-        @DisplayName("TC-008 응답은 명세의 snake_case 필드다. 요청 계정 id로 조회하고, 스터디의 current_target과 추천 회차는 null이다")
+        @DisplayName("TC-008 응답은 명세의 snake_case 필드다. 요청 계정 id로 조회하고, 스터디는 추천 회차의 입력 대상과 추천 회차를 준다")
         void groups() throws Exception {
             when(leaderGroupQueryService.getGroups(901L)).thenReturn(List.of(
                     new LeaderGroupResponse(20L, "ADV 1팀", ActivityGroup.GroupType.ADV_TEAM, null, null,
@@ -103,7 +119,8 @@ class LeaderAttendanceControllerTest {
                             new LeaderGroupResponse.CurrentTarget(104L, 4, 4, null, false, null, true, null), null),
                     new LeaderGroupResponse(22L, "SQL 스터디", ActivityGroup.GroupType.STUDY,
                             ActivityGroup.StudyKind.GENERAL, 7, null, new LeaderGroupResponse.Season(1L, "26-2"),
-                            SeasonPeriod.Type.VACATION, 1, null, null)));
+                            SeasonPeriod.Type.VACATION, 1,
+                            new LeaderGroupResponse.CurrentTarget(104L, 4, 2, 2, false, null, true, null), 2)));
 
             mockMvc.perform(get(GROUPS).with(authentication(host())))
                     .andExpect(status().isOk())
@@ -118,8 +135,11 @@ class LeaderAttendanceControllerTest {
                                "suggested_round_no": null},
                               {"group_id": 22, "name": "SQL 스터디", "group_type": "STUDY", "study_kind": "GENERAL",
                                "planned_sessions": 7, "track": null, "season": {"season_id": 1, "name": "26-2"},
-                               "period_type": "VACATION", "member_count": 1, "current_target": null,
-                               "suggested_round_no": null}]}
+                               "period_type": "VACATION", "member_count": 1,
+                               "current_target": {"week_id": 104, "week_no": 4, "activity_week_no": 2, "round_no": 2,
+                                 "is_closed": false, "submission_status": null, "can_submit": true,
+                                 "blocked_reason": null},
+                               "suggested_round_no": 2}]}
                             """, JsonCompareMode.STRICT));
         }
 
@@ -340,6 +360,155 @@ class LeaderAttendanceControllerTest {
                             .with(authentication(writer())))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-70 GET /leader/groups/{groupId}/rounds/{roundNo}/submission")
+    class StudyRound {
+
+        private static final String ROUND = GROUPS + "/22/rounds/2/submission";
+
+        @Test
+        @DisplayName("TC-007 요청 계정·유효 권한과 경로 값으로 조회하고 응답은 snake_case다")
+        void round() throws Exception {
+            when(studyLeaderRoundQueryService.getRound(principal901(), eq(HOST_PERMISSIONS), eq(22L), eq(2)))
+                    .thenReturn(new StudyLeaderRoundResponse(
+                    new StudyLeaderRoundResponse.Group(22L, "SQL 스터디", ActivityGroup.StudyKind.GENERAL, 7), 2, 3,
+                    new StudyLeaderRoundResponse.Week(104L, 4, 2, 4, LocalDate.of(2026, 7, 27),
+                            LocalDate.of(2026, 8, 2), false), LocalDate.of(2026, 7, 29), StudyDisplayStatus.PENDING,
+                    false, true, null, List.of(AttendanceRecord.Status.PRESENT, AttendanceRecord.Status.ABSENT_STUDY),
+                    false, new AdvLeaderWeekResponse.Submission(711L, AttendanceSubmission.Status.PENDING, 0L,
+                    OffsetDateTime.parse("2026-07-29T21:00:00+09:00"), false),
+                    List.of(new StudyLeaderRoundResponse.Member(204L, 4L, "박지훈", null, 27,
+                            List.of(AttendanceSession.StudyRow.GENERAL), List.of(new StudyLeaderRoundResponse.Item(
+                            AttendanceSession.StudyRow.GENERAL, AttendanceRecord.Status.PRESENT)), 5)),
+                    new AdvLeaderWeekResponse.Evidences(null, null)));
+
+            mockMvc.perform(get(ROUND).with(authentication(host())))
+                    .andExpect(status().isOk())
+                    .andExpect(content().json("""
+                            {"status": 200, "data": {
+                              "group": {"group_id": 22, "name": "SQL 스터디", "study_kind": "GENERAL",
+                                "planned_sessions": 7},
+                              "round_no": 2, "suggested_round_no": 3,
+                              "week": {"week_id": 104, "week_no": 4, "activity_week_no": 2, "period_week_no": 4,
+                                "start_date": "2026-07-27", "end_date": "2026-08-02", "is_void": false},
+                              "suggested_held_on": "2026-07-29", "display_status": "PENDING", "is_closed": false,
+                              "can_submit": true, "blocked_reason": null,
+                              "allowed_statuses": ["PRESENT", "ABSENT_STUDY"], "pdf_required": false,
+                              "submission": {"submission_id": 711, "status": "PENDING", "version": 0,
+                                "submitted_at": "2026-07-29T21:00:00+09:00", "is_late": false},
+                              "members": [{"enrollment_id": 204, "member_id": 4, "name": "박지훈", "name_suffix": null,
+                                "term": 27, "study_rows": ["GENERAL"],
+                                "items": [{"study_row": "GENERAL", "status": "PRESENT"}], "present_count": 5}],
+                              "evidences": {"photo": null, "pdf": null}}}
+                            """, JsonCompareMode.STRICT));
+        }
+
+        @Test
+        @DisplayName("TC-008 [예외] 숫자가 아닌 회차 400 INVALID_PARAMETER_TYPE, 담당 스터디가 아니면 403 ACCESS_DENIED")
+        void rejected() throws Exception {
+            when(studyLeaderRoundQueryService.getRound(principal901(), eq(HOST_PERMISSIONS), eq(22L), eq(2)))
+                    .thenThrow(new CustomException(ErrorCode.ACCESS_DENIED));
+
+            mockMvc.perform(get(GROUPS + "/22/rounds/x/submission").with(authentication(host())))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("INVALID_PARAMETER_TYPE"));
+            mockMvc.perform(get(ROUND).with(authentication(host())))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-71 PUT /leader/groups/{groupId}/rounds/{roundNo}/submission")
+    class SubmitStudyRound {
+
+        private static final String ROUND = GROUPS + "/22/rounds/1/submission";
+        private static final String ITEM =
+                "{\"enrollment_id\": 204, \"study_row\": \"GENERAL\", \"status\": \"PRESENT\"}";
+
+        private static final Set<Permission> WRITER_PERMISSIONS =
+                Set.of(Permission.ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE);
+
+        private static UsernamePasswordAuthenticationToken writer() {
+            return AuthFixtures.adminAuth(AuthFixtures.admin(901L, Admin.Role.HOST, Admin.TeamName.그룹리더),
+                    WRITER_PERMISSIONS);
+        }
+
+        private ResultActions submit(String json) throws Exception {
+            return mockMvc.perform(multipart(HttpMethod.PUT, ROUND)
+                    .file(new MockMultipartFile("data", "", MediaType.APPLICATION_JSON_VALUE, json.getBytes()))
+                    .file(new MockMultipartFile("photo", "evidence.png", "image/png", new byte[]{1}))
+                    .with(authentication(writer())));
+        }
+
+        @Test
+        @DisplayName("TC-014 요청 계정·유효 권한과 data·파일 파트를 서비스에 넘기고 응답은 snake_case다. 보내지 않은 pdf는 null이다")
+        void submitted() throws Exception {
+            when(studyLeaderSubmissionService.submit(principal901(), eq(WRITER_PERMISSIONS), eq(22L), eq(1), any(),
+                    any(), any()))
+                    .thenReturn(new StudyLeaderSubmissionResponse(704L, AttendanceSubmission.Status.PENDING, 0L, 1,
+                            LocalDate.of(2026, 7, 31), new StudyRoundsResponse.RoundWeek(104L, 4, 2),
+                            OffsetDateTime.parse("2026-07-31T22:00:00+09:00"), 1,
+                            new AdvLeaderWeekResponse.Evidences(null, null)));
+
+            submit("{\"version\": null, \"held_on\": \"2026-07-31\", \"items\": [" + ITEM + "]}")
+                    .andExpect(status().isOk())
+                    .andExpect(content().json("""
+                            {"status": 200, "data": {"submission_id": 704, "status": "PENDING", "version": 0,
+                              "round_no": 1, "held_on": "2026-07-31",
+                              "week": {"week_id": 104, "week_no": 4, "activity_week_no": 2},
+                              "submitted_at": "2026-07-31T22:00:00+09:00", "item_count": 1,
+                              "evidences": {"photo": null, "pdf": null}}}
+                            """, JsonCompareMode.STRICT));
+
+            ArgumentCaptor<StudyLeaderSubmissionRequest> captor =
+                    ArgumentCaptor.forClass(StudyLeaderSubmissionRequest.class);
+            verify(studyLeaderSubmissionService).submit(principal901(), eq(WRITER_PERMISSIONS), eq(22L), eq(1),
+                    captor.capture(), argThat(photos -> photos.size() == 1), isNull());
+            StudyLeaderSubmissionRequest request = captor.getValue();
+            assertThat(request.getVersion()).isEqualTo(JsonNullable.of(null));
+            assertThat(request.getHeldOn()).isEqualTo(LocalDate.of(2026, 7, 31));
+            assertThat(request.getItems()).extracting(StudyLeaderSubmissionRequest.Item::getEnrollmentId,
+                            StudyLeaderSubmissionRequest.Item::getStudyRow, StudyLeaderSubmissionRequest.Item::getStatus)
+                    .containsExactly(tuple(204L, AttendanceSession.StudyRow.GENERAL, AttendanceRecord.Status.PRESENT));
+        }
+
+        @Test
+        @DisplayName("TC-015 [예외] DTO에 없는 필드(round_no, items[].note), items·필수 항목 필드 누락, null 항목, 잘못된 형식 → 400 "
+                + "INVALID_INPUT_VALUE")
+        void invalidData() throws Exception {
+            for (String json : List.of(
+                    "{\"version\": null, \"round_no\": 1, \"items\": [" + ITEM + "]}",
+                    "{\"version\": null, \"items\": [" + ITEM.replace("}", ", \"note\": \"x\"}") + "]}",
+                    "{\"version\": null}",
+                    "{\"version\": null, \"items\": [null]}",
+                    "{\"version\": null, \"items\": [{\"study_row\": \"GENERAL\", \"status\": \"PRESENT\"}]}",
+                    "{\"version\": null, \"items\": [{\"enrollment_id\": 204, \"status\": \"PRESENT\"}]}",
+                    "{\"version\": null, \"items\": [{\"enrollment_id\": 204, \"study_row\": \"GENERAL\"}]}",
+                    "{\"version\": \"0\", \"items\": []}",
+                    "{\"version\": null, \"held_on\": \"2026-7-31\", \"items\": []}")) {
+                submit(json).andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            }
+            verifyNoInteractions(studyLeaderSubmissionService);
+        }
+
+        @Test
+        @DisplayName("TC-016 [예외] data 파트 없음 → 400 MISSING_PARAMETER, 멘멘 주 1회 초과 → 409와 제출 문구")
+        void errors() throws Exception {
+            mockMvc.perform(multipart(HttpMethod.PUT, ROUND).with(authentication(writer())))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error_code").value("MISSING_PARAMETER"));
+
+            when(studyLeaderSubmissionService.submit(any(), any(), any(), eq(1), any(), any(), any()))
+                    .thenThrow(CustomException.withMessage(ErrorCode.MENMEN_WEEKLY_ROUND_EXCEEDED,
+                            "멘멘은 한 주에 한 번만 제출할 수 있습니다."));
+            submit("{\"version\": null, \"items\": [" + ITEM + "]}").andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error_code").value("MENMEN_WEEKLY_ROUND_EXCEEDED"))
+                    .andExpect(jsonPath("$.message").value("멘멘은 한 주에 한 번만 제출할 수 있습니다."));
         }
     }
 }

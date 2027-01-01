@@ -9,6 +9,7 @@ import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupLeaderChangeResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
+import com.boaz.backend.domain.attendance.dto.response.PlannedSessionsResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup.GroupType;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup.StudyKind;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
@@ -300,6 +301,46 @@ class GroupControllerTest {
             expectBadRequest("{\"version\": 0, \"study_kind\": \"GENERAL\"}");
             expectBadRequest("{\"version\": 0, \"season_period_id\": 11}");
             expectBadRequest("{\"version\": 0, \"planned_sessions\": 8}");
+            verifyNoInteractions(groupCommandService);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-32 PATCH /groups/{groupId}/planned-sessions")
+    class ChangePlannedSessions {
+
+        private static final String URL = "/api/v1/admin/attendance/groups/22/planned-sessions";
+
+        @Test
+        @DisplayName("TC-001 200과 snake_case 응답")
+        void ok() throws Exception {
+            when(groupCommandService.changePlannedSessions(eq(22L), any())).thenReturn(new PlannedSessionsResponse(22L, 8,
+                    SeasonPeriod.Type.VACATION, 7, 3, 7, 1L));
+
+            mockMvc.perform(patch(URL).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"planned_sessions\": 8, \"version\": 0}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.group_id").value(22))
+                    .andExpect(jsonPath("$.data.planned_sessions").value(8))
+                    .andExpect(jsonPath("$.data.period_type").value("VACATION"))
+                    .andExpect(jsonPath("$.data.period_min_sessions").value(7))
+                    .andExpect(jsonPath("$.data.max_used_round_no").value(3))
+                    .andExpect(jsonPath("$.data.min_allowed").value(7))
+                    .andExpect(jsonPath("$.data.version").value(1));
+        }
+
+        @Test
+        @DisplayName("TC-002 [예외] planned_sessions·version 누락, null, 문자열, 소수, 모르는 필드 → 400")
+        void invalidBody() throws Exception {
+            for (String body : List.of("{\"version\": 0}", "{\"planned_sessions\": 8}",
+                    "{\"planned_sessions\": null, \"version\": 0}", "{\"planned_sessions\": \"8\", \"version\": 0}",
+                    "{\"planned_sessions\": 8.5, \"version\": 0}",
+                    "{\"planned_sessions\": 8, \"version\": 0, \"reason\": \"정정\"}")) {
+                mockMvc.perform(patch(URL).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            }
             verifyNoInteractions(groupCommandService);
         }
     }

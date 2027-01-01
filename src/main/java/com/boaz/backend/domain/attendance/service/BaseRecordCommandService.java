@@ -105,7 +105,8 @@ public class BaseRecordCommandService {
             Set<Long> roster = lockRoster(seasonId, track, cells);
             AttendanceSession session = sessionService.getOrCreate(
                     AttendanceSession.base(seasonId, lockedWeek.getId(), track, heldOn(seasonId, track, week)));
-            List<BaseRecordsResponse.Result> results = write(recordService, session, adminId, roster, cells);
+            List<BaseRecordsResponse.Result> results = write(recordService, session,
+                    WriteContext.direct(adminId), roster, cells);
             return new BaseRecordsResponse(new BaseRecordsResponse.Session(session.getId(), session.getHeldOn()),
                     summary(seasonId, track, session), results);
         } catch (PessimisticLockingFailureException e) {
@@ -114,7 +115,7 @@ public class BaseRecordCommandService {
         }
     }
 
-    /** 셀이 없거나 같은 등록이 두 번 나오면 400이다. ADV 입력(ATT-42)도 쓴다. */
+    /** 셀이 없거나 같은 등록이 두 번 나오면 400이다. ADV·스터디 입력(ATT-42·50)도 쓴다. */
     static void validateCells(List<BaseRecordsRequest.Cell> cells) {
         if (cells.isEmpty()) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
@@ -158,10 +159,10 @@ public class BaseRecordCommandService {
     /**
      * 명단 밖 등록과 {@code status}·{@code record_id}·{@code version} 중 하나라도 필드를 뺀 셀은 기록 쓰기 서비스에 넘기지
      * 않고 {@code INVALID}로 둔다(셀 판정 1단계). 필드를 뺀 칸을 새 칸으로 보면 다른 화면이 저장한 기록을 덮어쓸 수 있다.
-     * 나머지는 한 번에 넘기고, 결과를 요청 순서로 합친다. ADV 입력(ATT-42)도 쓴다.
+     * 나머지는 한 번에 넘기고, 결과를 요청 순서로 합친다. ADV·스터디 입력(ATT-42·50)도 쓴다.
      */
     static List<BaseRecordsResponse.Result> write(AttendanceRecordService recordService, AttendanceSession session,
-                                                  Long adminId, Set<Long> roster,
+                                                  WriteContext context, Set<Long> roster,
                                                   List<BaseRecordsRequest.Cell> cells) {
         List<Cell> passed = new ArrayList<>();
         for (BaseRecordsRequest.Cell cell : cells) {
@@ -172,7 +173,7 @@ public class BaseRecordCommandService {
             }
         }
         Map<Long, CellResult> written = passed.isEmpty() ? Map.of()
-                : recordService.write(session, WriteContext.direct(adminId), passed).stream()
+                : recordService.write(session, context, passed).stream()
                 .collect(Collectors.toMap(CellResult::enrollmentId, Function.identity()));
         return cells.stream().map(cell -> {
             CellResult result = written.get(cell.getEnrollmentId());

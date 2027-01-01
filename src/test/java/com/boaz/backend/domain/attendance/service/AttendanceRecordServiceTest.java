@@ -291,7 +291,9 @@ class AttendanceRecordServiceTest extends TestcontainersBase {
         AttendanceSession adv = sessionService.getOrCreate(
                 AttendanceSession.adv(season.getId(), week11, fx.advTeam(season, "ADV A").getId()));
         AttendanceSession study = sessionService.getOrCreate(
-                AttendanceSession.study(season.getId(), 31L, AttendanceSession.StudyRow.GENERAL));
+                AttendanceSession.study(season.getId(), fx.studyRound(fx.generalStudy(
+                        fx.period(season, SeasonPeriod.Type.SEMESTER), "SQL 스터디"), 1, null).getId(),
+                        AttendanceSession.StudyRow.GENERAL));
         WriteContext direct = WriteContext.direct(operator.getId());
 
         List<CellResult> advResults = recordService.write(adv, direct, List.of(

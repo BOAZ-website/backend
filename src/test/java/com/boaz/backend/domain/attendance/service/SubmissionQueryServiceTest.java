@@ -62,7 +62,8 @@ import static org.mockito.Mockito.when;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, SubmissionQueryService.class, SeasonQueryService.class, SubmissionEvidenceStorage.class,
-        ScopeGuard.class, MutableClock.Config.class})
+        StudyBoardLoader.class, AdvRosterPolicy.class, ScopeGuard.class,
+        MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("제출 확인")
 class SubmissionQueryServiceTest extends TestcontainersBase {
@@ -271,8 +272,9 @@ class SubmissionQueryServiceTest extends TestcontainersBase {
 
     @Test
     @DisplayName("TC-006 스터디 제출: 스터디 조회 권한으로 보고, 항목은 출결 행(멘멘 → 친바 → 일반) → 이름 순, 회차·진행일·스터디 주차 "
-            + "번호를 준다. 기존 기록 비교는 아직 하지 않는다")
+            + "번호를 준다. 진행일은 제출 주차의 활동 날짜이고, 공식 기록이 없으면 existing_record는 null이다")
     void studyDetail() {
+        fx.baseWeekdays(season);
         ActivityGroup study = fx.menmen(s.periods().get(SeasonPeriod.Type.VACATION), "멘멘 1조", Track.ENGINEERING);
         AttendanceSubmission submission = submission(study, s.week(6), 3, AttendanceSubmission.Status.PENDING,
                 LocalDateTime.of(2026, 8, 12, 9, 0));
@@ -281,7 +283,7 @@ class SubmissionQueryServiceTest extends TestcontainersBase {
             AttendanceSession.StudyRow studyRow = (AttendanceSession.StudyRow) row[1];
             em.persistAndFlush(SubmissionItem.builder()
                     .submissionId(submission.getId()).slotKey("R3:" + studyRow).roundNo(3).studyRow(studyRow)
-                    .heldOn(LocalDate.of(2026, 8, 11)).enrollmentId(((MemberEnrollment) row[0]).getId())
+                    .enrollmentId(((MemberEnrollment) row[0]).getId())
                     .status(Status.PRESENT)
                     .build());
         }
@@ -291,7 +293,7 @@ class SubmissionQueryServiceTest extends TestcontainersBase {
         assertThat(response.group()).isEqualTo(new SubmissionDetailResponse.Group(study.getId(), "멘멘 1조",
                 ActivityGroup.GroupType.STUDY, ActivityGroup.StudyKind.MENMEN));
         assertThat(response.roundNo()).isEqualTo(3);
-        assertThat(response.heldOn()).isEqualTo(LocalDate.of(2026, 8, 11));
+        assertThat(response.heldOn()).isEqualTo(LocalDate.of(2026, 8, 12));
         assertThat(response.week().activityWeekNo()).isEqualTo(3);
         assertThat(response.items()).extracting(SubmissionDetailResponse.Item::studyRow,
                         SubmissionDetailResponse.Item::name, SubmissionDetailResponse.Item::slotKey)

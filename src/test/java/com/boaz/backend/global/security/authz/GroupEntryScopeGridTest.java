@@ -40,9 +40,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 담당 그룹 판정 격자. 실제 MySQL에 그룹장 관계를 만들고, 유효 권한({@link EffectivePermissions}의 리더십 파생)과
- * {@link ScopeGuard#checkGroupEntry}를 이어 본다. ADV 리더 입력(ATT-67~69, 출결-05)은 서비스가 있지만 스터디 리더 입력
- * (ATT-70·71, 출결-06)은 아직 없어, 두 그룹 종류를 같은 격자로 보려고 서비스 대신 두 컴포넌트를 직접 부른다. 기대값은
- * ATT-67~71에서 옮겼다.
+ * {@link ScopeGuard#checkGroupEntry}를 이어 본다. ADV 팀과 스터디를 같은 격자로 보려고 리더 입력 서비스(ATT-67~71) 대신 두
+ * 컴포넌트를 직접 부른다. 기대값은 ATT-67~71에서 옮겼다.
  *
  * <p>커스텀 권한(ADMIN-12)으로는 {@code _OWN_GROUP_} 권한을 주거나 회수할 수 없어 그런 주체는 격자에 없다.
  */

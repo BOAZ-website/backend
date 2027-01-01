@@ -86,6 +86,14 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
                        @Param("updatedAt") LocalDateTime updatedAt);
 
     /**
+     * 컬럼 값은 그대로 두고 version만 올린다. 스터디 진행일처럼 기록 밖의 값이 바뀌었을 때 쓴다. 호출하는 쪽은 기록을 배타 잠금한 뒤
+     * 부르고, 엔티티를 다시 읽는다. 이미 배타 잠금한 엔티티에는 {@code PESSIMISTIC_FORCE_INCREMENT}가 version을 올리지 않는다.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE AttendanceRecord r SET r.version = r.version + 1, r.updatedAt = :updatedAt WHERE r.id = :id")
+    int bumpVersion(@Param("id") Long id, @Param("updatedAt") LocalDateTime updatedAt);
+
+    /**
      * 반기 등록에 출결 기록이 있는지 잠금 읽기로 본다(ATT-21 구분 변경, ATT-22 취소). 호출하는 쪽은 반기 등록 행을 먼저
      * 배타 잠금한다(전역 잠금 순서). 확인한 뒤 커밋할 때까지 이 등록의 기록이 생기지 않는 것은, 기록 쓰기가 등록을 먼저
      * 공유 잠금해 그 배타 잠금 뒤에 줄 서기 때문이다. REPEATABLE READ인 ATT-22는 행이 없으면 그 범위에 갭 잠금도 걸리고,
@@ -162,4 +170,10 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     @Query(value = "SELECT r.id FROM attendance_session s JOIN attendance_record r ON r.session_id = s.id"
             + " WHERE s.group_id = :groupId LIMIT 1 FOR SHARE OF r", nativeQuery = true)
     List<Long> lockAnyByGroupForShare(@Param("groupId") Long groupId);
+
+    /** {@link #lockAnyByGroupForShare}와 같은 확인을 스터디 회차 출석부에서 한다. 회차 출석부는 그룹이 아니라 회차를 가리킨다. */
+    @Query(value = "SELECT r.id FROM study_round sr JOIN attendance_session s ON s.study_round_id = sr.id"
+            + " JOIN attendance_record r ON r.session_id = s.id"
+            + " WHERE sr.group_id = :groupId LIMIT 1 FOR SHARE OF r", nativeQuery = true)
+    List<Long> lockAnyByStudyGroupForShare(@Param("groupId") Long groupId);
 }
