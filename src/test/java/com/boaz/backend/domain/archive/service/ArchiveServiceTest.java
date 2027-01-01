@@ -473,10 +473,10 @@ class ArchiveServiceTest {
     }
 
     // ──────────────────────────────────────────────────────────────────────────
-    // 이미지 URL CDN 변환
+    // ARC-01 이미지 URL CDN 변환
     // ──────────────────────────────────────────────────────────────────────────
     @Nested
-    @DisplayName("이미지 URL CDN 변환")
+    @DisplayName("ARC-01 이미지 URL CDN 변환")
     class ImageCdnUrl {
 
         private static final String S3 = "https://test-archiving-bucket.s3.ap-northeast-2.amazonaws.com/";
@@ -498,19 +498,19 @@ class ArchiveServiceTest {
         }
 
         @Test
-        @DisplayName("TC-001 아카이브 버킷 S3 주소 → CDN 주소")
+        @DisplayName("TC-031 아카이브 버킷 S3 주소 → CDN 주소")
         void s3_url_to_cdn() {
             assertThat(imageUrlOf(S3 + "projects/a.png", CDN)).isEqualTo(CDN + "/projects/a.png");
         }
 
         @Test
-        @DisplayName("TC-002 CDN 설정값 끝 슬래시 → 겹치지 않음")
+        @DisplayName("TC-032 CDN 설정값 끝 슬래시 → 겹치지 않음")
         void cdn_trailing_slash() {
             assertThat(imageUrlOf(S3 + "projects/a.png", CDN + "/")).isEqualTo(CDN + "/projects/a.png");
         }
 
         @Test
-        @DisplayName("TC-003 한글 경로·인코딩된 경로는 그대로 유지")
+        @DisplayName("TC-033 한글 경로·인코딩된 경로는 그대로 유지")
         void path_preserved() {
             assertThat(imageUrlOf(S3 + "projects/한글 이미지.png", CDN))
                     .isEqualTo(CDN + "/projects/한글 이미지.png");
@@ -519,7 +519,7 @@ class ArchiveServiceTest {
         }
 
         @Test
-        @DisplayName("TC-004 다른 도메인·다른 버킷 → 그대로")
+        @DisplayName("TC-034 다른 도메인·다른 버킷 → 그대로")
         void other_domain() {
             String otherDomain = "http://img.example.com/test.jpg";
             String otherBucket = "https://other-bucket.s3.ap-northeast-2.amazonaws.com/a.png";
@@ -529,13 +529,13 @@ class ArchiveServiceTest {
         }
 
         @Test
-        @DisplayName("TC-005 imageUrl=null → null")
+        @DisplayName("TC-035 imageUrl=null → null")
         void null_url() {
             assertThat(imageUrlOf(null, CDN)).isNull();
         }
 
         @Test
-        @DisplayName("TC-006 CDN 설정 없음(null·빈 값) → 변환하지 않음")
+        @DisplayName("TC-036 CDN 설정 없음(null·빈 값) → 변환하지 않음")
         void no_cdn_config() {
             assertThat(imageUrlOf(S3 + "a.png", null)).isEqualTo(S3 + "a.png");
             assertThat(imageUrlOf(S3 + "a.png", "")).isEqualTo(S3 + "a.png");
