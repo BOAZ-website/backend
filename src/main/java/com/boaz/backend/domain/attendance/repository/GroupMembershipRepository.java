@@ -105,7 +105,7 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
      */
     @Query("""
             SELECT gm.enrollmentId AS enrollmentId, g.id AS groupId, g.name AS name, g.groupType AS groupType,
-                   g.studyKind AS studyKind, g.track AS track
+                   g.studyKind AS studyKind, g.track AS track, gm.assignedOn AS assignedOn
             FROM GroupMembership gm
             JOIN ActivityGroup g ON g.id = gm.groupId AND g.deletedAt IS NULL
             WHERE gm.enrollmentId IN :enrollmentIds
@@ -124,6 +124,9 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
         ActivityGroup.StudyKind getStudyKind();
 
         Track getTrack();
+
+        /** 배정일. 컬럼을 추가하기 전에 배정했으면 null. */
+        LocalDate getAssignedOn();
     }
 
     /** 그룹 구성원과 회원 이름·기수·구분(ATT-25). 정렬은 호출하는 쪽이 한다. */

@@ -239,4 +239,35 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
         // 9주차(2026-09-07)부터 마감된 11주차까지 미제출 3회다.
         assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(3, 3));
     }
+
+    @Test
+    @DisplayName("TC-011 배정일이 든 주차(9주차)부터 미제출 결석으로 센다. 그 앞 주차는 기록이 없으면 대상이 아니고, 공식 기록이 있으면 "
+            + "센다. 배정일이 없는 기존 회원은 모든 주차를 센다")
+    void assignedLate() {
+        leaderEntryFrom(1);
+        MemberEnrollment late = enroll("늦은배정", SeasonRole.ADV);
+        fx.addMember(analysis, late, LocalDate.of(2026, 9, 9));
+
+        // 마감된 11주차까지 휴강 5주차를 뺀 10주가 미제출이다. 늦게 배정된 회원은 9~11주차만 센다.
+        assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(10, 10));
+        assertThat(absenceOf(late)).isEqualTo(new ParallelAbsence(3, 3));
+        assertThat(absenceOf(late).isExceeded()).isFalse();
+
+        fx.advRecord(analysis, s.week(3), late, Status.EXCUSED_ABSENCE);
+        fx.advRecord(analysis, s.week(4), late, Status.PRESENT);
+        assertThat(absenceOf(late)).isEqualTo(new ParallelAbsence(4, 3));
+    }
+
+    @Test
+    @DisplayName("TC-012 배정 전 주차는 연속을 끊지 않고 건너뛴다. 본래 부문 팀의 배정일은 보지 않는다")
+    void skipBeforeAssignment() {
+        leaderEntryFrom(1);
+        MemberEnrollment late = enroll("늦은배정", SeasonRole.ADV);
+        fx.addMember(own, late, LocalDate.of(2026, 9, 30));
+        fx.addMember(analysis, late, LocalDate.of(2026, 9, 9));
+        fx.advRecord(analysis, s.week(3), late, Status.UNEXCUSED_ABSENCE);
+
+        // 3주차 기록과 9~11주차 미제출. 그 사이 배정 전 주차는 대상이 아니다.
+        assertThat(absenceOf(late)).isEqualTo(new ParallelAbsence(4, 4));
+    }
 }
