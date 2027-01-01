@@ -1,14 +1,18 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
 import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
+import com.boaz.backend.domain.admin.service.HostAccountCleaner;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
+import com.boaz.backend.domain.attendance.HostAccountFixtures;
 import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupLeaderChangeResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository.EnrollmentKey;
@@ -44,7 +48,7 @@ import static org.mockito.Mockito.doReturn;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, GroupLeaderService.class, GroupWriteGuard.class, SeasonWriteGuard.class,
-        MutableClock.Config.class})
+        HostAccountCleaner.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("ATT-31 그룹장 교체")
 class GroupLeaderServiceTest extends TestcontainersBase {
@@ -55,6 +59,7 @@ class GroupLeaderServiceTest extends TestcontainersBase {
     @MockitoSpyBean MemberEnrollmentRepository enrollmentRepository;
 
     private AttendanceFixtures fx;
+    private HostAccountFixtures accounts;
     private ActivitySeason season;
     private ActivityGroup group;
     private MemberEnrollment current;
@@ -63,6 +68,7 @@ class GroupLeaderServiceTest extends TestcontainersBase {
     @BeforeEach
     void setUp() {
         fx = new AttendanceFixtures(em);
+        accounts = new HostAccountFixtures(em);
         season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
         group = fx.advTeam(season, "ADV 1팀");
         current = join(group, enroll(season, "최유진", Member.Status.ACTIVE));
@@ -257,18 +263,47 @@ class GroupLeaderServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-009 이전 그룹장에게 관리자 계정이 있어도 정리하지 않고 previous_leader_account_removed=false다(#285가 "
-            + "정리를 연결)")
-    void accountNotRemoved() {
-        Long adminId = fx.admin(em.find(Member.class, current.getMemberId())).getId();
+    @DisplayName("TC-018 이전 그룹장의 HOST 전용 계정은 다른 시작 전·진행 중 담당 그룹이 없으면 soft delete하고 refresh token을 "
+            + "지우며 previous_leader_account_removed=true다(#285)")
+    void removesIdleHostAccount() {
+        Admin host = fx.admin(em.find(Member.class, current.getMemberId()));
+        accounts.refreshToken(host);
         MemberEnrollment next = join(group, enroll(season, "김민수", Member.Status.ACTIVE));
 
         GroupLeaderChangeResponse response = service.change(group.getId(), request(next.getId(), 0L));
 
-        assertThat(response.previousLeaderAccountRemoved()).isFalse();
-        em.clear();
-        assertThat(em.getEntityManager().createNativeQuery("SELECT deleted_at FROM admin WHERE id = :id")
-                .setParameter("id", adminId).getSingleResult()).isNull();
+        assertThat(response.changed()).isTrue();
+        assertThat(response.previousLeaderAccountRemoved()).isTrue();
+        assertThat(accounts.isDeleted(host.getId())).isTrue();
+        assertThat(accounts.refreshTokenCount(host.getId())).isZero();
+    }
+
+    @Test
+    @DisplayName("TC-019 이전 그룹장의 운영진 계정, 다른 시작 전·진행 중 담당 그룹이 있는 HOST 계정은 그대로 두고 "
+            + "previous_leader_account_removed=false다(#285)")
+    void keepsOperatorAndBusyHostAccounts() {
+        Admin operator = accounts.operator(em.find(Member.class, current.getMemberId()), Admin.TeamName.운영지원팀);
+        accounts.refreshToken(operator);
+        ActivityGroup adv2 = fx.advTeam(season, "ADV 2팀");
+        MemberEnrollment b = join(adv2, enroll(season, "박지훈", Member.Status.ACTIVE));
+        fx.assignLeader(adv2, b);
+        fx.assignLeader(fx.generalStudy(fx.period(season, SeasonPeriod.Type.VACATION), "SQL 스터디"), b);
+        Admin host = fx.admin(em.find(Member.class, b.getMemberId()));
+        accounts.refreshToken(host);
+        MemberEnrollment next1 = join(group, enroll(season, "김민수", Member.Status.ACTIVE));
+        MemberEnrollment next2 = join(adv2, enroll(season, "이서연", Member.Status.ACTIVE));
+
+        GroupLeaderChangeResponse first = service.change(group.getId(), request(next1.getId(), 0L));
+        GroupLeaderChangeResponse second = service.change(adv2.getId(), request(next2.getId(), 0L));
+
+        assertThat(first.changed()).isTrue();
+        assertThat(first.previousLeaderAccountRemoved()).isFalse();
+        assertThat(second.changed()).isTrue();
+        assertThat(second.previousLeaderAccountRemoved()).isFalse();
+        assertThat(accounts.isDeleted(operator.getId())).isFalse();
+        assertThat(accounts.isDeleted(host.getId())).isFalse();
+        assertThat(accounts.refreshTokenCount(operator.getId())).isOne();
+        assertThat(accounts.refreshTokenCount(host.getId())).isOne();
     }
 
     @Test

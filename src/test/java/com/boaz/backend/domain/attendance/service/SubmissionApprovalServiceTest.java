@@ -20,6 +20,7 @@ import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import com.boaz.backend.global.security.authz.Permission;
+import com.boaz.backend.global.security.authz.ScopeGuard;
 import com.boaz.backend.support.MutableClock;
 import com.boaz.backend.support.TestcontainersBase;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -56,7 +57,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, SubmissionApprovalService.class, GroupWriteGuard.class, SeasonWriteGuard.class,
         AdvRosterPolicy.class, AttendanceSessionService.class, AttendanceRecordService.class,
-        MutableClock.Config.class})
+        ScopeGuard.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("제출 승인")
 class SubmissionApprovalServiceTest extends TestcontainersBase {

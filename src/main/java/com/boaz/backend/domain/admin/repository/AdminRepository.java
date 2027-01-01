@@ -27,6 +27,17 @@ public interface AdminRepository extends JpaRepository<Admin, Long> {
 
     Optional<Admin> findByMemberIdAndDeletedAtIsNull(Long memberId);
 
+    /**
+     * 회원의 활성 계정 id. 엔티티를 영속성 컨텍스트에 올리지 않아, 뒤에 같은 계정을 {@link #findLiveByIdForUpdate}로
+     * 잠글 때 낡은 엔티티를 받지 않는다. HOST 계정 발급(ATT-81)의 중복 검사와 HOST 계정 정리가 잠금 전에 쓴다.
+     */
+    @Query("SELECT a.id FROM Admin a WHERE a.memberId = :memberId AND a.deletedAt IS NULL")
+    Optional<Long> findLiveIdByMemberId(@Param("memberId") Long memberId);
+
+    /** 역할이 같은 삭제되지 않은 계정 id, 오름차순. 반기 종료의 HOST 계정 정리가 잠그기 전에 값으로 읽는다. */
+    @Query("SELECT a.id FROM Admin a WHERE a.role = :role AND a.deletedAt IS NULL ORDER BY a.id")
+    List<Long> findLiveIdsByRole(@Param("role") Admin.Role role);
+
     /** 삭제된 계정도 포함한다. */
     boolean existsByMemberId(Long memberId);
 

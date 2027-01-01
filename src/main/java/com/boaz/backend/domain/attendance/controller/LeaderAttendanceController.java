@@ -78,7 +78,8 @@ public class LeaderAttendanceController {
             @AuthenticationPrincipal AdminUserDetails userDetails
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
-                advLeaderWeekQueryService.getWeek(userDetails.getAdmin().getId(), groupId, weekId)));
+                advLeaderWeekQueryService.getWeek(userDetails.getAdmin(), userDetails.getPermissions(), groupId,
+                        weekId)));
     }
     @Operation(summary = "ADV 주차 출결 제출 (ATT-69)",
             description = "multipart: data(JSON), photo(첫 제출 필수, jpg·jpeg·png·webp), pdf(선택). 재제출 때 파일 파트를 보내면 같은 "
@@ -107,7 +108,7 @@ public class LeaderAttendanceController {
             @RequestPart(value = "pdf", required = false) List<MultipartFile> pdfs,
             @AuthenticationPrincipal AdminUserDetails userDetails
     ) {
-        return ResponseEntity.ok(ApiResponse.ok(advLeaderSubmissionService.submit(userDetails.getAdmin().getId(),
-                groupId, weekId, request, photos, pdfs)));
+        return ResponseEntity.ok(ApiResponse.ok(advLeaderSubmissionService.submit(userDetails.getAdmin(),
+                userDetails.getPermissions(), groupId, weekId, request, photos, pdfs)));
     }
 }

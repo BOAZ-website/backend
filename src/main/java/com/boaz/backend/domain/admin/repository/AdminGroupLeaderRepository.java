@@ -98,6 +98,27 @@ public interface AdminGroupLeaderRepository extends JpaRepository<AdminGroupLead
                                                                   @Param("seasonStatus") ActivitySeason.Status seasonStatus);
 
     /**
+     * 회원이 HOST 계정을 유지할 그룹을 맡고 있는지(그룹장 교체·그룹 삭제 뒤 HOST 계정 정리). 삭제되지 않은 그룹의 현재
+     * 그룹장이고 그 그룹의 반기가 DRAFT 또는 ACTIVE이면 유지한다. 스터디 운영 기간으로는 거르지 않는다(ATT-28·31). 반기 종료
+     * 정리(ATT-11)는 이 판정을 쓰지 않는다.
+     *
+     * @param excludedGroupId 방금 해임한 그룹. 없으면 null
+     */
+    @Query("""
+            SELECT CASE WHEN COUNT(l) > 0 THEN true ELSE false END
+            FROM AdminGroupLeader l
+            JOIN MemberEnrollment e ON e.id = l.enrollmentId AND e.deletedAt IS NULL
+            JOIN ActivityGroup g ON g.id = l.groupId AND g.deletedAt IS NULL
+            JOIN ActivitySeason s ON s.id = g.activitySeasonId
+            WHERE e.memberId = :memberId AND l.revokedAt IS NULL
+              AND (:excludedGroupId IS NULL OR l.groupId <> :excludedGroupId)
+              AND s.status IN (com.boaz.backend.domain.attendance.entity.ActivitySeason.Status.DRAFT,
+                               com.boaz.backend.domain.attendance.entity.ActivitySeason.Status.ACTIVE)
+            """)
+    boolean existsAccountKeepingGroup(@Param("memberId") Long memberId,
+                                      @Param("excludedGroupId") Long excludedGroupId);
+
+    /**
      * 반기 등록이 그룹장 이력(현재·과거)에 있는지 잠금 읽기로 본다(ATT-22). 행이 없으면 그 범위에 갭 잠금이 걸려 확인한
      * 뒤 커밋할 때까지 이 등록을 그룹장으로 넣지 못한다. 호출하는 쪽은 반기 등록 행을 먼저 잠근다(전역 잠금 순서).
      */
