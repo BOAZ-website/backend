@@ -108,7 +108,7 @@ management:
 cookie:
   same-site: Strict
   secure: true
-  domain: bigdataboaz.com
+  legacy-domain:
 
 oauth2:
   redirect-uri: https://boazwebv1.vercel.app/auth/callback
