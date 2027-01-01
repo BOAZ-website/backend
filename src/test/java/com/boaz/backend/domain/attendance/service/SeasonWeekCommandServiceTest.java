@@ -1,5 +1,6 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.dto.response.WeekVoidResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
@@ -180,6 +181,53 @@ class SeasonWeekCommandServiceTest extends TestcontainersBase {
                     AttendanceSubmission.Status.class).getResultList()).containsExactly(
                     AttendanceSubmission.Status.PENDING, AttendanceSubmission.Status.PENDING,
                     AttendanceSubmission.Status.CONFIRMED, AttendanceSubmission.Status.CONFIRMED);
+        }
+
+        @Test
+        @DisplayName("TC-016 [예외] 방학 스터디 기간의 휴강을 바꿀 때 그 주차부터 멘멘 제출(상태 무관)이 있으면 SEASON_WEEK_IN_USE. "
+                + "dry_run과 해제도 같고, 그 뒤 주차·같은 상태·학기 주차는 바꿀 수 있다")
+        void menmenSubmissionInUse() {
+            service.changeVoid(schedule.week(2).getId(), true, false);
+            ActivityGroup menmen = fx.menmen(schedule.period(SeasonPeriod.Type.VACATION), "멘멘 1조", Track.ANALYSIS);
+            MemberEnrollment member = fx.enroll(fx.member("김민수"), season);
+            fx.studySubmission(menmen, schedule.week(4), 1, null, AttendanceSubmission.Status.PENDING, member);
+            em.clear();
+            LocalDate start = em.find(ActivitySeason.class, season.getId()).getVacationStudyStartOn();
+            em.clear();
+            assertThat(start).isBeforeOrEqualTo(schedule.week(2).getStartDate());
+            service.changeVoid(schedule.week(12).getId(), false, false);
+
+            for (boolean dryRun : new boolean[]{true, false}) {
+                assertThatThrownBy(() -> service.changeVoid(schedule.week(4).getId(), true, dryRun))
+                        .isInstanceOf(CustomException.class)
+                        .hasMessage("이미 진행된 멘멘 회차가 있어 휴강을 바꿀 수 없습니다.")
+                        .extracting("errorCode").isEqualTo(ErrorCode.SEASON_WEEK_IN_USE);
+            }
+            assertError(() -> service.changeVoid(schedule.week(2).getId(), false, false), ErrorCode.SEASON_WEEK_IN_USE);
+            assertThat(service.changeVoid(schedule.week(2).getId(), true, false).changed()).isFalse();
+            assertThat(service.changeVoid(schedule.week(5).getId(), true, false).changed()).isTrue();
+        }
+
+        @Test
+        @DisplayName("TC-017 [예외] 직접 입력한 멘멘 기록만 있어도 SEASON_WEEK_IN_USE. 일반 스터디 회차는 막지 않고 진행일이 그 주차인 "
+                + "회차 수를 준다")
+        void menmenRecordInUse() {
+            MemberEnrollment member = fx.enroll(fx.member("김민수"), season);
+            ActivityGroup study = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "SQL 스터디");
+            LocalDate monday = schedule.week(4).getStartDate();
+            fx.studyRecord(study, fx.studyRound(study, 1, monday), StudyRow.GENERAL, member,
+                    AttendanceRecord.Status.PRESENT);
+            fx.studyRound(study, 2, monday.plusDays(6));
+            fx.studyRound(study, 3, monday.plusDays(7));
+            em.clear();
+            assertThat(service.changeVoid(schedule.week(4).getId(), true, true).impact().studyRoundCount()).isEqualTo(2);
+
+            ActivityGroup menmen = fx.menmen(schedule.period(SeasonPeriod.Type.VACATION), "멘멘 1조", Track.ANALYSIS);
+            fx.studyRecord(menmen, fx.studyRound(menmen, 1, monday.plusDays(3)), StudyRow.MENMEN, member,
+                    AttendanceRecord.Status.PRESENT);
+            em.clear();
+            assertError(() -> service.changeVoid(schedule.week(4).getId(), true, false), ErrorCode.SEASON_WEEK_IN_USE);
+            assertThat(service.changeVoid(schedule.week(5).getId(), true, false).changed()).isTrue();
         }
     }
 }

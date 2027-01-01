@@ -148,22 +148,30 @@ public enum ErrorCode {
             "그룹장은 구성원에서 뺄 수 없습니다. 그룹장을 먼저 바꿔 주세요."),
     /** 기본 메시지는 그룹 수정(ATT-27)용. 그룹 삭제(ATT-28)는 메시지를 바꿔 던진다. */
     GROUP_IN_USE(HttpStatus.CONFLICT, "GROUP_IN_USE", "이미 출결이 있어 바꿀 수 없습니다."),
-    /** ADV 직접 입력(ATT-42). 같은 팀·주차에 승인 대기 제출이 있다. */
+    /** 직접 입력(ATT-42·50). 같은 팀·주차나 같은 회차에 승인 대기 제출이 있다. */
     SUBMISSION_PENDING(HttpStatus.CONFLICT, "SUBMISSION_PENDING", "승인 대기 중인 제출이 있습니다. 먼저 검토해 주세요."),
     /** 기본 메시지는 그룹 삭제(ATT-28)용. 구성원 배정(ATT-29)·해제(ATT-30)는 메시지를 바꿔 던진다. */
     GROUP_HAS_PENDING_SUBMISSIONS(HttpStatus.CONFLICT, "GROUP_HAS_PENDING_SUBMISSIONS",
             "승인 대기 중인 제출이 있어 삭제할 수 없습니다."),
     SUBMISSION_NOT_FOUND(HttpStatus.NOT_FOUND, "SUBMISSION_NOT_FOUND", "제출을 찾을 수 없습니다."),
-    /** HOST 제출(ATT-69). 팀 구성원이 아닌 회원의 항목이 있다. */
+    /** 기본 메시지는 ADV 제출(ATT-69)용. 스터디 제출(ATT-71)은 메시지를 바꿔 던진다. */
     SUBMISSION_ITEM_NOT_MEMBER(HttpStatus.BAD_REQUEST, "SUBMISSION_ITEM_NOT_MEMBER", "팀 구성원이 아닌 회원이 있습니다."),
-    /** 기본 메시지는 승인(ATT-46)용. HOST 제출(ATT-69)은 메시지를 바꿔 던진다. */
+    /** 기본 메시지는 승인(ATT-46)용. HOST 제출(ATT-69·71)은 메시지를 바꿔 던진다. */
     SUBMISSION_EVIDENCE_REQUIRED(HttpStatus.BAD_REQUEST, "SUBMISSION_EVIDENCE_REQUIRED", "증빙 파일이 필요합니다."),
     /** HOST 제출(ATT-69). ADV 리더 입력 시작 주차 전이거나 시작 주차가 정해지지 않았다. */
     LEADER_ENTRY_NOT_OPEN(HttpStatus.CONFLICT, "LEADER_ENTRY_NOT_OPEN", "이 주차는 운영지원팀이 직접 입력합니다."),
-    /** HOST 제출(ATT-69). 주차 시작일이 Asia/Seoul 기준 오늘보다 뒤다. */
+    /** HOST 제출(ATT-69·71). 주차 시작일이 Asia/Seoul 기준 오늘보다 뒤다. */
     WEEK_NOT_STARTED(HttpStatus.CONFLICT, "WEEK_NOT_STARTED", "아직 시작하지 않은 주차입니다."),
     SUBMISSION_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "SUBMISSION_ALREADY_CONFIRMED", "이미 승인된 제출은 수정할 수 없습니다."),
     SUBMISSION_NOT_PENDING(HttpStatus.CONFLICT, "SUBMISSION_NOT_PENDING", "검토 대기 중인 제출이 아닙니다."),
+    /** 계획 회차 변경(ATT-32). 제출이나 회차 행이 쓴 번호보다 작다. */
+    PLANNED_SESSIONS_BELOW_ROUNDS(HttpStatus.CONFLICT, "PLANNED_SESSIONS_BELOW_ROUNDS",
+            "이미 사용한 회차 번호보다 적게 줄일 수 없습니다."),
+    /** 일반 스터디의 같은 날 회차 제한(ATT-46·50·71). */
+    STUDY_WEEKLY_ROUND_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "STUDY_WEEKLY_ROUND_LIMIT_EXCEEDED",
+            "같은 날 두 번 진행은 스터디 기간에 한 번만 인정됩니다."),
+    /** 기본 메시지는 승인(ATT-46)용. HOST 제출(ATT-71)은 메시지를 바꿔 던진다. */
+    MENMEN_WEEKLY_ROUND_EXCEEDED(HttpStatus.CONFLICT, "MENMEN_WEEKLY_ROUND_EXCEEDED", "멘멘은 한 주에 한 번만 인정됩니다."),
     /** 제출 승인(ATT-46). {@code overwrite=false}인데 반영할 칸에 운영진이 직접 입력한 기록이 있다. */
     SESSION_HAS_DIRECT_RECORDS(HttpStatus.CONFLICT, "SESSION_HAS_DIRECT_RECORDS", "직접 입력한 기록이 있습니다. 덮어쓸까요?"),
     EVIDENCE_NOT_FOUND(HttpStatus.NOT_FOUND, "EVIDENCE_NOT_FOUND", "증빙 파일을 찾을 수 없습니다."),
@@ -173,7 +181,9 @@ public enum ErrorCode {
     BASE_NOT_STARTED(HttpStatus.CONFLICT, "BASE_NOT_STARTED", "BASE 활동이 시작되기 전 주차에는 출결을 입력할 수 없습니다."),
     SEASON_WEEK_VOIDED(HttpStatus.CONFLICT, "SEASON_WEEK_VOIDED",
             "해당 주차는 공통 휴강으로 지정되어 출결을 입력하거나 승인할 수 없습니다."),
-    SCORE_RULE_SET_NOT_FOUND(HttpStatus.NOT_FOUND, "SCORE_RULE_SET_NOT_FOUND", "점수 규칙 버전을 찾을 수 없습니다."),
+    /** HOST 계정 발급(ATT-81). 요청 {@code enrollment_id}가 경로 그룹의 현재 그룹장 등록과 다르다. */
+    LEADER_CHANGED(HttpStatus.CONFLICT, "LEADER_CHANGED", "그룹장이 바뀌었습니다. 새로고침 후 다시 시도해 주세요."),
+    SCORE_RULE_SET_NOT_FOUND(HttpStatus.NOT_FOUND,"SCORE_RULE_SET_NOT_FOUND", "점수 규칙 버전을 찾을 수 없습니다."),
     /** 응답 {@code data.missing_rule_keys}에 빠진 필수 키({@code scope}, {@code rule_key})를 담는다. 명세에 없어 #281에서 정했다. */
     SCORE_RULE_SET_INCOMPLETE(HttpStatus.CONFLICT, "SCORE_RULE_SET_INCOMPLETE", "필수 점수 규칙이 빠진 버전입니다.");
 

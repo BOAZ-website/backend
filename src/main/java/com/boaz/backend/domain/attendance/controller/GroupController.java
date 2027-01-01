@@ -5,10 +5,12 @@ import com.boaz.backend.domain.attendance.dto.request.GroupDeleteRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupLeaderChangeRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupMembershipRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
+import com.boaz.backend.domain.attendance.dto.request.PlannedSessionsUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupLeaderChangeResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupMembershipResponse;
 import com.boaz.backend.domain.attendance.dto.response.GroupResponse;
+import com.boaz.backend.domain.attendance.dto.response.PlannedSessionsResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
 import com.boaz.backend.domain.attendance.service.GroupLeaderService;
@@ -98,6 +100,18 @@ public class GroupController {
             @Valid @RequestBody GroupUpdateRequest request
     ) {
         return ResponseEntity.ok(ApiResponse.ok(groupCommandService.update(groupId, request)));
+    }
+
+    @Operation(summary = "스터디 계획 회차 변경 (ATT-32)",
+            description = "ADV 팀이거나 기간 하한(방학 7·학기 10) 미만이거나 100을 넘으면 400. 제출이나 회차가 쓴 가장 큰 번호보다 작으면 409 "
+                    + "PLANNED_SESSIONS_BELOW_ROUNDS. 진행 중인 반기에서만 되고 성공하면 version이 1 오른다.")
+    @PreAuthorize(GROUP_WRITE)
+    @PatchMapping("/groups/{groupId}/planned-sessions")
+    public ResponseEntity<ApiResponse<PlannedSessionsResponse>> changePlannedSessions(
+            @PathVariable Long groupId,
+            @Valid @RequestBody PlannedSessionsUpdateRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(groupCommandService.changePlannedSessions(groupId, request)));
     }
 
     @Operation(summary = "그룹 삭제 (ATT-28)",

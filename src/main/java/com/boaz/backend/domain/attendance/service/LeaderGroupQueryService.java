@@ -25,9 +25,8 @@ import java.util.stream.Collectors;
 /**
  * HOST 담당 그룹 목록(ATT-67). 요청 계정이 지금 그룹장인 ACTIVE 반기의 그룹이다.
  *
- * <p>ADV 팀은 이번 주 입력 대상({@code current_target})까지 계산한다. 스터디는 회차가 생기는 출결-06(#284)에서 채우므로
- * 지금은 기본 정보만 주고 {@code current_target}·{@code suggested_round_no}는 null이다. 날짜 판정은 {@link Clock}(Asia/Seoul)의
- * 오늘로 한다.
+ * <p>입력 대상({@code current_target})은 ADV 팀이면 이번 주, 스터디면 추천 회차({@code suggested_round_no})다. 스터디의 주차와 막는
+ * 이유는 회차 입력 화면(ATT-70)과 같은 {@link StudyBoard}로 계산한다. 날짜 판정은 {@link Clock}(Asia/Seoul)의 오늘로 한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -42,6 +41,7 @@ public class LeaderGroupQueryService {
     private final SeasonQueryService seasonQueryService;
     private final GroupMembershipRepository membershipRepository;
     private final AttendanceSubmissionRepository submissionRepository;
+    private final StudyBoardLoader studyBoardLoader;
     private final Clock clock;
 
     public List<LeaderGroupResponse> getGroups(Long adminId) {
@@ -61,12 +61,14 @@ public class LeaderGroupQueryService {
         return groups.stream().map(group -> {
             SeasonContext context = contexts.get(group.getActivitySeasonId());
             ActivitySeason season = context.stored().season();
+            StudyBoard board = group.getGroupType() == ActivityGroup.GroupType.STUDY
+                    ? studyBoardLoader.load(context.stored(), group) : null;
             return new LeaderGroupResponse(group.getId(), group.getName(), group.getGroupType(), group.getStudyKind(),
                     group.getPlannedSessions(), group.getTrack(),
                     new LeaderGroupResponse.Season(season.getId(), season.getName()), periodTypeOf(group, context),
                     memberCounts.getOrDefault(group.getId(), 0L).intValue(),
-                    group.getGroupType() == ActivityGroup.GroupType.ADV_TEAM ? advTarget(group, context, today) : null,
-                    null);
+                    board == null ? advTarget(group, context, today) : studyTarget(board),
+                    board == null ? null : board.suggestedRoundNo());
         }).toList();
     }
 
@@ -107,6 +109,21 @@ public class LeaderGroupQueryService {
         return new LeaderGroupResponse.CurrentTarget(stored.stored(week.weekNo()).getId(), week.weekNo(),
                 stored.schedule().activityWeekNos(week.weekNo()).adv(), null, state.closed(), status,
                 blocked == null, blocked == null ? null : blocked.getCode());
+    }
+
+    /** 추천 회차가 없으면 null이다. 아직 쓰지 않은 회차라 제출 상태는 항상 null이다. */
+    private static LeaderGroupResponse.CurrentTarget studyTarget(StudyBoard board) {
+        Integer roundNo = board.suggestedRoundNo();
+        if (roundNo == null) {
+            return null;
+        }
+        StudyBoard.Round round = board.round(roundNo);
+        StudyCalendar calendar = board.calendar();
+        Week week = board.inputWeek(round);
+        String blocked = board.submitBlockedReason(round);
+        return new LeaderGroupResponse.CurrentTarget(week == null ? null : calendar.weekId(week),
+                week == null ? null : week.weekNo(), week == null ? null : calendar.activityWeekNo(week), roundNo,
+                week != null && calendar.isClosed(week), null, blocked == null, blocked);
     }
 
     private static SeasonPeriod.Type periodTypeOf(ActivityGroup group, SeasonContext context) {

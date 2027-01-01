@@ -48,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 그룹·BASE·ADV 출결 API의 {@code @PreAuthorize}(2층)만 본다. 기대값은 명세서(ATT-24~31·37·38·41·42)의 "필요한
+ * 그룹·BASE·ADV 출결 API의 {@code @PreAuthorize}(2층)만 본다. 기대값은 명세서(ATT-24~32·37·38·41·42)의 "필요한
  * permission"·"기본으로 가진 계정"에서 옮겼다.
  */
 @ActiveProfiles("test")
@@ -124,6 +124,8 @@ class GroupPermissionGridTest {
                     .contentType(MediaType.APPLICATION_JSON).content("{\"enrollment_id\": 203, \"version\": 0}")),
             new Endpoint("ATT-31 PUT /groups/{id}/leader", () -> put(BASE + "/groups/20/leader")
                     .contentType(MediaType.APPLICATION_JSON).content("{\"enrollment_id\": 203, \"version\": 0}")),
+            new Endpoint("ATT-32 PATCH /groups/{id}/planned-sessions", () -> patch(BASE + "/groups/20/planned-sessions")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"planned_sessions\": 8, \"version\": 0}")),
             new Endpoint("ATT-37 GET /base/sheet", () -> get(BASE + "/base/sheet")
                     .param("season_id", "1").param("track", "ENGINEERING")),
             new Endpoint("ATT-38 PUT /base/records", () -> put(BASE + "/base/records")
@@ -139,15 +141,15 @@ class GroupPermissionGridTest {
 
     /** O = 2층 통과, X = 403. */
     private static final String[] GRID = {
-            //                       24    25    26    27    28    29    30    31    37    38    41    42
-            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O     O     O     O",
-            "(SUPER,대표진)            O     O     X     X     X     X     X     X     O     X     O     X",
-            "(SUPER,차기대표진)         O     O     X     X     X     X     X     X     O     X     O     X",
-            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X     X     X     X",
-            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O     O     O     O",
-            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X     X     X     X",
-            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X     X     X     X",
-            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X     X     X     X",
+            //                       24    25    26    27    28    29    30    31    32    37    38    41    42
+            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O     O     O     O     O",
+            "(SUPER,대표진)            O     O     X     X     X     X     X     X     X     O     X     O     X",
+            "(SUPER,차기대표진)         O     O     X     X     X     X     X     X     X     O     X     O     X",
+            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O     O     O     O     O",
+            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X     X     X     X     X",
     };
 
     static Stream<Arguments> grid() {
@@ -218,7 +220,7 @@ class GroupPermissionGridTest {
 
         for (Endpoint endpoint : ENDPOINTS) {
             boolean isGroupRead = endpoint.label().matches("ATT-(24|25) .*");
-            boolean isGroup = endpoint.label().matches("ATT-(2[4-9]|3[01]) .*");
+            boolean isGroup = endpoint.label().matches("ATT-(2[4-9]|3[0-2]) .*");
             boolean isSheet = endpoint.label().startsWith("ATT-37");
             boolean isRecords = endpoint.label().startsWith("ATT-38");
             boolean isAdvSheet = endpoint.label().startsWith("ATT-41");

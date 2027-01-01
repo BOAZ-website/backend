@@ -2,8 +2,11 @@ package com.boaz.backend.domain.attendance.service;
 
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
+import com.boaz.backend.domain.attendance.dto.request.PlannedSessionsUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
+import com.boaz.backend.domain.attendance.dto.response.PlannedSessionsResponse;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
@@ -52,6 +55,7 @@ public class GroupCommandService {
 
     /** 이름 UNIQUE. V2.5.17에서 부문(track_key)을 넣어 다시 만들었지만 이름은 같다. 위반이면 409 DUPLICATE_GROUP_NAME이다. */
     static final String UK_LIVE_NAME = "uk_activity_group_live_name";
+    private static final String NOT_ACTIVE_ON_PLAN = "진행 중인 반기에서만 바꿀 수 있습니다.";
     static final String IN_USE_ON_DELETE = "이미 출결이 있어 삭제할 수 없습니다.";
 
     private final SeasonWriteGuard seasonWriteGuard;
@@ -147,8 +151,7 @@ public class GroupCommandService {
         // ADV 팀은 기록을 잠그기 전에 구성원 등록을 잠근다(그룹 → 등록 → 기록). 검사는 GROUP_IN_USE 다음이다.
         List<MemberEnrollment> advMembers = trackChanged && group.kind() == ActivityGroup.Kind.ADV_TEAM
                 ? membershipService.lockAdvMembers(groupId) : List.of();
-        if (trackChanged && (submissionRepository.existsByGroupId(groupId)
-                || !recordRepository.lockAnyByGroupForShare(groupId).isEmpty())) {
+        if (trackChanged && (submissionRepository.existsByGroupId(groupId) || hasOfficialRecord(group))) {
             throw new CustomException(ErrorCode.GROUP_IN_USE);
         }
         membershipService.checkAdvTrackChange(groupId, track, advMembers);
@@ -170,8 +173,46 @@ public class GroupCommandService {
     }
 
     /**
+     * ATT-32. 스터디의 계획 회차를 바꾼다. 기간 하한부터 상한 100까지이고, 이미 쓴 회차 번호보다 적게는 줄일 수 없다. 제출·회차를 만드는
+     * 쪽도 그룹을 먼저 배타 잠금하므로 잠근 뒤 읽은 회차 번호가 최신이다. READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PlannedSessionsResponse changePlannedSessions(Long groupId, PlannedSessionsUpdateRequest request) {
+        GroupWriteGuard.LockedGroup locked = groupWriteGuard.lock(groupId);
+        ActivityGroup group = locked.group();
+        if (locked.season().getStatus() != ActivitySeason.Status.ACTIVE) {
+            throw CustomException.withMessage(ErrorCode.SEASON_NOT_ACTIVE, NOT_ACTIVE_ON_PLAN);
+        }
+        if (!Objects.equals(group.getVersion(), request.getVersion())) {
+            throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+        }
+        if (group.getGroupType() != ActivityGroup.GroupType.STUDY) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        SeasonPeriod.Type periodType = periodRepository.findById(group.getSeasonPeriodId()).orElseThrow()
+                .getPeriodType();
+        int plannedSessions = request.getPlannedSessions();
+        int periodMin = ActivityGroup.minPlannedSessions(periodType);
+        if (!ActivityGroup.isValidPlannedSessions(periodType, plannedSessions)) {
+            throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        int maxUsedRoundNo = groupAssembler.maxUsedRoundNo(groupId);
+        if (plannedSessions < maxUsedRoundNo) {
+            throw new CustomException(ErrorCode.PLANNED_SESSIONS_BELOW_ROUNDS);
+        }
+        if (plannedSessions == group.getPlannedSessions()) {
+            groupWriteGuard.bumpVersion(group);
+        } else {
+            group.changePlannedSessions(plannedSessions);
+            groupRepository.saveAndFlush(group);
+        }
+        return new PlannedSessionsResponse(groupId, plannedSessions, periodType, periodMin, maxUsedRoundNo,
+                GroupAssembler.minAllowed(periodType, maxUsedRoundNo), group.getVersion());
+    }
+
+    /**
      * ATT-28. 삭제 표시하고 현재 그룹장을 해임한다. 승인 대기 제출이 있으면 409 {@code GROUP_HAS_PENDING_SUBMISSIONS}, 승인한
-     * 제출이나 그룹 출석부의 공식 출결이 있으면 409 {@code GROUP_IN_USE}다. 소속 행은 남기고, 그룹 기준 조회가 모두
+     * 제출이나 그룹의 공식 출결이 있으면 409 {@code GROUP_IN_USE}다. 소속 행은 남기고, 그룹 기준 조회가 모두
      * {@code deleted_at IS NULL}을 붙여 뺀다. READ COMMITTED인 이유는 {@link GroupWriteGuard}에 있다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -181,12 +222,19 @@ public class GroupCommandService {
             throw new CustomException(ErrorCode.GROUP_HAS_PENDING_SUBMISSIONS);
         }
         if (submissionRepository.existsByGroupIdAndStatus(groupId, AttendanceSubmission.Status.CONFIRMED)
-                || !recordRepository.lockAnyByGroupForShare(groupId).isEmpty()) {
+                || hasOfficialRecord(group)) {
             throw CustomException.withMessage(ErrorCode.GROUP_IN_USE, IN_USE_ON_DELETE);
         }
         group.markDeleted(LocalDateTime.now(clock));
         groupLeaderService.revokeOnDelete(groupId);
         groupRepository.flush();
+    }
+
+    /** 공식 출결이 있는지. ADV 팀은 그룹 출석부, 스터디는 회차 출석부를 본다. */
+    private boolean hasOfficialRecord(ActivityGroup group) {
+        return !(group.getGroupType() == ActivityGroup.GroupType.STUDY
+                ? recordRepository.lockAnyByStudyGroupForShare(group.getId())
+                : recordRepository.lockAnyByGroupForShare(group.getId())).isEmpty();
     }
 
     private static boolean isExplicitNull(JsonNullable<?> value) {
@@ -223,7 +271,7 @@ public class GroupCommandService {
         return kind;
     }
 
-    /** 기간이 이 반기의 것인지, 멘멘이면 방학인지, 계획 회차가 기간 하한 이상인지. 반기를 잠근 뒤라 ATT-04 변경을 기다린 값이다. */
+    /** 기간이 이 반기의 것인지, 멘멘이면 방학인지, 계획 회차가 기간 하한과 상한 안인지. 반기를 잠근 뒤라 ATT-04 변경을 기다린 값이다. */
     private void checkPeriod(Long seasonId, GroupCreateRequest request, ActivityGroup.Kind kind) {
         SeasonPeriod period = periodRepository.findById(request.getSeasonPeriodId())
                 .filter(p -> p.getActivitySeasonId().equals(seasonId))
@@ -231,7 +279,7 @@ public class GroupCommandService {
         if (kind == ActivityGroup.Kind.MENMEN && period.getPeriodType() != SeasonPeriod.Type.VACATION) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
-        if (request.getPlannedSessions() < ActivityGroup.minPlannedSessions(period.getPeriodType())) {
+        if (!ActivityGroup.isValidPlannedSessions(period.getPeriodType(), request.getPlannedSessions())) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
     }

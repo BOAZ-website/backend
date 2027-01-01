@@ -83,6 +83,9 @@ public class ActivityGroup {
     /** 학기 스터디 계획 회차 하한(ATT-26·32). */
     public static final int MIN_SEMESTER_PLANNED_SESSIONS = 10;
 
+    /** 스터디 계획 회차 상한(ATT-26·32). 조회가 계획 회차만큼 칸을 만들므로 잘못 넣은 큰 값을 막는다. */
+    public static final int MAX_PLANNED_SESSIONS = 100;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -137,7 +140,12 @@ public class ActivityGroup {
             columnDefinition = "varchar(20) GENERATED ALWAYS AS (IFNULL(`track`, '')) STORED")
     private String trackKey;
 
-    /** 스터디 기간 종류별 계획 회차 하한. 상한은 없다(BE/FE 7차 회의 2026-11-26). */
+    /** 계획 회차가 기간 종류별 하한 이상, 상한 이하인지. */
+    public static boolean isValidPlannedSessions(SeasonPeriod.Type periodType, int plannedSessions) {
+        return plannedSessions >= minPlannedSessions(periodType) && plannedSessions <= MAX_PLANNED_SESSIONS;
+    }
+
+    /** 스터디 기간 종류별 계획 회차 하한. */
     public static int minPlannedSessions(SeasonPeriod.Type periodType) {
         return periodType == SeasonPeriod.Type.VACATION
                 ? MIN_VACATION_PLANNED_SESSIONS : MIN_SEMESTER_PLANNED_SESSIONS;
@@ -154,6 +162,11 @@ public class ActivityGroup {
     /** 이름 변경(ATT-27). 바뀌면 {@code @Version}이 오른다. */
     public void rename(String name) {
         this.name = name;
+    }
+
+    /** 계획 회차 변경(ATT-32). 바뀌면 {@code @Version}이 오른다. 하한과 이미 쓴 회차는 호출하는 쪽이 먼저 본다. */
+    public void changePlannedSessions(int plannedSessions) {
+        this.plannedSessions = plannedSessions;
     }
 
     /** 부문 변경(ATT-27). 바뀌면 {@code @Version}이 오른다. 종류별 부문 규칙과 출결 유무는 호출하는 쪽이 먼저 본다. */

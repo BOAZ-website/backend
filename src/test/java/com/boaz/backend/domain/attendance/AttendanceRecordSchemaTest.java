@@ -46,13 +46,17 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
     private MemberEnrollment enrollment;
     /** 출석부 {@code week_id}에 쓰는 실제 주차 id. */
     private String week;
+    /** 출석부 {@code study_round_id}에 쓰는 실제 회차 id. */
+    private String round;
 
     @BeforeEach
     void setUp() {
         fx = new AttendanceFixtures(em);
         season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
         enrollment = fx.enroll(fx.member("철수"), season);
-        week = fx.week(fx.period(season, SeasonPeriod.Type.SEMESTER), 3).getId().toString();
+        SeasonPeriod period = fx.period(season, SeasonPeriod.Type.SEMESTER);
+        week = fx.week(period, 3).getId().toString();
+        round = fx.studyRound(fx.generalStudy(period, "SQL 스터디"), 5, LocalDate.of(2026, 9, 20)).getId().toString();
     }
 
     private void sql(String sql) {
@@ -85,23 +89,23 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
 
         Long base = insertSession("BASE", week, null, null, null, null, "ANALYSIS", null, "2026-07-18");
         Long adv = insertSession("ADV", week, team.getId().toString(), null, null, null, null, null, null);
-        Long study = insertSession("STUDY", null, null, null, null, "5", null, "CHINBA", null);
+        Long study = insertSession("STUDY", null, null, null, null, round, null, "CHINBA", null);
         Long event = insertSession("EVENT", null, null, "8", "9", null, null, null, null);
 
         assertThat(keyOf(base)).isEqualTo("BASE:" + week + ":ANALYSIS");
         assertThat(keyOf(adv)).isEqualTo("ADV:" + week + ":" + team.getId());
-        assertThat(keyOf(study)).isEqualTo("STUDY:5:CHINBA");
+        assertThat(keyOf(study)).isEqualTo("STUDY:" + round + ":CHINBA");
         assertThat(keyOf(event)).isEqualTo("EVENT:8:9");
     }
 
     @Test
     @DisplayName("TC-020 같은 키의 출석부를 다시 넣음 → 새 행 없이 그대로(ON DUPLICATE KEY)")
     void insertIfAbsentKeepsOne() {
-        insertSession("STUDY", null, null, null, null, "5", null, "MENMEN", null);
-        insertSession("STUDY", null, null, null, null, "5", null, "MENMEN", null);
+        insertSession("STUDY", null, null, null, null, round, null, "MENMEN", null);
+        insertSession("STUDY", null, null, null, null, round, null, "MENMEN", null);
 
         assertThat(((Number) em.getEntityManager()
-                .createNativeQuery("SELECT COUNT(*) FROM attendance_session WHERE session_key = 'STUDY:5:MENMEN'")
+                .createNativeQuery("SELECT COUNT(*) FROM attendance_session WHERE session_key = 'STUDY:" + round + ":MENMEN'")
                 .getSingleResult()).longValue()).isEqualTo(1L);
     }
 
@@ -116,9 +120,9 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
         assertThatThrownBy(() -> insertSession("ADV", week, team.getId().toString(), null, null, null,
                 "ANALYSIS", null, null))
                 .hasMessageContaining("ck_attendance_session_columns_by_type");
-        assertThatThrownBy(() -> insertSession("STUDY", null, null, null, null, "5", "ANALYSIS", "GENERAL", null))
+        assertThatThrownBy(() -> insertSession("STUDY", null, null, null, null, round, "ANALYSIS", "GENERAL", null))
                 .hasMessageContaining("ck_attendance_session_columns_by_type");
-        assertThatThrownBy(() -> insertSession("STUDY", null, null, null, null, "5", null, null, null))
+        assertThatThrownBy(() -> insertSession("STUDY", null, null, null, null, round, null, null, null))
                 .hasMessageContaining("session_key");
     }
 
@@ -131,6 +135,13 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
         assertThatThrownBy(() -> insertSession("ADV", week, otherTeam.getId().toString(), null, null, null,
                 null, null, null))
                 .hasMessageContaining("fk_attendance_session_group");
+    }
+
+    @Test
+    @DisplayName("TC-027 [예외] 없는 회차의 스터디 출석부 → fk_attendance_session_study_round 위반")
+    void sessionUnknownRound() {
+        assertThatThrownBy(() -> insertSession("STUDY", null, null, null, null, "999999", null, "GENERAL", null))
+                .hasMessageContaining("fk_attendance_session_study_round");
     }
 
     @Test

@@ -1,17 +1,17 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.request.AdvLeaderSubmissionRequest;
 import com.boaz.backend.domain.attendance.dto.response.AdvLeaderSubmissionResponse;
 import com.boaz.backend.domain.attendance.entity.SubmissionEvidence;
 import com.boaz.backend.domain.attendance.service.EvidenceFilePolicy.EvidenceFile;
-import com.boaz.backend.domain.attendance.service.SubmissionEvidenceStorage.UploadedEvidence;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
+import com.boaz.backend.global.security.authz.Permission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -36,24 +36,16 @@ public class AdvLeaderSubmissionService {
      * @param photos {@code photo} 파트. 없으면 null
      * @param pdfs   {@code pdf} 파트. 없으면 null
      */
-    public AdvLeaderSubmissionResponse submit(Long adminId, Long groupId, Long weekId,
+    public AdvLeaderSubmissionResponse submit(Admin admin, Set<Permission> permissions, Long groupId, Long weekId,
                                               AdvLeaderSubmissionRequest request, List<MultipartFile> photos,
                                               List<MultipartFile> pdfs) {
         validate(request);
         Optional<EvidenceFile> photo = EvidenceFilePolicy.single(photos, SubmissionEvidence.EvidenceType.PHOTO);
         Optional<EvidenceFile> pdf = EvidenceFilePolicy.single(pdfs, SubmissionEvidence.EvidenceType.PDF);
-        writer.precheck(adminId, groupId, weekId, request, photo.isPresent());
-
-        List<UploadedEvidence> uploaded = new ArrayList<>();
-        try {
-            for (EvidenceFile file : Stream.concat(photo.stream(), pdf.stream()).toList()) {
-                uploaded.add(evidenceStorage.uploadAdv(groupId, weekId, file));
-            }
-            return writer.save(adminId, groupId, weekId, request, uploaded);
-        } catch (RuntimeException e) {
-            evidenceStorage.deleteQuietly(uploaded);
-            throw e;
-        }
+        writer.precheck(admin, permissions, groupId, weekId, request, photo.isPresent());
+        return evidenceStorage.uploadAndSave("adv/" + groupId + "/" + weekId,
+                Stream.concat(photo.stream(), pdf.stream()).toList(),
+                uploaded -> writer.save(admin, permissions, groupId, weekId, request, uploaded));
     }
 
     /** 요청만으로 보는 400 {@code INVALID_INPUT_VALUE}: {@code version} 필드 누락, 같은 등록 중복, HOST가 고를 수 없는 상태. */

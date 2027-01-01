@@ -26,6 +26,7 @@ import com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonBaseWeekdayRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonPeriodRepository;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
+import com.boaz.backend.domain.attendance.repository.StudyRoundRepository;
 import com.boaz.backend.domain.attendance.repository.SubmissionItemRepository;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Activity;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Period;
@@ -99,6 +100,7 @@ public class SeasonCommandService {
     private final AttendanceSessionRepository sessionRepository;
     private final AttendanceSubmissionRepository submissionRepository;
     private final SubmissionItemRepository submissionItemRepository;
+    private final StudyRoundRepository studyRoundRepository;
     private final ActivityGroupRepository groupRepository;
     private final AdminGroupLeaderRepository groupLeaderRepository;
     private final GroupMembershipRepository membershipRepository;
@@ -297,7 +299,9 @@ public class SeasonCommandService {
         }
 
         if (periodsChanged) {
-            applyWeeks(season.getId(), stored, periods, weeks);
+            applyWeeks(season.getId(), stored, periods, weeks, starts.semesterStudy());
+        } else if (!starts.semesterStudy().equals(season.getSemesterStudyStartOn())) {
+            checkStudyDatesInRange(season.getId(), stored, periods, weeks, starts.semesterStudy());
         }
         if (weekdays != null) {
             applyWeekdays(season.getId(), weekdays);
@@ -356,12 +360,13 @@ public class SeasonCommandService {
     }
 
     /**
-     * 기간 날짜를 고치고 주차를 맞춘다. 없어지는 주차를 출석부나 제출이 가리키면 409 {@code SEASON_WEEK_IN_USE}, 승인 대기
-     * 제출의 진행일이 새 범위를 벗어나면 409 {@code SEASON_SCHEDULE_OUT_OF_RANGE}다. 출석부와 제출을 만드는 쪽은 반기를
+     * 기간 날짜를 고치고 주차를 맞춘다. 없어지는 주차를 출석부나 제출이 가리키면 409 {@code SEASON_WEEK_IN_USE}, 스터디
+     * 진행일이 새 범위를 벗어나면 409 {@code SEASON_SCHEDULE_OUT_OF_RANGE}다. 출석부와 제출을 만드는 쪽은 반기를
      * 먼저 공유 잠금하므로, 반기를 배타 잠금한 지금은 일반 읽기로 참조를 본다.
      * 남는 주차는 번호를 임시값으로 옮긴 뒤 새 번호를 매겨 {@code week_no} UNIQUE 충돌을 피한다.
      */
-    private void applyWeeks(Long seasonId, StoredSeasonSchedule stored, List<Period> periods, List<Week> weeks) {
+    private void applyWeeks(Long seasonId, StoredSeasonSchedule stored, List<Period> periods, List<Week> weeks,
+                            LocalDate semesterStudyStartOn) {
         Map<WeekKey, SeasonWeek> existing = new LinkedHashMap<>();
         for (Week week : stored.schedule().weeks()) {
             existing.put(WeekKey.of(week), stored.stored(week.weekNo()));
@@ -374,7 +379,7 @@ public class SeasonCommandService {
                 || submissionRepository.existsByWeekIdIn(removedIds))) {
             throw new CustomException(ErrorCode.SEASON_WEEK_IN_USE);
         }
-        checkPendingDatesInRange(seasonId, stored, periods, weeks);
+        checkStudyDatesInRange(seasonId, stored, periods, weeks, semesterStudyStartOn);
         if (!removed.isEmpty()) {
             try {
                 weekRepository.deleteAll(removed);
@@ -407,21 +412,23 @@ public class SeasonCommandService {
     }
 
     /**
-     * 승인 대기 제출 항목의 진행일은 새 주차와 그 그룹의 새 기간 안에 있어야 한다. 진행일은 일반 스터디 항목에만 있다.
-     * BASE 진행일은 보지 않는다(출결 담당 결정 2026-12-20). 스터디 확정 회차는 회차 테이블이 생기는 출결-06(#284)에서 더한다.
+     * 스터디 회차와 승인 대기 제출 항목의 진행일은 새 주차와 그 그룹의 새 운영 기간({@link StudyCalendar}) 안에 있어야 한다.
+     * BASE 진행일은 보지 않는다(출결 담당 결정 2026-12-20).
      */
-    private void checkPendingDatesInRange(Long seasonId, StoredSeasonSchedule stored, List<Period> periods,
-                                          List<Week> weeks) {
+    private void checkStudyDatesInRange(Long seasonId, StoredSeasonSchedule stored, List<Period> periods,
+                                        List<Week> weeks, LocalDate semesterStudyStartOn) {
         Map<SeasonPeriod.Type, Period> newPeriods = periods.stream()
                 .collect(Collectors.toMap(Period::type, Function.identity()));
-        for (SubmissionItemRepository.HeldDate held : submissionItemRepository.findHeldDates(seasonId,
-                AttendanceSubmission.Status.PENDING)) {
+        List<SubmissionItemRepository.HeldDate> heldDates = new ArrayList<>(studyRoundRepository.findHeldDates(seasonId));
+        heldDates.addAll(submissionItemRepository.findHeldDates(seasonId, AttendanceSubmission.Status.PENDING));
+        for (SubmissionItemRepository.HeldDate held : heldDates) {
             LocalDate date = held.getHeldOn();
             boolean inWeek = weeks.stream().anyMatch(w -> w.contains(date));
             SeasonPeriod groupPeriod = stored.periodById().get(held.getSeasonPeriodId());
             Period period = groupPeriod == null ? null : newPeriods.get(groupPeriod.getPeriodType());
             boolean inPeriod = period == null
-                    || !date.isBefore(period.startDate()) && !date.isAfter(period.endDate());
+                    || !date.isBefore(period.startDate()) && !date.isAfter(StudyCalendar.operationEnd(
+                            period.type(), period.endDate(), semesterStudyStartOn));
             if (!inWeek || !inPeriod) {
                 throw new CustomException(ErrorCode.SEASON_SCHEDULE_OUT_OF_RANGE);
             }

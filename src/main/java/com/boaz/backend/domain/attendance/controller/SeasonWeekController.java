@@ -30,8 +30,8 @@ public class SeasonWeekController {
 
     @Operation(summary = "주차 휴강 설정·해제 (ATT-09)",
             description = "공통 주차 하나를 휴강으로 표시하거나 해제한다. 이미 같은 상태면 바꾸지 않고 changed=false다. "
-                    + "휴강은 반기 전체 2주까지다. dry_run=true면 같은 검사를 하고 저장하지 않는다. 스터디 회차 "
-                    + "영향 건수는 해당 기능이 아직 없어 0이다.")
+                    + "휴강은 반기 전체 2주까지다. dry_run=true면 같은 검사를 하고 저장하지 않는다. "
+                    + "바꾸려는 주차부터 이미 진행한 멘멘 회차가 있으면 SEASON_WEEK_IN_USE다.")
     @PreAuthorize(SeasonController.SEASON_CONFIG_WRITE)
     @PatchMapping("/{weekId}/void")
     public ResponseEntity<ApiResponse<WeekVoidResponse>> changeVoid(

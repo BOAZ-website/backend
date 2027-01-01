@@ -1,8 +1,14 @@
 package com.boaz.backend.domain.attendance.service;
 
+import com.boaz.backend.domain.attendance.dto.request.PlannedSessionsUpdateRequest;
+import com.boaz.backend.domain.attendance.dto.response.PlannedSessionsResponse;
+import com.boaz.backend.domain.attendance.entity.StudyRound;
+import com.boaz.backend.domain.attendance.entity.AttendanceSession.StudyRow;
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.admin.entity.AdminGroupLeader;
+import com.boaz.backend.domain.admin.service.HostAccountCleaner;
 import com.boaz.backend.domain.attendance.AttendanceFixtures;
+import com.boaz.backend.domain.attendance.HostAccountFixtures;
 import com.boaz.backend.domain.attendance.dto.request.GroupCreateRequest;
 import com.boaz.backend.domain.attendance.dto.request.GroupUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.GroupDetailResponse;
@@ -57,7 +63,7 @@ import static org.mockito.Mockito.doThrow;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaConfig.class, GroupCommandService.class, GroupLeaderService.class, GroupAssembler.class,
         GroupWriteGuard.class, GroupMembershipService.class, GroupQueryService.class, SeasonWriteGuard.class,
-        MutableClock.Config.class})
+        HostAccountCleaner.class, MutableClock.Config.class})
 @ActiveProfiles("test")
 @DisplayName("그룹 생성·수정·삭제")
 class GroupCommandServiceTest extends TestcontainersBase {
@@ -69,12 +75,14 @@ class GroupCommandServiceTest extends TestcontainersBase {
     @MockitoSpyBean SeasonWriteGuard seasonWriteGuard;
 
     private AttendanceFixtures fx;
+    private HostAccountFixtures accounts;
     private ActivitySeason season;
     private AttendanceFixtures.Schedule schedule;
 
     @BeforeEach
     void setUp() {
         fx = new AttendanceFixtures(em);
+        accounts = new HostAccountFixtures(em);
         season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
         schedule = fx.schedule(season, LocalDate.of(2026, 7, 6), LocalDate.of(2026, 8, 30),
                 LocalDate.of(2026, 8, 31), LocalDate.of(2026, 12, 20));
@@ -337,8 +345,9 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-007 [예외] planned_sessions가 기간 하한(방학 7·학기 10) 미만이면 400, 하한이면 통과")
-        void plannedSessionsLowerBound() {
+        @DisplayName("TC-007 [예외] planned_sessions가 기간 하한(방학 7·학기 10) 미만이거나 상한 100을 넘으면 400, 하한과 상한이면 "
+                + "통과")
+        void plannedSessionsRange() {
             MemberEnrollment leader = enroll("박지훈", Track.ENGINEERING);
             MemberEnrollment member = enroll("이서연", Track.ENGINEERING);
             Long l = leader.getId();
@@ -352,6 +361,10 @@ class GroupCommandServiceTest extends TestcontainersBase {
                     "방학", 7, l, l, m)).plannedSessions()).isEqualTo(7);
             assertThat(service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, semester(), null,
                     "학기", 10, l, l, m)).plannedSessions()).isEqualTo(10);
+            assertError(() -> service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, vacation(),
+                    null, "상한", 101, l, l, m)), ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(service.create(season.getId(), request(GroupType.STUDY, StudyKind.GENERAL, vacation(), null,
+                    "상한", 100, l, l, m)).plannedSessions()).isEqualTo(100);
         }
 
         @Test
@@ -951,6 +964,25 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
+        @DisplayName("TC-019 [예외] 스터디 회차 출석부에 공식 출결이 있으면 삭제와 멘멘 부문 변경이 409 GROUP_IN_USE. 회차만 있고 기록이 "
+                + "없으면 삭제할 수 있다")
+        void studyInUse() {
+            ActivityGroup menmen = fx.menmen(schedule.period(SeasonPeriod.Type.VACATION), "멘멘 1조", Track.ANALYSIS);
+            fx.assignLeader(menmen, leader);
+            StudyRound round = fx.studyRound(menmen, 1, LocalDate.of(2026, 7, 9));
+            fx.studyRecord(menmen, round, StudyRow.CHINBA, leader, AttendanceRecord.Status.PRESENT);
+            ActivityGroup empty = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "SQL 스터디");
+            fx.assignLeader(empty, leader);
+            fx.studyRound(empty, 1, LocalDate.of(2026, 7, 9));
+
+            assertError(() -> service.delete(menmen.getId(), 0L), ErrorCode.GROUP_IN_USE);
+            assertError(() -> service.update(menmen.getId(),
+                    GroupCommandServiceTest.update(0L, Map.of("track", Track.ENGINEERING))), ErrorCode.GROUP_IN_USE);
+            service.delete(empty.getId(), 0L);
+            assertThat(reload(empty).getDeletedAt()).isNotNull();
+        }
+
+        @Test
         @DisplayName("TC-005 현재 그룹장을 해임하고 지정 이력 행은 남긴다")
         void revokesLeader() {
             ActivityGroup adv = advWithLeader("ADV 1팀");
@@ -968,14 +1000,37 @@ class GroupCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-006 그룹장 해임만 하고 그룹장 회원의 관리자 계정은 그대로 둔다(HOST 계정 정리는 #285)")
-        void keepsAdminAccount() {
+        @DisplayName("TC-016 그룹장 회원의 HOST 전용 계정은 다른 시작 전·진행 중 담당 그룹이 없으면 soft delete하고 refresh token을 "
+                + "지운다(#285)")
+        void removesIdleHostAccount() {
             ActivityGroup adv = advWithLeader("ADV 1팀");
+            accounts.refreshToken(leaderAdmin);
 
             service.delete(adv.getId(), 0L);
-            em.clear();
 
-            assertThat(em.find(Admin.class, leaderAdmin.getId()).getDeletedAt()).isNull();
+            assertThat(accounts.isDeleted(leaderAdmin.getId())).isTrue();
+            assertThat(accounts.refreshTokenCount(leaderAdmin.getId())).isZero();
+        }
+
+        @Test
+        @DisplayName("TC-017 그룹장 회원의 운영진 계정, 다른 시작 전·진행 중 담당 그룹이 있는 HOST 계정은 그대로 둔다(#285)")
+        void keepsOperatorAndBusyHostAccounts() {
+            Member a = fx.member("최유진", null, 27, Track.ENGINEERING, Member.Status.ACTIVE);
+            Admin operator = accounts.operator(a, Admin.TeamName.운영지원팀);
+            accounts.refreshToken(operator);
+            ActivityGroup adv1 = fx.advTeam(season, "ADV 1팀");
+            fx.assignLeader(adv1, fx.enroll(a, season, SeasonRole.ADV, null));
+            ActivityGroup adv2 = advWithLeader("ADV 2팀");
+            fx.assignLeader(fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "SQL 스터디"), leader);
+            accounts.refreshToken(leaderAdmin);
+
+            service.delete(adv1.getId(), 0L);
+            service.delete(adv2.getId(), 0L);
+
+            assertThat(accounts.isDeleted(operator.getId())).isFalse();
+            assertThat(accounts.isDeleted(leaderAdmin.getId())).isFalse();
+            assertThat(accounts.refreshTokenCount(operator.getId())).isOne();
+            assertThat(accounts.refreshTokenCount(leaderAdmin.getId())).isOne();
         }
 
         @Test
@@ -1029,6 +1084,90 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertError(() -> service.delete(confirmed.getId(), 0L), ErrorCode.GROUP_IN_USE);
             assertThat(reload(pending).getDeletedAt()).isNull();
             assertThat(reload(confirmed).getDeletedAt()).isNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-32 계획 회차 변경")
+    class ChangePlannedSessions {
+
+        private ActivityGroup study;
+
+        @BeforeEach
+        void createStudy() {
+            study = fx.generalStudy(schedule.period(SeasonPeriod.Type.VACATION), "SQL 스터디");
+        }
+
+        private PlannedSessionsUpdateRequest request(int plannedSessions, long version) {
+            PlannedSessionsUpdateRequest request = new PlannedSessionsUpdateRequest();
+            ReflectionTestUtils.setField(request, "plannedSessions", plannedSessions);
+            ReflectionTestUtils.setField(request, "version", version);
+            return request;
+        }
+
+        @Test
+        @DisplayName("TC-003 계획 회차를 바꾸면 저장하고 version이 1 오른다. 같은 값이어도 version이 오른다")
+        void changes() {
+            fx.studyRound(study, 3, null);
+
+            PlannedSessionsResponse result = service.changePlannedSessions(study.getId(), request(30, 0L));
+            assertThat(result).isEqualTo(new PlannedSessionsResponse(study.getId(), 30, SeasonPeriod.Type.VACATION, 7, 3,
+                    7, 1L));
+            assertThat(service.changePlannedSessions(study.getId(), request(30, 1L)).version()).isEqualTo(2L);
+            assertThat(reload(study).getPlannedSessions()).isEqualTo(30);
+        }
+
+        @Test
+        @DisplayName("TC-004 [예외] 회차 행이나 제출이 쓴 가장 큰 번호보다 작으면 409 PLANNED_SESSIONS_BELOW_ROUNDS, 같으면 된다. "
+                + "기간 하한 미만은 400이 먼저다")
+        void belowRounds() {
+            MemberEnrollment member = enroll("박지훈", Track.ENGINEERING);
+            fx.studyRound(study, 8, null);
+            fx.studySubmission(study, schedule.week(1), 9, LocalDate.of(2026, 7, 7),
+                    AttendanceSubmission.Status.PENDING, member);
+
+            assertError(() -> service.changePlannedSessions(study.getId(), request(8, 0L)),
+                    ErrorCode.PLANNED_SESSIONS_BELOW_ROUNDS);
+            assertError(() -> service.changePlannedSessions(study.getId(), request(6, 0L)), ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(service.changePlannedSessions(study.getId(), request(9, 0L)).minAllowed()).isEqualTo(9);
+        }
+
+        @Test
+        @DisplayName("TC-005 [예외] 기간 하한(방학 7·학기 10) 미만, 상한 100 초과, ADV 팀 → 400 INVALID_INPUT_VALUE")
+        void invalid() {
+            ActivityGroup semester = fx.generalStudy(schedule.period(SeasonPeriod.Type.SEMESTER), "통계 스터디");
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+
+            assertError(() -> service.changePlannedSessions(study.getId(), request(6, 0L)), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.changePlannedSessions(semester.getId(), request(9, 0L)),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.changePlannedSessions(adv.getId(), request(10, 0L)), ErrorCode.INVALID_INPUT_VALUE);
+            assertError(() -> service.changePlannedSessions(study.getId(), request(101, 0L)),
+                    ErrorCode.INVALID_INPUT_VALUE);
+            assertThat(service.changePlannedSessions(study.getId(), request(7, 0L)).plannedSessions()).isEqualTo(7);
+            assertThat(service.changePlannedSessions(study.getId(), request(100, 1L)).plannedSessions()).isEqualTo(100);
+        }
+
+        @Test
+        @DisplayName("TC-006 [예외] 없는 그룹 404, version 다름 409 OPTIMISTIC_LOCK_CONFLICT, 준비 반기 409 SEASON_NOT_ACTIVE, 종료 "
+                + "반기 409 SEASON_ARCHIVED")
+        void rejected() {
+            assertError(() -> service.changePlannedSessions(999_999L, request(8, 0L)), ErrorCode.GROUP_NOT_FOUND);
+            assertError(() -> service.changePlannedSessions(study.getId(), request(8, 1L)),
+                    ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+            setSeasonStatus(ActivitySeason.Status.DRAFT);
+            assertThatThrownBy(() -> service.changePlannedSessions(study.getId(), request(8, 0L)))
+                    .hasMessage("진행 중인 반기에서만 바꿀 수 있습니다.")
+                    .extracting("errorCode").isEqualTo(ErrorCode.SEASON_NOT_ACTIVE);
+            setSeasonStatus(ActivitySeason.Status.ARCHIVED);
+            assertError(() -> service.changePlannedSessions(study.getId(), request(8, 0L)), ErrorCode.SEASON_ARCHIVED);
+        }
+
+        private void setSeasonStatus(ActivitySeason.Status status) {
+            em.flush();
+            em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.status = :status WHERE s.id = :id")
+                    .setParameter("status", status).setParameter("id", season.getId()).executeUpdate();
+            em.clear();
         }
     }
 }

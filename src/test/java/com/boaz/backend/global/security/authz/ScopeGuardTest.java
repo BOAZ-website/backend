@@ -1,6 +1,12 @@
 package com.boaz.backend.global.security.authz;
 
 import com.boaz.backend.domain.admin.entity.Admin;
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository;
+import com.boaz.backend.domain.admin.repository.AdminGroupLeaderRepository.CurrentGroupLeader;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup;
+import com.boaz.backend.domain.attendance.entity.ActivityGroup.GroupType;
+import com.boaz.backend.domain.attendance.entity.ActivitySeason;
+import com.boaz.backend.domain.attendance.service.SeasonSchedule;
 import com.boaz.backend.domain.member.entity.Member.Status;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
@@ -9,12 +15,23 @@ import com.boaz.backend.support.AuthFixtures;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDateTime;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import static com.boaz.backend.global.security.authz.Permission.*;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * 3층 범위 판정. 2층을 이미 통과한 주체가 <b>대상</b>을 봐야만 갈리는 지점만 본다.
@@ -27,7 +44,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class ScopeGuardTest {
 
-    private final ScopeGuard scopeGuard = new ScopeGuard();
+    private final AdminGroupLeaderRepository leaderRepository = mock(AdminGroupLeaderRepository.class);
+    private final ScopeGuard scopeGuard = new ScopeGuard(leaderRepository);
 
     private static final long SELF = 1L;
     private static final long OTHER = 2L;
@@ -414,6 +432,262 @@ class ScopeGuardTest {
                     .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
             assertThatCode(() -> scopeGuard.checkMemberWrite(permissions, Set.of(Status.COMPLETED)))
                     .doesNotThrowAnyException();
+        }
+    }
+
+    @Nested
+    @DisplayName("축 ② 담당 그룹 — checkGroupEntry. 주체×동작 격자는 GroupEntryScopeGridTest(실제 DB)가 본다")
+    class CheckGroupEntry {
+
+        private static final long MEMBER = 70L;
+        private static final long GROUP = 20L;
+        private static final long SEASON = 1L;
+
+        private final SeasonSchedule schedule = mock(SeasonSchedule.class);
+
+        private Admin leaderAccount(Long memberId) {
+            Admin admin = Admin.builder().username("host").password("ENC").role(Admin.Role.HOST).name("박지훈")
+                    .track(Track.ENGINEERING).term(27).teamName(Admin.TeamName.그룹리더).memberId(memberId).build();
+            ReflectionTestUtils.setField(admin, "id", 901L);
+            return admin;
+        }
+
+        private ActivitySeason season(ActivitySeason.Status status, Integer entryFrom) {
+            ActivitySeason season = ActivitySeason.builder().name("2026-2").status(status)
+                    .advLeaderEntryFromWeekNo(entryFrom).build();
+            ReflectionTestUtils.setField(season, "id", SEASON);
+            return season;
+        }
+
+        private ActivityGroup group(GroupType type) {
+            ActivityGroup group = ActivityGroup.builder().activitySeasonId(SEASON).groupType(type).name("그룹").build();
+            ReflectionTestUtils.setField(group, "id", GROUP);
+            return group;
+        }
+
+        private void givenLeader(Long memberId) {
+            CurrentGroupLeader leader = mock(CurrentGroupLeader.class);
+            when(leader.getMemberId()).thenReturn(memberId);
+            when(leaderRepository.findCurrentLeader(GROUP)).thenReturn(Optional.of(leader));
+        }
+
+        private static Set<Permission> own(GroupType type) {
+            return type == GroupType.ADV_TEAM
+                    ? EnumSet.of(ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ, ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE)
+                    : EnumSet.of(ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ, ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE);
+        }
+
+        @Test
+        @DisplayName("TC-040 담당 그룹 permission이 없으면 그룹장 조회 없이 403. 모든 그룹 permission만으로는 통과하지 않는다"
+                + "(리더 경로는 HOST 전용, ATT-67~71)")
+        void permissionFirst() {
+            Set<Permission> allGroups = EnumSet.of(ATTENDANCE_STUDY_ENTRY_READ, ATTENDANCE_STUDY_ENTRY_WRITE,
+                    ATTENDANCE_STUDY_READ, ATTENDANCE_STUDY_WRITE);
+
+            for (AccessAction action : AccessAction.values()) {
+                assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), allGroups,
+                        group(GroupType.STUDY), season(ActivitySeason.Status.ACTIVE, 4), action, null, null))
+                        .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            }
+            verify(leaderRepository, never()).findCurrentLeader(anyLong());
+        }
+
+        @Test
+        @DisplayName("TC-041 그룹 종류와 동작에 맞는 담당 그룹 permission 하나만 본다. 조회 permission으로 쓰기, ADV permission으로 "
+                + "스터디는 403")
+        void permissionByTypeAndAction() {
+            givenLeader(MEMBER);
+            ActivitySeason active = season(ActivitySeason.Status.ACTIVE, 4);
+
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER),
+                    EnumSet.of(ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ), group(GroupType.STUDY), active,
+                    AccessAction.WRITE, null, null))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.ADV_TEAM),
+                    group(GroupType.STUDY), active, AccessAction.READ, null, null))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            assertThatCode(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER),
+                    EnumSet.of(ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE), group(GroupType.STUDY), active,
+                    AccessAction.WRITE, null, null)).doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("TC-042 회원 연결이 없는 계정, 다른 회원이 그룹장인 그룹, 그룹장 행이 없는 그룹은 403")
+        void notCurrentLeader() {
+            ActivitySeason active = season(ActivitySeason.Status.ACTIVE, 4);
+            ActivityGroup study = group(GroupType.STUDY);
+
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(null), own(GroupType.STUDY), study,
+                    active, AccessAction.READ, null, null))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            givenLeader(71L);
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.STUDY), study,
+                    active, AccessAction.READ, null, null))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            when(leaderRepository.findCurrentLeader(GROUP)).thenReturn(Optional.empty());
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.STUDY), study,
+                    active, AccessAction.READ, null, null))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-043 반기가 ACTIVE가 아니거나(DRAFT·ARCHIVED) 그룹이 삭제됐으면 그룹장이어도 403")
+        void notActive() {
+            givenLeader(MEMBER);
+            ActivityGroup deleted = group(GroupType.STUDY);
+            deleted.markDeleted(LocalDateTime.now());
+
+            for (ActivitySeason.Status status : List.of(ActivitySeason.Status.DRAFT, ActivitySeason.Status.ARCHIVED)) {
+                assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.STUDY),
+                        group(GroupType.STUDY), season(status, 4), AccessAction.READ, null, null))
+                        .as(status.name()).hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+            }
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.STUDY), deleted,
+                    season(ActivitySeason.Status.ACTIVE, 4), AccessAction.READ, null, null))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+
+        @Test
+        @DisplayName("TC-044 ADV 쓰기는 리더 입력이 열린 주차만 통과하고 아니면 409 LEADER_ENTRY_NOT_OPEN. 조회와 스터디 쓰기는 "
+                + "주차를 보지 않는다")
+        void advLeaderEntry() {
+            givenLeader(MEMBER);
+            ActivitySeason active = season(ActivitySeason.Status.ACTIVE, 4);
+            when(schedule.isAdvLeaderEntryOpen(8, 4)).thenReturn(true);
+            when(schedule.isAdvLeaderEntryOpen(7, 4)).thenReturn(false);
+
+            assertThatCode(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.ADV_TEAM),
+                    group(GroupType.ADV_TEAM), active, AccessAction.WRITE, schedule, 8)).doesNotThrowAnyException();
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.ADV_TEAM),
+                    group(GroupType.ADV_TEAM), active, AccessAction.WRITE, schedule, 7))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.LEADER_ENTRY_NOT_OPEN);
+            assertThatCode(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.ADV_TEAM),
+                    group(GroupType.ADV_TEAM), active, AccessAction.READ, null, null)).doesNotThrowAnyException();
+            assertThatCode(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.STUDY),
+                    group(GroupType.STUDY), active, AccessAction.WRITE, null, null)).doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("TC-045 시작 주차 번호가 없는 반기는 SeasonSchedule 판정대로 ADV 쓰기를 막는다(409 LEADER_ENTRY_NOT_OPEN)")
+        void advLeaderEntryNull() {
+            givenLeader(MEMBER);
+            when(schedule.isAdvLeaderEntryOpen(8, null)).thenReturn(false);
+
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.ADV_TEAM),
+                    group(GroupType.ADV_TEAM), season(ActivitySeason.Status.ACTIVE, null), AccessAction.WRITE,
+                    schedule, 8))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.LEADER_ENTRY_NOT_OPEN);
+        }
+
+        @Test
+        @DisplayName("TC-046 [예외] 그룹과 다른 반기를 넘기거나, ADV 쓰기에 주차 계산을 넘기지 않으면 호출 오류다")
+        void misuse() {
+            givenLeader(MEMBER);
+            ActivitySeason other = season(ActivitySeason.Status.ACTIVE, 4);
+            ReflectionTestUtils.setField(other, "id", 2L);
+
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.STUDY),
+                    group(GroupType.STUDY), other, AccessAction.READ, null, null))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> scopeGuard.checkGroupEntry(leaderAccount(MEMBER), own(GroupType.ADV_TEAM),
+                    group(GroupType.ADV_TEAM), season(ActivitySeason.Status.ACTIVE, 4), AccessAction.WRITE, null, 8))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("축 ② 담당 그룹 — checkGroupLeader(주차를 읽기 전 판정)")
+    class CheckGroupLeader {
+
+        private ActivitySeason activeSeason() {
+            ActivitySeason season = ActivitySeason.builder().name("2026-2").status(ActivitySeason.Status.ACTIVE)
+                    .advLeaderEntryFromWeekNo(4).build();
+            ReflectionTestUtils.setField(season, "id", 1L);
+            return season;
+        }
+
+        private ActivityGroup advTeam() {
+            ActivityGroup group = ActivityGroup.builder().activitySeasonId(1L).groupType(GroupType.ADV_TEAM)
+                    .name("ADV 1팀").build();
+            ReflectionTestUtils.setField(group, "id", 20L);
+            return group;
+        }
+
+        private Admin leader() {
+            Admin admin = Admin.builder().username("host").password("ENC").role(Admin.Role.HOST).name("박지훈")
+                    .track(Track.ENGINEERING).term(27).teamName(Admin.TeamName.그룹리더).memberId(70L).build();
+            ReflectionTestUtils.setField(admin, "id", 901L);
+            return admin;
+        }
+
+        @Test
+        @DisplayName("TC-048 동작에 맞는 담당 그룹 permission·현재 그룹장·반기 ACTIVE만 보고 리더 입력 시작 주차는 보지 않는다. "
+                + "쓰기는 쓰기 permission만 있으면 통과하고 조회 permission만으로는 403")
+        void leaderOnly() {
+            CurrentGroupLeader current = mock(CurrentGroupLeader.class);
+            when(current.getMemberId()).thenReturn(70L);
+            when(leaderRepository.findCurrentLeader(20L)).thenReturn(Optional.of(current));
+
+            assertThatCode(() -> scopeGuard.checkGroupLeader(leader(),
+                    EnumSet.of(ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE), advTeam(), activeSeason(), AccessAction.WRITE))
+                    .doesNotThrowAnyException();
+            assertThatThrownBy(() -> scopeGuard.checkGroupLeader(leader(),
+                    EnumSet.of(ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ), advTeam(), activeSeason(), AccessAction.WRITE))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    @Nested
+    @DisplayName("축 ② 제출 그룹 종류 — checkSubmissionReview 격자")
+    class CheckSubmissionReview {
+
+        private static Set<Permission> without(Set<Permission> base, Permission... removed) {
+            Set<Permission> result = EnumSet.copyOf(base);
+            List.of(removed).forEach(result::remove);
+            return result;
+        }
+
+        private static final Set<Permission> OPS =
+                DefaultPermissions.of(Admin.Role.TEAM, Admin.TeamName.운영지원팀);
+
+        private record Subject(String label, Set<Permission> permissions) {
+        }
+
+        /** 열 순서: ADV 조회, ADV 승인, 스터디 조회, 스터디 승인. O = 통과, X = 403. */
+        private static final List<Object[]> GRID = List.of(
+                new Object[]{new Subject("운영지원팀", OPS), "O O O O"},
+                new Object[]{new Subject("ADV 쓰기 회수 운영지원팀", without(OPS, ATTENDANCE_ADV_WRITE)), "O X O O"},
+                new Object[]{new Subject("스터디 쓰기 회수 운영지원팀", without(OPS, ATTENDANCE_STUDY_WRITE)), "O O O X"},
+                new Object[]{new Subject("HOST(담당 그룹 권한 포함)", EnumSet.of(ADMIN_ACCOUNT_SELF_WRITE,
+                        ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ, ATTENDANCE_ADV_ENTRY_OWN_GROUP_WRITE,
+                        ATTENDANCE_STUDY_ENTRY_OWN_GROUP_READ, ATTENDANCE_STUDY_ENTRY_OWN_GROUP_WRITE)), "X X X X"}
+        );
+
+        @Test
+        @DisplayName("TC-047 제출이 속한 그룹 종류의 READ·WRITE 권한만 본다. 한쪽 쓰기를 회수한 계정은 그 종류 승인만 403, "
+                + "HOST는 담당 그룹 권한이 있어도 모두 403")
+        void grid() {
+            assertThat(OPS).contains(ATTENDANCE_ADV_READ, ATTENDANCE_ADV_WRITE, ATTENDANCE_STUDY_READ,
+                    ATTENDANCE_STUDY_WRITE);
+            List<GroupType> types = List.of(GroupType.ADV_TEAM, GroupType.ADV_TEAM, GroupType.STUDY, GroupType.STUDY);
+            List<AccessAction> actions = List.of(AccessAction.READ, AccessAction.WRITE, AccessAction.READ,
+                    AccessAction.WRITE);
+            for (Object[] row : GRID) {
+                Subject subject = (Subject) row[0];
+                String[] cells = ((String) row[1]).split(" ");
+                for (int col = 0; col < cells.length; col++) {
+                    GroupType type = types.get(col);
+                    AccessAction action = actions.get(col);
+                    String label = subject.label() + " " + type + " " + action;
+                    if (cells[col].equals("O")) {
+                        assertThatCode(() -> scopeGuard.checkSubmissionReview(subject.permissions(), type, action))
+                                .as(label).doesNotThrowAnyException();
+                    } else {
+                        assertThatThrownBy(() -> scopeGuard.checkSubmissionReview(subject.permissions(), type, action))
+                                .as(label).hasFieldOrPropertyWithValue("errorCode", ErrorCode.ACCESS_DENIED);
+                    }
+                }
+            }
         }
     }
 }

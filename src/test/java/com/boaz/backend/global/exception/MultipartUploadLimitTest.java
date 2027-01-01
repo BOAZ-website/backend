@@ -6,6 +6,8 @@ import com.boaz.backend.domain.attendance.controller.LeaderAttendanceController;
 import com.boaz.backend.domain.attendance.service.AdvLeaderSubmissionService;
 import com.boaz.backend.domain.attendance.service.AdvLeaderWeekQueryService;
 import com.boaz.backend.domain.attendance.service.LeaderGroupQueryService;
+import com.boaz.backend.domain.attendance.service.StudyLeaderRoundQueryService;
+import com.boaz.backend.domain.attendance.service.StudyLeaderSubmissionService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -81,6 +83,8 @@ class MultipartUploadLimitTest {
     @MockitoBean LeaderGroupQueryService leaderGroupQueryService;
     @MockitoBean AdvLeaderWeekQueryService advLeaderWeekQueryService;
     @MockitoBean AdvLeaderSubmissionService advLeaderSubmissionService;
+    @MockitoBean StudyLeaderRoundQueryService studyLeaderRoundQueryService;
+    @MockitoBean StudyLeaderSubmissionService studyLeaderSubmissionService;
     @MockitoBean ArchiveAdminService archiveAdminService;
 
     @RestController

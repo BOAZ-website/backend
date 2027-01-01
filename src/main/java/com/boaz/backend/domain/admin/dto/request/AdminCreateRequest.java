@@ -16,14 +16,18 @@ import lombok.Getter;
 @Getter
 public class AdminCreateRequest extends BaseRequest {
 
-    static final String PASSWORD_REGEXP = "^(?=.*[A-Za-z])(?=.*\\d)(?=.*[!@#$%^&*]).{8,}$";
+    /** 로그인 ID 형식. HOST 계정 발급(ATT-81)도 같다. */
+    public static final String USERNAME_REGEXP = "^[a-z0-9_]{4,20}$";
+
+    /** 초기 비밀번호 형식. HOST 계정 발급(ATT-81)도 같다. */
+    public static final String PASSWORD_REGEXP = "^(?=.*[A-Za-z])(?=.*\\d)(?=.*[!@#$%^&*]).{8,}$";
 
     @NotNull(message = "member_id는 필수입니다.")
     @JsonDeserialize(using = AdminRequestValueDeserializer.class)
     @Schema(description = "계정 소유 회원 ID. 삭제되지 않은 ACTIVE 회원", example = "100")
     private Long memberId;
 
-    @Pattern(regexp = "^[a-z0-9_]{4,20}$", message = "username은 4~20자의 영문 소문자, 숫자, _만 쓸 수 있습니다.")
+    @Pattern(regexp = USERNAME_REGEXP, message = "username은 4~20자의 영문 소문자, 숫자, _만 쓸 수 있습니다.")
     @Schema(description = "로그인 ID. 계정이 없는 회원이면 필수, HOST 계정이 있는 회원이면 보내지 않음", example = "boaz_operator")
     private String username;
 

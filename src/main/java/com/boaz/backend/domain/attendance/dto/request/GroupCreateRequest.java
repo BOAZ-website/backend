@@ -45,7 +45,7 @@ public class GroupCreateRequest extends BaseRequest {
     private String name;
 
     @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
-    @Schema(description = "STUDY면 필수. 방학 7 이상, 학기 10 이상, 상한 없음. ADV 팀은 보내지 않음", nullable = true,
+    @Schema(description = "STUDY면 필수. 방학 7 이상, 학기 10 이상, 100 이하. ADV 팀은 보내지 않음", nullable = true,
             example = "12")
     private Integer plannedSessions;
 
