@@ -183,7 +183,7 @@ public class AttendanceFixtures {
     /** 병행 포기 정보 입력(ATT-21). version도 1 오른다. */
     public void quitParallel(MemberEnrollment enrollment, LocalDate quitOn, MemberEnrollment.ParallelQuitType type) {
         MemberEnrollment managed = em.find(MemberEnrollment.class, enrollment.getId());
-        managed.changeActivity(managed.getBaseSessionPresented(), managed.getLeaveOn(), quitOn, type,
+        managed.changeActivity(managed.getBaseSessionPresented(), managed.getIsOnLeave(), quitOn, type,
                 "취업으로 세션 참여가 어려움");
         em.flush();
         em.clear();

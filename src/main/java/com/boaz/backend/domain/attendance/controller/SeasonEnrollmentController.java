@@ -83,7 +83,7 @@ public class SeasonEnrollmentController {
     }
 
     @Operation(summary = "반기 등록 수정 (ATT-21)",
-            description = "생략한 필드는 유지한다. leave_on·parallel_track·parallel_quit_on·parallel_quit_type·"
+            description = "생략한 필드는 유지한다. parallel_track·parallel_quit_on·parallel_quit_type·"
                     + "parallel_quit_reason·note에 null을 보내면 지운다. 병행 포기 세 값은 모두 있거나 모두 null이어야 한다. "
                     + "출결 기록이나 제출 "
                     + "항목이 있으면 season_role을, 병행 부문의 출결 기록이나 제출 항목이 있거나 ADV 두 팀에 "

@@ -63,8 +63,9 @@ public class MemberEnrollment {
     @Column(nullable = false)
     private Boolean baseSessionPresented;
 
-    /** 휴동 시작일. 휴동하지 않으면 null이다. COMPLETED 등록에는 넣지 않는다. */
-    private LocalDate leaveOn;
+    /** 휴동 여부. COMPLETED 등록은 true가 되지 않는다. */
+    @Column(nullable = false)
+    private Boolean isOnLeave;
 
     /** 본 부문 외에 같이 듣는 부문. {@link Track#ALL}과 본 부문은 서비스에서 막는다. */
     @Enumerated(EnumType.STRING)
@@ -98,6 +99,7 @@ public class MemberEnrollment {
         this.seasonRole = seasonRole;
         this.menmenJoined = menmenJoined;
         this.baseSessionPresented = false;
+        this.isOnLeave = false;
         this.parallelTrack = parallelTrack;
         this.note = note;
     }
@@ -106,7 +108,7 @@ public class MemberEnrollment {
     public void rejoin(SeasonRole seasonRole, Boolean menmenJoined, Track parallelTrack, String note) {
         this.deletedAt = null;
         change(seasonRole, menmenJoined, parallelTrack, note);
-        changeActivity(false, null, null, null, null);
+        changeActivity(false, false, null, null, null);
     }
 
     /** 구분·참여 속성을 고친다(ATT-21). 값 검사는 서비스가 한다. */
@@ -118,10 +120,10 @@ public class MemberEnrollment {
     }
 
     /** 발표·휴동·병행 포기 정보를 고친다(ATT-21). 값 검사는 서비스가 한다. */
-    public void changeActivity(Boolean baseSessionPresented, LocalDate leaveOn, LocalDate parallelQuitOn,
+    public void changeActivity(Boolean baseSessionPresented, Boolean isOnLeave, LocalDate parallelQuitOn,
                                ParallelQuitType parallelQuitType, String parallelQuitReason) {
         this.baseSessionPresented = baseSessionPresented;
-        this.leaveOn = leaveOn;
+        this.isOnLeave = isOnLeave;
         this.parallelQuitOn = parallelQuitOn;
         this.parallelQuitType = parallelQuitType;
         this.parallelQuitReason = parallelQuitReason;

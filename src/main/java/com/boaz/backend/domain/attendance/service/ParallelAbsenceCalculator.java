@@ -39,7 +39,8 @@ import java.util.stream.Stream;
  *     <li>연속은 출석 대상 주차만 이어서 본다. 대상 주차는 활동 1주차부터 휴강이 아니면서 마감됐거나 공식 기록이 있는
  *     주차다. ADV는 공식 기록이 있는 휴강 주차도 넣는다. 마감됐지만 기록이 없는 주차(BASE 미기록, ADV 직접 입력 구간의
  *     미기록, 승인 대기 제출)는 대상이지만 결석이 아니라서 연속을 끊는다.</li>
- *     <li>휴동 시작일이나 병행 포기일부터(당일 포함) 세지 않는다. BASE는 진행일로 본다. ADV 기록에는 날짜가 없어 그 날짜가 든
+ *     <li>휴동한 등록은 결석을 세지 않는다.</li>
+ *     <li>병행 포기일부터(당일 포함) 세지 않는다. BASE는 진행일로 본다. ADV 기록에는 날짜가 없어 그 날짜가 든
  *     주차부터 뺀다.</li>
  *     <li>ADV는 지금 소속한 병행 부문 팀만 본다. 병행을 포기한 회원은 소속을 해제한 병행 부문 팀도 보되, 언제까지 팀원이었는지
  *     남지 않으므로 공식 기록이 있는 주차만 센다.</li>
@@ -96,6 +97,9 @@ class ParallelAbsenceCalculator {
         LocalDate today = LocalDate.now(clock);
 
         return enrollments.stream().collect(Collectors.toMap(MemberEnrollment::getId, enrollment -> {
+            if (enrollment.getIsOnLeave()) {
+                return new ParallelAbsence(0, 0);
+            }
             List<ParallelRecord> own = records.getOrDefault(enrollment.getId(), List.of());
             return count(enrollment.getSeasonRole() == SeasonRole.BASE
                     ? baseWeeks(stored, enrollment, own, today)
@@ -128,8 +132,8 @@ class ParallelAbsenceCalculator {
                 .collect(Collectors.toMap(ParallelRecord::getWeekId, Function.identity()));
         return weeksFrom(stored, Activity.BASE).filter(week -> !week.isVoid()).map(week -> {
             ParallelRecord record = byWeek.get(stored.stored(week.weekNo()).getId());
-            // 기록이 없는 주차는 결석이 아니라서, 휴동·포기일이 든 주차를 넣고 빼는 것이 결과를 바꾸지 않는다.
-            if (record != null && isStopped(enrollment, record.getHeldOn())) {
+            // 기록이 없는 주차는 결석이 아니라서, 포기일이 든 주차를 넣고 빼는 것이 결과를 바꾸지 않는다.
+            if (record != null && isQuit(enrollment, record.getHeldOn())) {
                 return WeekResult.NOT_TARGET;
             }
             return resultOf(record == null ? null : record.getStatus(), today.isAfter(week.endDate()));
@@ -146,7 +150,7 @@ class ParallelAbsenceCalculator {
             records.forEach(r -> teams.add(r.getGroupId()));
         }
         List<WeekResult> results = new ArrayList<>();
-        weeksFrom(stored, Activity.ADV).filter(week -> !isStopped(enrollment, week.endDate())).forEach(week -> {
+        weeksFrom(stored, Activity.ADV).filter(week -> !isQuit(enrollment, week.endDate())).forEach(week -> {
             Long weekId = stored.stored(week.weekNo()).getId();
             AdvWeekState state = AdvWeekState.of(stored.season(), stored.schedule(), week, today);
             for (Long team : teams) {
@@ -170,10 +174,9 @@ class ParallelAbsenceCalculator {
                 ? WeekResult.ABSENT : WeekResult.NOT_ABSENT;
     }
 
-    /** {@code date}가 휴동 시작일이나 병행 포기일 이후(당일 포함)인지. */
-    private static boolean isStopped(MemberEnrollment enrollment, LocalDate date) {
-        return Stream.of(enrollment.getLeaveOn(), enrollment.getParallelQuitOn())
-                .anyMatch(stopOn -> stopOn != null && !date.isBefore(stopOn));
+    /** {@code date}가 병행 포기일 이후(당일 포함)인지. */
+    private static boolean isQuit(MemberEnrollment enrollment, LocalDate date) {
+        return enrollment.getParallelQuitOn() != null && !date.isBefore(enrollment.getParallelQuitOn());
     }
 
     private static Stream<Week> weeksFrom(StoredSeasonSchedule stored, Activity activity) {

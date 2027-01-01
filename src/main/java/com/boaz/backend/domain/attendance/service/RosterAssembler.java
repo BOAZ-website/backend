@@ -83,7 +83,7 @@ class RosterAssembler {
         return new RosterResponse.Enrollment(enrollment.getId(), member.getId(), member.getName(),
                 member.getNameSuffix(), member.getTerm(), member.getTrack(), member.getStatus(),
                 enrollment.getSeasonRole(), enrollment.getMenmenJoined(),
-                enrollment.getBaseSessionPresented(), enrollment.getLeaveOn(), enrollment.getParallelTrack(),
+                enrollment.getBaseSessionPresented(), enrollment.getIsOnLeave(), enrollment.getParallelTrack(),
                 enrollment.getParallelQuitOn(), enrollment.getParallelQuitType(), enrollment.getParallelQuitReason(),
                 isParallelCompleted(enrollment.getParallelTrack(), member, termEnrollments), enrollment.getNote(),
                 groups, enrollment.isCancelled(), enrollment.getVersion());

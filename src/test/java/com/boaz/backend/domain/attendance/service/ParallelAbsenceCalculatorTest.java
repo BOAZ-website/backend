@@ -94,8 +94,8 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
                 List.of(em.find(MemberEnrollment.class, enrollment.getId()))).get(enrollment.getId());
     }
 
-    private void leave(MemberEnrollment enrollment, LocalDate leaveOn) {
-        em.find(MemberEnrollment.class, enrollment.getId()).changeActivity(false, leaveOn, null, null, null);
+    private void leave(MemberEnrollment enrollment, boolean onLeave) {
+        em.find(MemberEnrollment.class, enrollment.getId()).changeActivity(false, onLeave, null, null, null);
     }
 
     private void leaderEntryFrom(int advWeekNo) {
@@ -196,21 +196,22 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-008 휴동 시작일부터(당일 포함) 세지 않는다. BASE는 진행일로, ADV는 휴동 시작일이 든 주차부터 뺀다")
+    @DisplayName("TC-008 휴동하면 이미 기록한 결석과 마감 뒤 미제출을 모두 세지 않고, 휴동을 풀면 다시 센다")
     void leave() {
+        leaderEntryFrom(5);
         baseRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
         advRecords(analysis, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
 
-        // 3주차는 2026-07-20(월)~26(일), BASE 진행일은 22(수)다.
-        leave(base, LocalDate.of(2026, 7, 23));
-        leave(adv, LocalDate.of(2026, 7, 26));
-        assertThat(absenceOf(base)).isEqualTo(new ParallelAbsence(3, 3));
-        assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(2, 2));
+        leave(base, true);
+        leave(adv, true);
+        assertThat(absenceOf(base)).isEqualTo(new ParallelAbsence(0, 0));
+        assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(0, 0));
 
-        leave(base, LocalDate.of(2026, 7, 22));
-        leave(adv, LocalDate.of(2026, 7, 27));
-        assertThat(absenceOf(base)).isEqualTo(new ParallelAbsence(2, 2));
-        assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(3, 3));
+        leave(base, false);
+        leave(adv, false);
+        assertThat(absenceOf(base)).isEqualTo(new ParallelAbsence(4, 4));
+        // ADV는 마감된 10·11주차의 미제출까지 센다.
+        assertThat(absenceOf(adv).totalCount()).isGreaterThan(4);
     }
 
     @Test

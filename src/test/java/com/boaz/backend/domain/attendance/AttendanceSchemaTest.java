@@ -329,10 +329,10 @@ class AttendanceSchemaTest extends TestcontainersBase {
 
     @Test
     @DisplayName("TC-019 [예외] 병행 포기 종류에 GIVE_UP·FORCE_MAJEURE 밖의 값(SQL) → ck_member_enrollment_parallel_quit_type 위반. "
-            + "발표 여부의 DB 기본값은 FALSE다")
+            + "발표 여부와 휴동 여부의 DB 기본값은 FALSE다")
     void parallelQuitTypeCheck() {
         MemberEnrollment enrollment = fx.enroll(chulsu, season);
-        assertThat(nativeValue("SELECT base_session_presented + 0 FROM member_enrollment WHERE id = "
+        assertThat(nativeValue("SELECT base_session_presented + is_on_leave FROM member_enrollment WHERE id = "
                 + enrollment.getId())).hasToString("0");
 
         assertThatThrownBy(() -> insertBySql("UPDATE member_enrollment SET parallel_quit_type = 'LEAVE' WHERE id = "
