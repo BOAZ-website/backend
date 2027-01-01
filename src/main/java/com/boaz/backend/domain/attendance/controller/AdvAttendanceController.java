@@ -41,7 +41,7 @@ public class AdvAttendanceController {
             description = "week_id를 보내면 그 주차의 팀별 출석부(season_id는 보지 않음), 생략하면 season_id 반기의 전체 주차 "
                     + "대시보드를 준다. 두 응답의 모양이 다르다. 둘 다 없으면 400 INVALID_INPUT_VALUE. 리더 입력 구간이 마감됐는데 "
                     + "기록과 승인 대기 제출이 모두 없는 칸은 저장하지 않고 effective_status=UNEXCUSED_ABSENCE로 계산한다(휴강 "
-                    + "주차 제외). 조회만으로 출석부나 기록을 만들지 않는다.")
+                    + "주차와 휴동, 병행 포기, 배정 전 팀원 제외). 조회만으로 출석부나 기록을 만들지 않는다.")
     @PreAuthorize(ADV_READ)
     @GetMapping("/sheet")
     public ResponseEntity<ApiResponse<AdvSheetResponse>> getSheet(
@@ -55,7 +55,7 @@ public class AdvAttendanceController {
 
     @Operation(summary = "ADV 출결 입력 (ATT-42)",
             description = "한 팀·주차의 바꾼 칸만 보낸다. 셀 형식과 칸 결과(results)는 BASE 출결 입력(ATT-38)과 같고 REMOTE도 받는다. "
-                    + "팀원이 아닌 등록의 칸은 INVALID다. 미래 주차와 휴강 주차도 입력할 수 있다. 요청 전체 오류: cells 없음·같은 등록 "
+                    + "팀원이 아니거나 휴동한 등록의 칸은 INVALID다. 미래 주차와 휴강 주차도 입력할 수 있다. 요청 전체 오류: cells 없음·같은 등록 "
                     + "중복·ADV 팀이 아닌 그룹·주차와 팀의 반기가 다름 400 INVALID_INPUT_VALUE, 404 WEEK_NOT_FOUND·GROUP_NOT_FOUND, "
                     + "409 SEASON_ARCHIVED·SEASON_NOT_ACTIVE, 같은 팀·주차에 승인 대기 제출이 있으면 409 SUBMISSION_PENDING, 교착·잠금 "
                     + "대기 시간 초과 409 CONCURRENT_REQUEST_CONFLICT. 출석부가 없으면 만든다.")
