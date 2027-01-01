@@ -121,7 +121,7 @@ management:
 cookie:
   same-site: Strict
   secure: true
-  domain: bigdataboaz.com
+  legacy-domain: bigdataboaz.com
 
 oauth2:
   redirect-uri: https://www.bigdataboaz.com/auth/callback
