@@ -410,4 +410,20 @@ class SubmissionApprovalServiceTest extends TestcontainersBase {
         assertThat(records.get(seoyeon.getId()).getSource()).isEqualTo(AttendanceRecord.Source.SUBMISSION);
         assertThat(records.get(seoyeon.getId()).getStatus()).isEqualTo(Status.LATE);
     }
+
+    @Test
+    @DisplayName("TC-012 제출한 뒤 휴동한 회원의 항목도 제출한 대로 승인한다. 제출한 뒤 배정돼 항목이 없는 팀원은 기록을 만들지 않는다")
+    void rosterChangedAfterSubmission() {
+        AttendanceSubmission submission = submission(team, 4, Status.PRESENT, Status.LATE);
+        fx.setOnLeave(seoyeon, true);
+        MemberEnrollment haneul = fx.enroll(fx.member("정하늘"), season);
+        fx.addMember(team, haneul, LocalDate.of(2026, 7, 30));
+
+        SubmissionApproveResponse response = approve(submission, request(0, null, null));
+
+        assertThat(response.appliedRecordCount()).isEqualTo(2);
+        Map<Long, AttendanceRecord> records = records(team, 4);
+        assertThat(records).containsOnlyKeys(jihun.getId(), seoyeon.getId());
+        assertThat(records.get(seoyeon.getId()).getStatus()).isEqualTo(Status.LATE);
+    }
 }

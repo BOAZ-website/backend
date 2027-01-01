@@ -35,8 +35,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * HOST ADV 주차 제출(ATT-69)의 DB 쪽. 파일을 올리기 전 잠금 없는 사전 검사({@link #precheck})와, 올린 뒤 잠그고 다시 검사해
@@ -44,9 +44,10 @@ import java.util.stream.Collectors;
  *
  * <p><b>판정 순서.</b> 403 {@code ACCESS_DENIED}(담당 ADV 팀이 아님, 반기가 ACTIVE가 아님) → 404 {@code WEEK_NOT_FOUND} → 409
  * 막는 이유({@link AdvWeekState#leaderSubmitBlockedReason}) → 409 {@code OPTIMISTIC_LOCK_CONFLICT} → 400
- * {@code SUBMISSION_ITEM_NOT_MEMBER} → 400 {@code INVALID_INPUT_VALUE}(빠진 팀원) → 400 {@code SUBMISSION_EVIDENCE_REQUIRED}.
+ * {@code SUBMISSION_ITEM_NOT_MEMBER} → 400 {@code INVALID_INPUT_VALUE}(항목이 그 주차의 대상 팀원과 다름,
+ * {@link AdvRosterPolicy#isTarget}) → 400 {@code SUBMISSION_EVIDENCE_REQUIRED}.
  *
- * <p><b>잠금 순서.</b> 반기 S → 그룹 X({@link LeaderGroupWriteGuard}) → 제출 X → 항목의 반기 등록 S(id 오름차순) → 항목·증빙. 그룹 X라
+ * <p><b>잠금 순서.</b> 반기 S → 그룹 X({@link LeaderGroupWriteGuard}) → 제출 X → 팀원과 항목의 반기 등록 S(id 오름차순) → 항목·증빙. 그룹 X라
  * 같은 팀의 제출, 직접 입력(ATT-42), 구성원 변경(ATT-29·30), 그룹장 교체(ATT-31)와 한 줄로 선다. 잠금을 기다리는 동안 커밋된
  * 값을 일반 읽기로 보려고 READ COMMITTED로 실행한다.
  */
@@ -75,8 +76,7 @@ class AdvLeaderSubmissionWriter {
         ActivitySeason season = seasonQueryService.findSeason(team.getActivitySeasonId());
         AttendanceSubmission submission =
                 submissionRepository.findByGroupIdAndWeekIdAndRoundNoIsNull(groupId, weekId).orElse(null);
-        Set<Long> members = rosterPolicy.membersOf(List.of(groupId)).getOrDefault(groupId, List.of()).stream()
-                .map(TeamMemberRow::getEnrollmentId).collect(Collectors.toSet());
+        List<TeamMemberRow> members = rosterPolicy.membersOf(List.of(groupId)).getOrDefault(groupId, List.of());
         verify(admin, permissions, team, season, weekId, request, submission, members, photoSent);
     }
 
@@ -90,13 +90,10 @@ class AdvLeaderSubmissionWriter {
                 leaderGroupWriteGuard.lock(admin, permissions, groupId, ActivityGroup.GroupType.ADV_TEAM);
         ActivitySeason season = locked.season();
         Optional<AttendanceSubmission> existing = submissionRepository.findAdvForUpdate(groupId, weekId);
-        // 지울 항목과 넣을 항목의 등록을 먼저 공유 잠금한다(SeasonWriteGuard 잠금 순서).
-        Set<Long> touched = new TreeSet<>(enrollmentIds(request));
+        // 팀원 전원과 지울 항목, 넣을 항목의 등록을 먼저 공유 잠금한다(SeasonWriteGuard 잠금 순서).
+        Set<Long> touched = enrollmentIds(request);
         existing.ifPresent(s -> touched.addAll(itemRepository.findEnrollmentIdsBySubmissionId(s.getId())));
-        Set<Long> members = touched.isEmpty()
-                ? rosterPolicy.membersOf(List.of(groupId)).getOrDefault(groupId, List.of()).stream()
-                        .map(TeamMemberRow::getEnrollmentId).collect(Collectors.toSet())
-                : rosterPolicy.lockMembers(groupId, touched);
+        List<TeamMemberRow> members = rosterPolicy.lockTeam(groupId, touched);
         boolean photoSent = uploaded.stream().anyMatch(u -> u.type() == SubmissionEvidence.EvidenceType.PHOTO);
         verify(admin, permissions, locked.group(), season, weekId, request, existing.orElse(null), members, photoSent);
 
@@ -135,12 +132,12 @@ class AdvLeaderSubmissionWriter {
      *
      * @param team       담당 ADV 팀
      * @param submission 이 팀·주차의 제출. 미제출이면 null
-     * @param members    팀 현재 구성원의 등록 id
+     * @param members    팀 현재 구성원
      * @param photoSent  이 요청에 사진 파트가 있는지
      */
     private void verify(Admin admin, Set<Permission> permissions, ActivityGroup team, ActivitySeason season,
                         Long weekId, AdvLeaderSubmissionRequest request, AttendanceSubmission submission,
-                        Set<Long> members, boolean photoSent) {
+                        List<TeamMemberRow> members, boolean photoSent) {
         SeasonWeek stored = weekRepository.findById(weekId)
                 .filter(week -> week.getActivitySeasonId().equals(season.getId()))
                 .orElseThrow(() -> new CustomException(ErrorCode.WEEK_NOT_FOUND));
@@ -159,16 +156,20 @@ class AdvLeaderSubmissionWriter {
             throw new CustomException(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
         }
         Set<Long> requested = enrollmentIds(request);
-        if (!members.containsAll(requested)) {
+        if (!idsOf(members.stream()).containsAll(requested)) {
             throw new CustomException(ErrorCode.SUBMISSION_ITEM_NOT_MEMBER);
         }
-        if (!requested.containsAll(members)) {
+        if (!requested.equals(idsOf(members.stream().filter(m -> AdvRosterPolicy.isTarget(m, week.endDate()))))) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         if (!photoSent && (submission == null || !evidenceRepository.existsBySubmissionIdAndEvidenceTypeAndReplacedAtIsNull(
                 submission.getId(), SubmissionEvidence.EvidenceType.PHOTO))) {
             throw CustomException.withMessage(ErrorCode.SUBMISSION_EVIDENCE_REQUIRED, "사진 증빙이 필요합니다.");
         }
+    }
+
+    private static Set<Long> idsOf(Stream<TeamMemberRow> members) {
+        return members.map(TeamMemberRow::getEnrollmentId).collect(Collectors.toSet());
     }
 
     private static Set<Long> enrollmentIds(AdvLeaderSubmissionRequest request) {

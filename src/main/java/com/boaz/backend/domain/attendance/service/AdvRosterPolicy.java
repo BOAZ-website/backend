@@ -12,6 +12,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /**
@@ -63,6 +64,20 @@ class AdvRosterPolicy {
     /** 배정일이 든 주차보다 앞인지. 배정일이 없으면 false다. */
     static boolean isBeforeAssignment(LocalDate assignedOn, LocalDate weekEndDate) {
         return assignedOn != null && weekEndDate.isBefore(assignedOn);
+    }
+
+    /**
+     * 팀원 전원과 {@code enrollmentIds}의 등록을 공유 잠금한 뒤 다시 읽은 팀원. 휴동·포기(ATT-21)는 등록을 배타 잠금하므로,
+     * 먼저 커밋됐으면 바뀐 값을 보고 이 쓰기가 먼저면 그 요청이 기다린다. 호출 조건은 {@link #lockMembers}와 같다.
+     */
+    List<TeamMemberRow> lockTeam(Long groupId, Collection<Long> enrollmentIds) {
+        Set<Long> ids = new TreeSet<>(enrollmentIds);
+        membershipRepository.findMembersByGroupIdIn(List.of(groupId)).forEach(row -> ids.add(row.getEnrollmentId()));
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        enrollmentRepository.lockForShareByIdIn(ids);
+        return membershipRepository.findMembersByGroupIdIn(List.of(groupId));
     }
 
     /**
