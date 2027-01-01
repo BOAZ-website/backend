@@ -315,6 +315,33 @@ class AdvLeaderWeekQueryServiceTest extends TestcontainersBase {
                 .containsExactly(junior.getId(), jihun.getId(), seoyeon.getId(), senior.getId());
     }
 
+    @Test
+    @DisplayName("TC-011 휴동·포기·배정 전 팀원도 명단에 남기고 배정일·휴동 여부·포기일을 준다. 포기일은 병행 부문 팀에서만 주고, 이미 낸 "
+            + "항목은 그대로 준다")
+    void inactiveMembers() {
+        MemberEnrollment parallel = fx.enroll(
+                fx.member("정하늘", null, 27, Track.ANALYSIS, Member.Status.ACTIVE), season,
+                MemberEnrollment.SeasonRole.ADV, Track.ENGINEERING);
+        fx.addMember(team, parallel, LocalDate.of(2026, 8, 13));
+        fx.quitParallel(parallel, LocalDate.of(2026, 9, 1), MemberEnrollment.ParallelQuitType.GIVE_UP);
+        MemberEnrollment own = fx.enroll(
+                fx.member("한지수", null, 27, Track.ENGINEERING, Member.Status.ACTIVE), season,
+                MemberEnrollment.SeasonRole.ADV, Track.ANALYSIS);
+        fx.addMember(team, own);
+        fx.quitParallel(own, LocalDate.of(2026, 7, 20), MemberEnrollment.ParallelQuitType.GIVE_UP);
+        fx.advSubmission(team, s.week(4), AttendanceSubmission.Status.PENDING, seoyeon);
+        fx.setOnLeave(seoyeon, true);
+
+        assertThat(week(4).members()).extracting(AdvLeaderWeekResponse.Member::enrollmentId,
+                        AdvLeaderWeekResponse.Member::assignedOn, AdvLeaderWeekResponse.Member::isOnLeave,
+                        AdvLeaderWeekResponse.Member::parallelQuitOn, AdvLeaderWeekResponse.Member::item)
+                .containsExactly(tuple(jihun.getId(), null, false, null, null),
+                        tuple(seoyeon.getId(), null, true, null,
+                                new AdvLeaderWeekResponse.Item(AttendanceRecord.Status.PRESENT)),
+                        tuple(parallel.getId(), LocalDate.of(2026, 8, 13), false, LocalDate.of(2026, 9, 1), null),
+                        tuple(own.getId(), null, false, null, null));
+    }
+
     /** 인증 때 계산하는 유효 권한(리더십 파생 포함). 담당 그룹 판정은 {@code ScopeGuard#checkGroupEntry}가 이 권한으로 한다. */
     private Set<Permission> permissionsOf(Admin admin) {
         em.flush();

@@ -62,6 +62,11 @@ public record AdvLeaderWeekResponse(
             @Schema(description = "이름", example = "이서연") String name,
             @Schema(description = "동명이인 표시", nullable = true) String nameSuffix,
             @Schema(description = "기수", example = "27") Integer term,
+            @Schema(description = "팀 배정일. 값이 없는 기존 회원은 null", example = "2026-07-27", nullable = true)
+            LocalDate assignedOn,
+            @Schema(description = "휴동 여부") Boolean isOnLeave,
+            @Schema(description = "병행 포기일. 병행 부문 팀에서만 주고, 포기하지 않았으면 null", nullable = true)
+            LocalDate parallelQuitOn,
             @Schema(description = "기존 제출 항목. 없으면 null", nullable = true) Item item
     ) {
     }
