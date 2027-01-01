@@ -28,7 +28,6 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -98,11 +97,12 @@ public class AdvSheetQueryService {
                         .orElse(null),
                 state.entryMode(), AttendanceSession.ActivityType.ADV.allowedStatuses(),
                 teams.stream().map(team -> toTeam(team, new TeamWeekKey(team.getId(), weekId), sheet, season, state,
-                        activityWeekNo, remoteCounts.getOrDefault(team.getId(), 0))).toList());
+                        week.endDate(), activityWeekNo, remoteCounts.getOrDefault(team.getId(), 0))).toList());
     }
 
     private AdvWeekSheetResponse.Team toTeam(ActivityGroup team, TeamWeekKey key, Sheet sheet, ActivitySeason season,
-                                             AdvWeekState state, Integer activityWeekNo, int remoteCount) {
+                                             AdvWeekState state, LocalDate weekEndDate, Integer activityWeekNo,
+                                             int remoteCount) {
         AttendanceSession session = sheet.sessions().get(key);
         AttendanceSubmission submission = sheet.submissions().get(key);
         AttendanceSubmission.Status submissionStatus = submission == null ? null : submission.getStatus();
@@ -112,10 +112,12 @@ public class AdvSheetQueryService {
         List<AdvWeekSheetResponse.Member> members = roster.stream().map(row -> {
             AttendanceRecord record = records.get(row.getEnrollmentId());
             AttendanceRecord.Status status = record == null ? null : record.getStatus();
+            boolean target = AdvRosterPolicy.isTarget(row, weekEndDate);
             return new AdvWeekSheetResponse.Member(row.getEnrollmentId(), row.getMemberId(), row.getName(),
-                    row.getNameSuffix(), row.getTerm(), BaseRecordCommandService.toRecord(record),
-                    state.effectiveStatus(status, submissionStatus),
-                    state.isMissingSubmission(status, submissionStatus));
+                    row.getNameSuffix(), row.getTerm(), row.getIsOnLeave(), row.getParallelQuitOn(),
+                    BaseRecordCommandService.toRecord(record),
+                    state.effectiveStatus(status, submissionStatus, target),
+                    state.isMissingSubmission(status, submissionStatus, target));
         }).toList();
         BaseSheetResponse.Summary summary = summary(records, roster);
         int missing = (int) members.stream().filter(AdvWeekSheetResponse.Member::isMissingSubmission).count();
@@ -125,7 +127,7 @@ public class AdvSheetQueryService {
         return new AdvWeekSheetResponse.Team(team.getId(), team.getName(), team.getTrack(), activityWeekNo,
                 new AdvWeekSheetResponse.Session(session == null ? null : session.getId(), null),
                 toSubmission(submission), blocked == null, blocked == null ? null : blocked.getCode(),
-                isTeamRemote(records.values()), remoteCount,
+                isTeamRemote(records, roster, weekEndDate), remoteCount,
                 new AdvWeekSheetResponse.Summary(summary.totalCount(), summary.recordedCount(),
                         summary.unrecordedCount(), missing, summary.statusCounts()),
                 members);
@@ -206,12 +208,14 @@ public class AdvSheetQueryService {
             AttendanceRecord.Status status = record == null ? null : record.getStatus();
             AttendanceSubmission submission = sheet.submissions().get(key);
             AttendanceSubmission.Status submissionStatus = submission == null ? null : submission.getStatus();
+            boolean target = AdvRosterPolicy.isTarget(member, column.week().endDate());
             return new AdvDashboardResponse.Cell(column.weekId(), status,
-                    column.state().effectiveStatus(status, submissionStatus),
-                    column.state().isMissingSubmission(status, submissionStatus), submissionStatus);
+                    column.state().effectiveStatus(status, submissionStatus, target),
+                    column.state().isMissingSubmission(status, submissionStatus, target), submissionStatus);
         }).toList();
         return new AdvDashboardResponse.Row(member.getEnrollmentId(), member.getMemberId(), member.getName(),
-                member.getNameSuffix(), member.getTerm(), team.getId(), team.getName(), team.getTrack(), cells);
+                member.getNameSuffix(), member.getTerm(), member.getIsOnLeave(), member.getParallelQuitOn(),
+                team.getId(), team.getName(), team.getTrack(), cells);
     }
 
     // ── 공통 ──────────────────────────────────────────────────────
@@ -262,9 +266,20 @@ public class AdvSheetQueryService {
         return teams.stream().map(ActivityGroup::getId).toList();
     }
 
-    /** 비대면 기록이 한 명이라도 있으면 팀 비대면이다. 지금은 팀원이 아닌 회원의 기록도 본다. ADV 입력(ATT-42) 응답도 쓴다. */
-    static boolean isTeamRemote(Collection<AttendanceRecord> records) {
-        return records.stream().anyMatch(record -> record.getStatus() == AttendanceRecord.Status.REMOTE);
+    /**
+     * 비대면 기록이 한 명이라도 있으면 팀 비대면이다. 배정 전 주차에 적은 그 팀원의 기록은 이 팀의 활동이 아니라 보지 않고,
+     * 지금은 팀원이 아닌 회원의 기록은 본다. 누적 횟수({@link AttendanceRecordRepository#findRemoteTeamWeeks})와 같은
+     * 기준이다. ADV 입력(ATT-42) 응답도 쓴다.
+     *
+     * @param records 그 팀·주차의 등록 id → 기록
+     */
+    static boolean isTeamRemote(Map<Long, AttendanceRecord> records, List<TeamMemberRow> roster,
+                                LocalDate weekEndDate) {
+        Set<Long> beforeAssignment = roster.stream()
+                .filter(row -> AdvRosterPolicy.isBeforeAssignment(row.getAssignedOn(), weekEndDate))
+                .map(TeamMemberRow::getEnrollmentId).collect(Collectors.toSet());
+        return records.entrySet().stream().anyMatch(e -> e.getValue().getStatus() == AttendanceRecord.Status.REMOTE
+                && !beforeAssignment.contains(e.getKey()));
     }
 
     /** 팀원 기준. 팀원이 아닌 등록의 기록(예: 해제한 회원)은 세지 않는다. ADV 입력(ATT-42) 응답도 쓴다. */

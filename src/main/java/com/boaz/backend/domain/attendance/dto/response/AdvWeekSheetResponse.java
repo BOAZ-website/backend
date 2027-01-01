@@ -93,6 +93,9 @@ public record AdvWeekSheetResponse(
             @Schema(description = "이름", example = "이서연") String name,
             @Schema(description = "동명이인 표시값", nullable = true) String nameSuffix,
             @Schema(description = "기수", example = "27") Integer term,
+            @Schema(description = "휴동 여부") Boolean isOnLeave,
+            @Schema(description = "병행 포기일. 병행 부문 팀에서만 주고, 포기하지 않았으면 null", nullable = true)
+            LocalDate parallelQuitOn,
             @Schema(description = "공식 기록. 미기록이면 null", nullable = true) BaseSheetResponse.Record record,
             @Schema(description = "표시·집계용 상태. 기록이 있으면 그 상태, 마감 뒤 미제출이면 UNEXCUSED_ABSENCE, 그 밖에는 null",
                     nullable = true) AttendanceRecord.Status effectiveStatus,

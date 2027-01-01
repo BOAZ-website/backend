@@ -159,7 +159,7 @@ class ParallelAbsenceCalculator {
                 if (status == null && (week.isVoid() || !currentTeams.contains(team))) {
                     results.add(WeekResult.NOT_TARGET);
                 } else {
-                    results.add(resultOf(state.effectiveStatus(status, submissions.get(key)), state.closed()));
+                    results.add(resultOf(state.effectiveStatus(status, submissions.get(key), true), state.closed()));
                 }
             }
         });

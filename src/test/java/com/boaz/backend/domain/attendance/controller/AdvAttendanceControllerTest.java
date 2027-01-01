@@ -96,9 +96,10 @@ class AdvAttendanceControllerTest {
                     false, "SUBMISSION_PENDING", true, 1,
                     new AdvWeekSheetResponse.Summary(2, 1, 1, 1,
                             List.of(new BaseSheetResponse.StatusCount(AttendanceRecord.Status.REMOTE, 1))),
-                    List.of(new AdvWeekSheetResponse.Member(204L, 4L, "박지훈", null, 27, record,
+                    List.of(new AdvWeekSheetResponse.Member(204L, 4L, "박지훈", null, 27, true, null, record,
                                     AttendanceRecord.Status.REMOTE, false),
-                            new AdvWeekSheetResponse.Member(203L, 3L, "이서연", null, 27, null,
+                            new AdvWeekSheetResponse.Member(203L, 3L, "이서연", null, 27, false,
+                                    LocalDate.of(2026, 8, 5), null,
                                     AttendanceRecord.Status.UNEXCUSED_ABSENCE, true)));
             AdvWeekSheetResponse.Team none = new AdvWeekSheetResponse.Team(21L, "ADV 2팀", Track.ENGINEERING, null,
                     new AdvWeekSheetResponse.Session(null, null),
@@ -135,10 +136,11 @@ class AdvAttendanceControllerTest {
                                    "missing_submission_count": 1, "status_counts": [{"status": "REMOTE", "count": 1}]},
                                  "members": [
                                    {"enrollment_id": 204, "member_id": 4, "name": "박지훈", "name_suffix": null,
-                                    "term": 27, "record": {"record_id": 622, "status": "REMOTE", "source": "DIRECT",
+                                    "term": 27, "is_on_leave": true, "parallel_quit_on": null,
+                                    "record": {"record_id": 622, "status": "REMOTE", "source": "DIRECT",
                                     "version": 0}, "effective_status": "REMOTE", "is_missing_submission": false},
                                    {"enrollment_id": 203, "member_id": 3, "name": "이서연", "name_suffix": null,
-                                    "term": 27, "record": null, "effective_status": "UNEXCUSED_ABSENCE",
+                                    "term": 27, "is_on_leave": false, "parallel_quit_on": "2026-08-05", "record": null, "effective_status": "UNEXCUSED_ABSENCE",
                                     "is_missing_submission": true}]},
                                 {"group_id": 21, "name": "ADV 2팀", "track": "ENGINEERING", "activity_week_no": null,
                                  "session": {"session_id": null, "held_on": null},
@@ -160,7 +162,8 @@ class AdvAttendanceControllerTest {
                     List.of(AttendanceRecord.Status.PRESENT),
                     List.of(new AdvDashboardResponse.Week(104L, 4, 4, SeasonPeriod.Type.VACATION, 4,
                             LocalDate.of(2026, 7, 27), LocalDate.of(2026, 8, 2), false, true, false)),
-                    List.of(new AdvDashboardResponse.Row(204L, 4L, "박지훈", null, 27, 20L, "ADV 1팀",
+                    List.of(new AdvDashboardResponse.Row(204L, 4L, "박지훈", null, 27, false,
+                            LocalDate.of(2026, 8, 5), 20L, "ADV 1팀",
                             Track.ENGINEERING, List.of(new AdvDashboardResponse.Cell(104L, null, null, false,
                             AttendanceSubmission.Status.PENDING))))));
 
@@ -174,7 +177,7 @@ class AdvAttendanceControllerTest {
                                 "period_type": "VACATION", "period_week_no": 4, "start_date": "2026-07-27",
                                 "end_date": "2026-08-02", "is_void": false, "is_closed": true, "is_future": false}],
                               "rows": [{"enrollment_id": 204, "member_id": 4, "name": "박지훈", "name_suffix": null,
-                                "term": 27, "group_id": 20, "group_name": "ADV 1팀", "track": "ENGINEERING",
+                                "term": 27, "is_on_leave": false, "parallel_quit_on": "2026-08-05", "group_id": 20, "group_name": "ADV 1팀", "track": "ENGINEERING",
                                 "cells": [{"week_id": 104, "status": null, "effective_status": null,
                                   "is_missing_submission": false, "submission_status": "PENDING"}]}]}}
                             """, JsonCompareMode.STRICT));

@@ -46,16 +46,18 @@ public record AdvWeekState(EntryMode entryMode, boolean voided, boolean closed) 
      *
      * @param recordStatus     공식 기록의 상태. 미기록이면 null
      * @param submissionStatus 그 팀·주차 제출의 상태. 미제출이면 null
+     * @param target           그 주차의 출결 대상인지({@link AdvRosterPolicy#isTarget})
      */
-    boolean isMissingSubmission(AttendanceRecord.Status recordStatus, AttendanceSubmission.Status submissionStatus) {
-        return entryMode == EntryMode.LEADER_SUBMISSION && !voided && closed && recordStatus == null
+    boolean isMissingSubmission(AttendanceRecord.Status recordStatus, AttendanceSubmission.Status submissionStatus,
+                                boolean target) {
+        return target && entryMode == EntryMode.LEADER_SUBMISSION && !voided && closed && recordStatus == null
                 && submissionStatus != AttendanceSubmission.Status.PENDING;
     }
 
     /** 표시·집계용 상태. 기록이 있으면 그 상태, 마감 뒤 미제출이면 무단결석, 그 밖에는 null이다. */
     AttendanceRecord.Status effectiveStatus(AttendanceRecord.Status recordStatus,
-                                            AttendanceSubmission.Status submissionStatus) {
-        return isMissingSubmission(recordStatus, submissionStatus)
+                                            AttendanceSubmission.Status submissionStatus, boolean target) {
+        return isMissingSubmission(recordStatus, submissionStatus, target)
                 ? AttendanceRecord.Status.UNEXCUSED_ABSENCE : recordStatus;
     }
 
