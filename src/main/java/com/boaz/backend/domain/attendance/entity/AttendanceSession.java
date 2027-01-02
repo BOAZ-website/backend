@@ -105,7 +105,7 @@ public class AttendanceSession {
     private LocalDate heldOn;
 
     /**
-     * DB가 만드는 생성 컬럼. 생성식은 {@code V2.5.26}과 같다. local 프로필은 Flyway 없이 Hibernate가 테이블을 만들므로
+     * DB가 만드는 생성 컬럼. 생성식은 {@code V2.5.27}과 같다. local 프로필은 Flyway 없이 Hibernate가 테이블을 만들므로
      * 여기에도 생성식을 적어 둔다. 적지 않으면 기본값 없는 일반 NOT NULL 컬럼이 되어 출석부를 넣을 수 없다.
      */
     @Column(nullable = false, insertable = false, updatable = false, columnDefinition = """
