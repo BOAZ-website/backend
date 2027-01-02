@@ -321,6 +321,12 @@ public class AttendanceFixtures {
         return record(AttendanceSession.adv(team.getActivitySeasonId(), week.getId(), team.getId()), member, status);
     }
 
+    /** 부문·주차 ADV 부문 출석부의 공식 기록(부문 입력 주차). 출석부가 없으면 만든다. */
+    public AttendanceRecord advTrackRecord(Track track, SeasonWeek week, MemberEnrollment member,
+                                           AttendanceRecord.Status status) {
+        return record(AttendanceSession.advTrack(week.getActivitySeasonId(), week.getId(), track), member, status);
+    }
+
     private AttendanceRecord record(AttendanceSession draft, MemberEnrollment member, AttendanceRecord.Status status) {
         AttendanceSession session = em.getEntityManager()
                 .createQuery("SELECT s FROM AttendanceSession s WHERE s.sessionKey = :key", AttendanceSession.class)

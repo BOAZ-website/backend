@@ -542,8 +542,8 @@ class RosterCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-020 [예외] 병행 부문 팀의 ADV 기록이나 제출 항목이 있어도 병행 부문을 지울 수 없다 → 409 ENROLLMENT_IN_USE. "
-                + "본래 부문 팀의 것만 있으면 지울 수 있다")
+        @DisplayName("TC-020 [예외] 병행 부문의 ADV 팀 기록, 부문 기록, 팀 제출 항목이 있어도 병행 부문을 지울 수 없다 → 409 ENROLLMENT_IN_USE. "
+                + "본래 부문의 것만 있으면 지울 수 있다")
         void parallelTrackInUseByAdvTeam() {
             SeasonWeek week = fx.week(fx.period(season, SeasonPeriod.Type.VACATION), 1);
             ActivityGroup own = fx.advTeam(season, "ADV 1팀", Track.ANALYSIS);
@@ -552,12 +552,16 @@ class RosterCommandServiceTest extends TestcontainersBase {
                     SeasonRole.ADV, Track.ENGINEERING);
             MemberEnrollment submitted = fx.enroll(member("정하늘", Track.ANALYSIS, Member.Status.ACTIVE), season,
                     SeasonRole.ADV, Track.ENGINEERING);
+            MemberEnrollment trackRecorded = fx.enroll(member("이도현", Track.ANALYSIS, Member.Status.ACTIVE), season,
+                    SeasonRole.ADV, Track.ENGINEERING);
             fx.advRecord(own, week, enrollment, AttendanceRecord.Status.PRESENT);
+            fx.advTrackRecord(Track.ANALYSIS, week, enrollment, AttendanceRecord.Status.PRESENT);
+            fx.advTrackRecord(Track.ENGINEERING, week, trackRecorded, AttendanceRecord.Status.PRESENT);
             fx.advSubmission(own, week, AttendanceSubmission.Status.PENDING, enrollment);
             fx.advRecord(parallelTeam, week, recorded, AttendanceRecord.Status.PRESENT);
             fx.advSubmission(parallelTeam, week, AttendanceSubmission.Status.PENDING, submitted);
 
-            for (MemberEnrollment blocked : List.of(recorded, submitted)) {
+            for (MemberEnrollment blocked : List.of(recorded, trackRecorded, submitted)) {
                 assertThatThrownBy(() -> service.updateEnrollment(blocked.getId(), parallel(null)))
                         .extracting(e -> ((CustomException) e).getErrorCode())
                         .isEqualTo(ErrorCode.ENROLLMENT_IN_USE);

@@ -47,7 +47,8 @@ import static org.assertj.core.api.Assertions.tuple;
  * ADV 출결 직접 입력(ATT-42). 실제 MySQL로 확인한다. 셀 판정의 세부(사유 글자 수 등)는 {@code AttendanceRecordServiceTest}가 보고,
  * 여기서는 요청 전체 검사, 출석부 생성, 팀원 판정, 제출과의 관계, 응답을 본다.
  *
- * <p>반기 26-2: 방학 2026-07-06~08-23(1~7주차), 학기 08-31~12-13(8~22주차), 휴강 5주차. ADV 시작은 1주차, 오늘은 2026-08-12(6주차).
+ * <p>반기 26-2: 방학 2026-07-06~08-23(1~7주차), 학기 08-31~12-13(8~22주차), 휴강 5주차. ADV 시작과 팀장 입력
+ * 시작은 1주차, 오늘은 2026-08-12(6주차).
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -77,12 +78,19 @@ class AdvRecordCommandServiceTest extends TestcontainersBase {
         fx = new AttendanceFixtures(em);
         clock.setToday(LocalDate.of(2026, 8, 12));
         season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
+        leaderEntryFrom(1);
         s = fx.schedule(season, LocalDate.of(2026, 7, 6), LocalDate.of(2026, 8, 23),
                 LocalDate.of(2026, 8, 31), LocalDate.of(2026, 12, 13), 5);
         team = fx.advTeam(season, "ADV 1팀");
         seoyeon = join("이서연");
         jihun = join("박지훈");
         adminId = fx.admin(fx.member("운영진")).getId();
+    }
+
+    private void leaderEntryFrom(int advWeekNo) {
+        em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.advLeaderEntryFromWeekNo = :n WHERE s.id = :id")
+                .setParameter("n", advWeekNo).setParameter("id", season.getId()).executeUpdate();
+        em.clear();
     }
 
     private MemberEnrollment join(String name) {
@@ -247,12 +255,8 @@ class AdvRecordCommandServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-005 휴강 주차, 미래 주차, 마감한 주차, 리더 입력 구간에도 입력한다")
+    @DisplayName("TC-005 휴강 주차, 미래 주차, 마감한 주차에도 입력한다")
     void allowedWeeks() {
-        em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.advLeaderEntryFromWeekNo = 1")
-                .executeUpdate();
-        em.clear();
-
         for (int weekNo : List.of(4, 5, 22)) {
             assertThat(save(weekNo, create(seoyeon, Status.PRESENT)).results()).as("%d주차", weekNo)
                     .singleElement().extracting(BaseRecordsResponse.Result::result).isEqualTo(Result.CREATED);
@@ -400,5 +404,24 @@ class AdvRecordCommandServiceTest extends TestcontainersBase {
         fx.quitParallel(haneul, s.week(2).getStartDate(), MemberEnrollment.ParallelQuitType.GIVE_UP);
 
         assertThat(save(3, create(haneul, Status.PRESENT)).results().get(0).result()).isEqualTo(Result.CREATED);
+    }
+
+    @Test
+    @DisplayName("TC-024 [예외] 부문 입력 주차면 409 ADV_TRACK_ENTRY_WEEK이고 출석부를 만들지 않는다. 반기 상태보다 뒤, 승인 대기 제출보다 "
+            + "앞이다. 팀 입력이 시작된 주차부터는 저장한다")
+    void trackEntryWeek() {
+        leaderEntryFrom(4);
+        fx.advSubmission(team, s.week(3), AttendanceSubmission.Status.PENDING, seoyeon);
+
+        assertThatThrownBy(() -> save(3, create(jihun, Status.PRESENT)))
+                .isInstanceOfSatisfying(CustomException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ADV_TRACK_ENTRY_WEEK);
+                    assertThat(e.getMessage()).isEqualTo("이 주차는 부문 출석 현황에서 입력합니다.");
+                });
+        assertThat(count("AttendanceSession")).isZero();
+        assertThat(save(4, create(jihun, Status.PRESENT)).results().get(0).result()).isEqualTo(Result.CREATED);
+
+        updateSeasonStatus(ActivitySeason.Status.DRAFT);
+        assertError(() -> save(3, create(jihun, Status.PRESENT)), ErrorCode.SEASON_NOT_ACTIVE);
     }
 }

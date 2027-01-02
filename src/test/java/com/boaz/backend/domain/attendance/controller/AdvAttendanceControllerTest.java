@@ -2,8 +2,11 @@ package com.boaz.backend.domain.attendance.controller;
 
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.dto.request.AdvRecordsRequest;
+import com.boaz.backend.domain.attendance.dto.request.AdvTrackRecordsRequest;
 import com.boaz.backend.domain.attendance.dto.response.AdvDashboardResponse;
 import com.boaz.backend.domain.attendance.dto.response.AdvRecordsResponse;
+import com.boaz.backend.domain.attendance.dto.response.AdvTrackRecordsResponse;
+import com.boaz.backend.domain.attendance.dto.response.AdvTrackSheetResponse;
 import com.boaz.backend.domain.attendance.dto.response.AdvWeekSheetResponse;
 import com.boaz.backend.domain.attendance.dto.response.BaseRecordsResponse;
 import com.boaz.backend.domain.attendance.dto.response.BaseSheetResponse;
@@ -13,6 +16,8 @@ import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.service.AdvRecordCommandService;
 import com.boaz.backend.domain.attendance.service.AdvSheetQueryService;
+import com.boaz.backend.domain.attendance.service.AdvTrackRecordCommandService;
+import com.boaz.backend.domain.attendance.service.AdvTrackSheetQueryService;
 import com.boaz.backend.domain.attendance.service.AdvWeekState;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService;
 import com.boaz.backend.global.common.enums.Track;
@@ -69,11 +74,15 @@ class AdvAttendanceControllerTest {
 
     private static final String SHEET = "/api/v1/admin/attendance/adv/sheet";
     private static final String RECORDS = "/api/v1/admin/attendance/adv/records";
+    private static final String TRACK_SHEET = "/api/v1/admin/attendance/adv/track-sheet";
+    private static final String TRACK_RECORDS = "/api/v1/admin/attendance/adv/track-records";
 
     @Autowired MockMvc mockMvc;
 
     @MockitoBean AdvSheetQueryService advSheetQueryService;
     @MockitoBean AdvRecordCommandService advRecordCommandService;
+    @MockitoBean AdvTrackSheetQueryService advTrackSheetQueryService;
+    @MockitoBean AdvTrackRecordCommandService advTrackRecordCommandService;
 
     private static UsernamePasswordAuthenticationToken auth() {
         return AuthFixtures.adminAuth(7L, Admin.Role.TEAM, Admin.TeamName.운영지원팀);
@@ -295,6 +304,145 @@ class AdvAttendanceControllerTest {
             perform(body(CELL)).andExpect(status().isConflict())
                     .andExpect(jsonPath("$.error_code").value("SUBMISSION_PENDING"))
                     .andExpect(jsonPath("$.message").value("승인 대기 중인 제출이 있습니다. 먼저 검토해 주세요."));
+            perform(body(CELL)).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error_code").value("CONCURRENT_REQUEST_CONFLICT"));
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-85 GET /adv/track-sheet")
+    class TrackSheet {
+
+        @Test
+        @DisplayName("TC-008 응답은 명세의 snake_case 필드다. 팀이 없는 회원은 group_id·group_name이 null이다")
+        void serialization() throws Exception {
+            when(advTrackSheetQueryService.getSheet(1L, 101L, Track.ENGINEERING)).thenReturn(new AdvTrackSheetResponse(
+                    new BaseSheetResponse.Season(1L, ActivitySeason.Status.ACTIVE), Track.ENGINEERING,
+                    List.of(AttendanceRecord.Status.PRESENT),
+                    List.of(new AdvTrackSheetResponse.Week(101L, 1, 1, SeasonPeriod.Type.VACATION, 1,
+                            LocalDate.of(2026, 7, 6), LocalDate.of(2026, 7, 12), false, false, true,
+                            AdvWeekState.EntryMode.DIRECT, true, null, new BaseSheetResponse.Summary(2, 1, 1,
+                            List.of(new BaseSheetResponse.StatusCount(AttendanceRecord.Status.REMOTE, 1))))),
+                    List.of(new AdvTrackSheetResponse.Row(204L, 4L, "박지훈", null, 27, false, false, null, null, null,
+                                    List.of(new AdvTrackSheetResponse.Cell(101L, new BaseSheetResponse.Record(651L,
+                                            AttendanceRecord.Status.REMOTE, AttendanceRecord.Source.DIRECT, 0L),
+                                            AttendanceRecord.Status.REMOTE, false, null))),
+                            new AdvTrackSheetResponse.Row(203L, 3L, "이서연", "B", 27, true, true,
+                                    LocalDate.of(2026, 8, 5), 20L, "ADV 1팀", List.of(new AdvTrackSheetResponse.Cell(
+                                    101L, null, AttendanceRecord.Status.UNEXCUSED_ABSENCE, true,
+                                    AttendanceSubmission.Status.CONFIRMED))))));
+
+            mockMvc.perform(get(TRACK_SHEET).param("season_id", "1").param("week_id", "101")
+                            .param("track", "ENGINEERING").with(authentication(auth())))
+                    .andExpect(status().isOk())
+                    .andExpect(content().json("""
+                            {"status": 200, "data": {
+                              "season": {"season_id": 1, "status": "ACTIVE"}, "track": "ENGINEERING",
+                              "allowed_statuses": ["PRESENT"],
+                              "weeks": [{"week_id": 101, "week_no": 1, "activity_week_no": 1,
+                                "period_type": "VACATION", "period_week_no": 1, "start_date": "2026-07-06",
+                                "end_date": "2026-07-12", "is_void": false, "is_current": false, "is_closed": true,
+                                "entry_mode": "DIRECT", "can_edit": true, "edit_blocked_reason": null,
+                                "summary": {"total_count": 2, "recorded_count": 1, "unrecorded_count": 1,
+                                  "status_counts": [{"status": "REMOTE", "count": 1}]}}],
+                              "rows": [
+                                {"enrollment_id": 204, "member_id": 4, "name": "박지훈", "name_suffix": null,
+                                 "term": 27, "is_parallel": false, "is_on_leave": false, "parallel_quit_on": null,
+                                 "group_id": null, "group_name": null,
+                                 "cells": [{"week_id": 101, "record": {"record_id": 651, "status": "REMOTE",
+                                   "source": "DIRECT", "version": 0}, "effective_status": "REMOTE",
+                                   "is_missing_submission": false, "submission_status": null}]},
+                                {"enrollment_id": 203, "member_id": 3, "name": "이서연", "name_suffix": "B",
+                                 "term": 27, "is_parallel": true, "is_on_leave": true,
+                                 "parallel_quit_on": "2026-08-05", "group_id": 20, "group_name": "ADV 1팀",
+                                 "cells": [{"week_id": 101, "record": null, "effective_status": "UNEXCUSED_ABSENCE",
+                                   "is_missing_submission": true, "submission_status": "CONFIRMED"}]}]}}
+                            """, JsonCompareMode.STRICT));
+        }
+
+        @Test
+        @DisplayName("TC-009 [예외] enum이 아닌 track, 숫자가 아닌 week_id·season_id → 400 INVALID_PARAMETER_TYPE(서비스를 부르지 않음)")
+        void invalidParameters() throws Exception {
+            for (String query : List.of("track=BACKEND&season_id=1", "track=ENGINEERING&season_id=x",
+                    "track=ENGINEERING&week_id=x")) {
+                mockMvc.perform(get(TRACK_SHEET + "?" + query).with(authentication(auth())))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_PARAMETER_TYPE"));
+            }
+            verifyNoInteractions(advTrackSheetQueryService);
+        }
+    }
+
+    @Nested
+    @DisplayName("ATT-86 PUT /adv/track-records")
+    class TrackRecords {
+
+        private static final String CELL =
+                "{\"enrollment_id\": 203, \"status\": \"PRESENT\", \"record_id\": null, \"version\": null}";
+
+        private ResultActions perform(String body) throws Exception {
+            return mockMvc.perform(put(TRACK_RECORDS).with(authentication(auth()))
+                    .contentType(MediaType.APPLICATION_JSON).content(body));
+        }
+
+        private static String body(String cell) {
+            return "{\"week_id\": 101, \"track\": \"ENGINEERING\", \"cells\": [" + cell + "]}";
+        }
+
+        @Test
+        @DisplayName("TC-008 [예외] 본문 형식 오류 → 400 INVALID_INPUT_VALUE, 서비스는 부르지 않는다: week_id·track·cells 누락, enum이 아닌 "
+                + "track, cells의 null 항목, 모르는 필드(group_id)")
+        void invalidBody() throws Exception {
+            for (String body : List.of(
+                    "{\"track\": \"ENGINEERING\", \"cells\": [" + CELL + "]}",
+                    "{\"week_id\": 101, \"cells\": [" + CELL + "]}",
+                    "{\"week_id\": 101, \"track\": \"ENGINEERING\"}",
+                    "{\"week_id\": 101, \"track\": \"BACKEND\", \"cells\": [" + CELL + "]}",
+                    "{\"week_id\": 101, \"track\": \"ENGINEERING\", \"group_id\": 20, \"cells\": [" + CELL + "]}",
+                    body("null"))) {
+                perform(body).andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+            }
+            verifyNoInteractions(advTrackRecordCommandService);
+        }
+
+        @Test
+        @DisplayName("TC-009 요청 값과 요청 계정 id를 서비스에 넘기고, 응답은 명세의 snake_case 필드(집계, 셀 결과)다")
+        void bindingAndSerialization() throws Exception {
+            when(advTrackRecordCommandService.save(any(), eq(7L))).thenReturn(new AdvTrackRecordsResponse(
+                    new BaseSheetResponse.Summary(2, 1, 1,
+                            List.of(new BaseSheetResponse.StatusCount(AttendanceRecord.Status.PRESENT, 1))),
+                    List.of(new BaseRecordsResponse.Result(203L, AttendanceRecordService.Result.CREATED, null,
+                            new BaseSheetResponse.Record(652L, AttendanceRecord.Status.PRESENT,
+                                    AttendanceRecord.Source.DIRECT, 0L)))));
+
+            perform(body(CELL)).andExpect(status().isOk())
+                    .andExpect(content().json("""
+                            {"status": 200, "data": {
+                              "summary": {"total_count": 2, "recorded_count": 1, "unrecorded_count": 1,
+                                "status_counts": [{"status": "PRESENT", "count": 1}]},
+                              "results": [{"enrollment_id": 203, "result": "CREATED", "error_code": null,
+                                "record": {"record_id": 652, "status": "PRESENT", "source": "DIRECT",
+                                  "version": 0}}]}}
+                            """, JsonCompareMode.STRICT));
+
+            ArgumentCaptor<AdvTrackRecordsRequest> captor = ArgumentCaptor.forClass(AdvTrackRecordsRequest.class);
+            verify(advTrackRecordCommandService).save(captor.capture(), eq(7L));
+            assertThat(captor.getValue().getWeekId()).isEqualTo(101L);
+            assertThat(captor.getValue().getTrack()).isEqualTo(Track.ENGINEERING);
+            assertThat(captor.getValue().getCells().get(0).getEnrollmentId()).isEqualTo(203L);
+        }
+
+        @Test
+        @DisplayName("TC-010 [예외] 팀 입력 주차 → 409 ADV_TEAM_ENTRY_WEEK, 교착·잠금 대기 시간 초과 → 409 CONCURRENT_REQUEST_CONFLICT")
+        void conflict() throws Exception {
+            when(advTrackRecordCommandService.save(any(), eq(7L)))
+                    .thenThrow(new CustomException(ErrorCode.ADV_TEAM_ENTRY_WEEK))
+                    .thenThrow(new CannotAcquireLockException("deadlock"));
+
+            perform(body(CELL)).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error_code").value("ADV_TEAM_ENTRY_WEEK"))
+                    .andExpect(jsonPath("$.message").value("이 주차는 팀 화면에서 입력합니다."));
             perform(body(CELL)).andExpect(status().isConflict())
                     .andExpect(jsonPath("$.error_code").value("CONCURRENT_REQUEST_CONFLICT"));
         }

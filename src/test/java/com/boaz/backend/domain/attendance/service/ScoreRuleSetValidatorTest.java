@@ -54,11 +54,13 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
         /** 명세 ATT-12 required_rule_keys 예시를 그대로 옮긴 기대값. 상수에서 만들지 않아야 키 누락·순서·오타를 잡는다. */
         private static final List<String> SESSION_KEYS = List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE",
                 "APPROVED_ABSENCE", "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE", "FIRST_JOIN_BONUS",
-                "ADV_DUTY_UNMET", "PARALLEL_COMPLETE", "PARALLEL_QUIT", "PARALLEL_ABSENCE");
+                "PARALLEL_COMPLETE", "PARALLEL_QUIT", "PARALLEL_ABSENCE");
         private static final List<String> EVENT_KEYS = List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE",
                 "APPROVED_ABSENCE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE");
         private static final List<String> NEWBIE_EXTRA_KEYS = List.of("EXCUSED", "FORCE_MAJEURE", "FIRST_ONLY",
                 "SECOND_ONLY");
+        private static final List<String> CHECK_KEYS = List.of("PRESENT_FIRST", "PRESENT_SECOND", "LATE",
+                "EARLY_LEAVE", "EXCUSED_ABSENCE", "APPROVED_ABSENCE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE");
         private static final List<String> STUDY_KEYS = List.of("STUDY_PERFECT", "STUDY_COMPLETE", "STUDY_FAIL",
                 "STUDY_NONE_COMPLETED", "STUDY_LEADER", "STUDY_CHINBA_PRESENT");
 
@@ -71,7 +73,7 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
             EVENT_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_GENERAL, key)));
             EVENT_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_NEWBIE, key)));
             NEWBIE_EXTRA_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_NEWBIE, key)));
-            EVENT_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_CHECK, key)));
+            CHECK_KEYS.forEach(key -> expected.add(new RuleKey(Scope.EVENT_CHECK, key)));
             STUDY_KEYS.forEach(key -> expected.add(new RuleKey(Scope.STUDY, key)));
 
             assertThat(RequiredScoreRuleKeys.ALL).hasSize(44).containsExactlyElementsOf(expected);
@@ -122,10 +124,10 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-030 [예외] ADV 방학 의무·병행 키 4개만 없는 버전(키를 늘리기 전에 만든 버전) → 409 SCORE_RULE_SET_INCOMPLETE, "
-                + "data.missing_rule_keys에 4개를 명세 순서로")
-        void missingDutyAndParallelKeys() {
-            List<String> added = List.of("ADV_DUTY_UNMET", "PARALLEL_COMPLETE", "PARALLEL_QUIT", "PARALLEL_ABSENCE");
+        @DisplayName("TC-030 [예외] 병행 키 3개만 없는 버전(키를 늘리기 전에 만든 버전) → 409 SCORE_RULE_SET_INCOMPLETE, "
+                + "data.missing_rule_keys에 3개를 명세 순서로")
+        void missingParallelKeys() {
+            List<String> added = List.of("PARALLEL_COMPLETE", "PARALLEL_QUIT", "PARALLEL_ABSENCE");
             ScoreRuleSet ruleSet = fx.scoreRuleSet("이전 버전", RequiredScoreRuleKeys.ALL.stream()
                     .filter(key -> !added.contains(key.ruleKey())).toList());
 
@@ -135,6 +137,24 @@ class ScoreRuleSetValidatorTest extends TestcontainersBase {
                         assertThat(e.getData()).isEqualTo(Map.of("missing_rule_keys", added.stream()
                                 .map(key -> Map.of("scope", Scope.SESSION, "rule_key", key)).toList()));
                     });
+        }
+
+        @Test
+        @DisplayName("TC-035 [예외] 컨퍼런스 출석 키가 차수로 나뉘기 전 버전(EVENT_CHECK PRESENT 하나) → 409 SCORE_RULE_SET_INCOMPLETE, "
+                + "1차·2차 출석 키가 빠졌다고 준다. 필수에서 뺀 ADV_DUTY_UNMET이 남아 있는 것은 문제없다")
+        void singleCheckPresentKey() {
+            List<RuleKey> rules = new ArrayList<>(RequiredScoreRuleKeys.ALL);
+            rules.remove(new RuleKey(Scope.EVENT_CHECK, "PRESENT_FIRST"));
+            rules.remove(new RuleKey(Scope.EVENT_CHECK, "PRESENT_SECOND"));
+            rules.add(new RuleKey(Scope.EVENT_CHECK, "PRESENT"));
+            rules.add(new RuleKey(Scope.SESSION, "ADV_DUTY_UNMET"));
+            ScoreRuleSet ruleSet = fx.scoreRuleSet("차수 구분 전 버전", rules);
+
+            assertThatThrownBy(() -> validator.requireComplete(ruleSet.getId()))
+                    .isInstanceOfSatisfying(CustomException.class, e -> assertThat(e.getData())
+                            .isEqualTo(Map.of("missing_rule_keys", List.of(
+                                    Map.of("scope", Scope.EVENT_CHECK, "rule_key", "PRESENT_FIRST"),
+                                    Map.of("scope", Scope.EVENT_CHECK, "rule_key", "PRESENT_SECOND")))));
         }
 
         @Test

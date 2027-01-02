@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -33,9 +34,9 @@ import java.util.stream.Collectors;
  * {@link AttendanceRecordService}가 하고, 이 서비스는 요청 전체 검사, 출석부 생성, 팀원 판정을 맡는다. 제출은 만들지 않는다.
  *
  * <p><b>판정 순서.</b> 요청만으로 보는 400(셀 없음·같은 등록 중복) → 주차 404 → 그룹 404 → 409 {@code SEASON_ARCHIVED} → 400(ADV
- * 팀이 아님, 주차와 그룹의 반기가 다름) → 409(진행 중 아님 → 승인 대기 제출) → 셀 판정. 출석부 조회(ATT-41)의
- * {@code direct_edit_blocked_reason}과 같은 {@link AdvWeekState}로 막는다. 미래 주차와 휴강 주차는 막지 않으므로 휴강 변경(ATT-09)과
- * 겹쳐도 어느 쪽이 먼저든 저장한다.
+ * 팀이 아님, 주차와 그룹의 반기가 다름) → 409(진행 중 아님 → 부문 입력 주차 → 승인 대기 제출) → 셀 판정. 409에 걸리면 출석부도 만들지 않는다. 출석부 조회(ATT-41)의
+ * {@code direct_edit_blocked_reason}과 같은 {@link AdvWeekState}로 막는다. 미래 주차와 휴강 주차는 막지 않는다. 휴강
+ * 변경(ATT-09)은 입력 구간을 바꿀 수 있어, 반기를 잠근 뒤에 읽은 일정으로 판정한다.
  *
  * <p><b>잠금 순서.</b> 반기 S → 그룹 X({@link GroupWriteGuard}) → 팀원과 셀의 반기 등록 S(id 오름차순) → 출석부(없으면 INSERT) →
  * 기록. 그룹 X라 같은 팀의 직접 입력, 그룹 수정·삭제(ATT-27·28), 구성원 변경(ATT-29·30)과 한 줄로 선다. 잠금을 기다리는
@@ -51,11 +52,13 @@ public class AdvRecordCommandService {
 
     private final SeasonWeekRepository weekRepository;
     private final GroupWriteGuard groupWriteGuard;
+    private final SeasonQueryService seasonQueryService;
     private final AttendanceSubmissionRepository submissionRepository;
     private final AdvRosterPolicy rosterPolicy;
     private final AttendanceSessionService sessionService;
     private final AttendanceRecordService recordService;
     private final AttendanceRecordRepository recordRepository;
+    private final Clock clock;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdvRecordsResponse save(AdvRecordsRequest request, Long adminId) {
@@ -72,9 +75,11 @@ public class AdvRecordCommandService {
                 || !group.getActivitySeasonId().equals(weekSeasonId)) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
-        ErrorCode blocked = AdvWeekState.directEditBlockedReason(locked.season().getStatus(),
-                submissionRepository.existsByGroupIdAndWeekIdAndRoundNoIsNullAndStatus(groupId, weekId,
-                        AttendanceSubmission.Status.PENDING));
+        ErrorCode blocked = AdvWeekState
+                .of(seasonQueryService.load(locked.season()), weekId, LocalDate.now(clock))
+                .directEditBlockedReason(locked.season().getStatus(),
+                        submissionRepository.existsByGroupIdAndWeekIdAndRoundNoIsNullAndStatus(groupId, weekId,
+                                AttendanceSubmission.Status.PENDING));
         if (blocked != null) {
             throw new CustomException(blocked);
         }

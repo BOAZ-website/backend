@@ -50,18 +50,19 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
     }
 
     /**
-     * BASE 출석부 명단(ATT-37). 취소하지 않은 BASE 등록 가운데 회원 부문이 {@code track}이거나 병행 부문이
-     * {@code track}인 행. 정렬은 서비스가 한다.
+     * 부문 출석부 명단(BASE ATT-37, ADV ATT-85). 취소하지 않은 {@code role} 등록 가운데 회원 부문이 {@code track}이거나 병행
+     * 부문이 {@code track}인 행. 정렬은 서비스가 한다.
      */
     @Query("""
             SELECT new com.boaz.backend.domain.attendance.repository.MemberEnrollmentRepository$RosterRow(e, m)
             FROM MemberEnrollment e
             JOIN Member m ON m.id = e.memberId
             WHERE e.activitySeasonId = :seasonId AND e.deletedAt IS NULL
-              AND e.seasonRole = com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole.BASE
+              AND e.seasonRole = :role
               AND (m.track = :track OR e.parallelTrack = :track)
             """)
-    List<RosterRow> findBaseRoster(@Param("seasonId") Long seasonId, @Param("track") Track track);
+    List<RosterRow> findTrackRoster(@Param("seasonId") Long seasonId, @Param("role") MemberEnrollment.SeasonRole role,
+                                    @Param("track") Track track);
 
     /** 병행 수료 계산용. 회원들의 살아 있는 BASE·ADV 등록과 그 반기 상태. */
     @Query("""
@@ -175,7 +176,7 @@ public interface MemberEnrollmentRepository extends JpaRepository<MemberEnrollme
     List<LockedEnrollment> lockForShareByIdIn(@Param("ids") Collection<Long> ids);
 
     /**
-     * BASE 출결 입력(ATT-38)이 셀의 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 그 부문 BASE 명단인지 가릴 값을
+     * 부문 출결 입력(ATT-38·86)이 셀의 등록을 공유 잠금({@code FOR SHARE})하고 최신 커밋 값으로 그 부문 명단인지 가릴 값을
      * 읽는다. 명단 수정(ATT-21)의 구분·병행 부문·휴동 변경, 취소(ATT-22)는 등록을 배타 잠금하므로 그 앞뒤로 줄 선다. 기본 키
      * 오름차순으로 잠그고, REPEATABLE READ라 있는 id만 넘긴다({@link #findExistingIds}). 회원 행은 잠그지 않는다.
      */

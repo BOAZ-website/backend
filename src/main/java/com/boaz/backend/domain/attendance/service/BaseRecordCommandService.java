@@ -67,8 +67,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class BaseRecordCommandService {
 
-    private static final String BASE_ROLE = MemberEnrollment.SeasonRole.BASE.name();
-
     private final SeasonWriteGuard seasonWriteGuard;
     private final SeasonWeekRepository weekRepository;
     private final SeasonQueryService seasonQueryService;
@@ -103,7 +101,8 @@ public class BaseRecordCommandService {
         }
 
         try {
-            Set<Long> roster = lockRoster(seasonId, track, cells);
+            Set<Long> roster = lockRoster(enrollmentRepository, memberRepository, seasonId,
+                    MemberEnrollment.SeasonRole.BASE, track, cells);
             AttendanceSession session = sessionService.getOrCreate(
                     AttendanceSession.base(seasonId, lockedWeek.getId(), track, heldOn(seasonId, track, week)));
             List<BaseRecordsResponse.Result> results = write(recordService, session,
@@ -129,8 +128,13 @@ public class BaseRecordCommandService {
         }
     }
 
-    /** 셀의 등록 가운데 이 부문 BASE 명단이고 휴동이 아닌 id. 있는 등록만 잠근다(없는 키 갭 잠금 방지). */
-    private Set<Long> lockRoster(Long seasonId, Track track, List<BaseRecordsRequest.Cell> cells) {
+    /**
+     * 셀의 등록 가운데 이 부문의 {@code role} 명단이고 휴동이 아닌 id. 있는 등록만 잠근다(없는 키 갭 잠금 방지). ADV 부문
+     * 입력(ATT-86)도 쓴다.
+     */
+    static Set<Long> lockRoster(MemberEnrollmentRepository enrollmentRepository, MemberRepository memberRepository,
+                                Long seasonId, MemberEnrollment.SeasonRole role, Track track,
+                                List<BaseRecordsRequest.Cell> cells) {
         List<Long> existing = enrollmentRepository.findExistingIds(
                 cells.stream().map(BaseRecordsRequest.Cell::getEnrollmentId).toList());
         if (existing.isEmpty()) {
@@ -142,7 +146,7 @@ public class BaseRecordCommandService {
                 .collect(Collectors.toMap(Member::getId, Member::getTrack));
         return locked.stream()
                 .filter(e -> !e.isCancelled() && !e.isOnLeave() && seasonId.equals(e.getActivitySeasonId())
-                        && BASE_ROLE.equals(e.getSeasonRole())
+                        && role.name().equals(e.getSeasonRole())
                         && (memberTracks.get(e.getMemberId()) == track || track.name().equals(e.getParallelTrack())))
                 .map(LockedRosterEnrollment::getId)
                 .collect(Collectors.toSet());
@@ -197,7 +201,8 @@ public class BaseRecordCommandService {
                 .filter(r -> r.getEnrollmentId() != null)
                 .collect(Collectors.toMap(AttendanceRecord::getEnrollmentId, Function.identity()));
         return BaseSheetQueryService.summary(records,
-                BaseSheetQueryService.idsOf(enrollmentRepository.findBaseRoster(seasonId, track)),
+                BaseSheetQueryService.idsOf(enrollmentRepository.findTrackRoster(seasonId,
+                        MemberEnrollment.SeasonRole.BASE, track)),
                 AttendanceSession.ActivityType.BASE);
     }
 }

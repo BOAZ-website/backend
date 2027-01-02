@@ -4,6 +4,7 @@ import com.boaz.backend.domain.attendance.dto.response.BaseSheetResponse;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
+import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonBaseWeekday;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
@@ -41,8 +42,8 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class BaseSheetQueryService {
 
-    /** 병행 아님 → 기수 내림차순 → 이름 → 동명이인 표시(NULL 먼저). */
-    private static Comparator<RosterRow> rowOrder(Track track) {
+    /** 병행 아님 → 기수 내림차순 → 이름 → 동명이인 표시(NULL 먼저). ADV 부문 출석 현황(ATT-85)도 쓴다. */
+    static Comparator<RosterRow> rowOrder(Track track) {
         return Comparator.comparing((RosterRow r) -> isParallel(r, track))
                 .thenComparing(r -> r.member().getTerm(), Comparator.reverseOrder())
                 .thenComparing(r -> r.member().getName())
@@ -84,7 +85,8 @@ public class BaseSheetQueryService {
 
         Map<Long, AttendanceSession> sessionByWeek = sessionsByWeek(stored, weeks, track);
         Map<Long, Map<Long, AttendanceRecord>> recordsByWeek = recordsByWeek(sessionByWeek);
-        List<RosterRow> roster = enrollmentRepository.findBaseRoster(season.getId(), track).stream()
+        List<RosterRow> roster = enrollmentRepository.findTrackRoster(season.getId(),
+                        MemberEnrollment.SeasonRole.BASE, track).stream()
                 .sorted(rowOrder(track)).toList();
         List<BaseSheetResponse.Row> rows = roster.stream()
                 .map(row -> toRow(row, track, weeks, stored, recordsByWeek)).toList();
@@ -160,7 +162,7 @@ public class BaseSheetQueryService {
     }
 
     /** 병행 부문이 이 부문인 행. 회원 부문을 나중에 고쳐 두 부문이 같아져도 병행으로 본다. */
-    private static boolean isParallel(RosterRow row, Track track) {
+    static boolean isParallel(RosterRow row, Track track) {
         return row.enrollment().getParallelTrack() == track;
     }
 
@@ -174,13 +176,18 @@ public class BaseSheetQueryService {
      */
     static BaseSheetResponse.Summary summary(Map<Long, AttendanceRecord> records, List<Long> roster,
                                              AttendanceSession.ActivityType activityType) {
-        Map<AttendanceRecord.Status, Long> counts = roster.stream()
-                .map(records::get).filter(Objects::nonNull)
-                .collect(Collectors.groupingBy(AttendanceRecord::getStatus, Collectors.counting()));
-        int recorded = counts.values().stream().mapToInt(Long::intValue).sum();
+        return summary(roster.stream().map(records::get).filter(Objects::nonNull).map(AttendanceRecord::getStatus)
+                .toList(), roster.size(), activityType);
+    }
+
+    /** {@code recorded}는 명단 회원의 기록 상태다. 기록이 여러 출석부에 나뉜 ADV 부문 출석 현황(ATT-85)이 바로 쓴다. */
+    static BaseSheetResponse.Summary summary(List<AttendanceRecord.Status> recorded, int rosterSize,
+                                             AttendanceSession.ActivityType activityType) {
+        Map<AttendanceRecord.Status, Long> counts = recorded.stream()
+                .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
         List<BaseSheetResponse.StatusCount> statusCounts = activityType.allowedStatuses().stream()
                 .filter(counts::containsKey)
                 .map(status -> new BaseSheetResponse.StatusCount(status, counts.get(status).intValue())).toList();
-        return new BaseSheetResponse.Summary(roster.size(), recorded, roster.size() - recorded, statusCounts);
+        return new BaseSheetResponse.Summary(rosterSize, recorded.size(), rosterSize - recorded.size(), statusCounts);
     }
 }

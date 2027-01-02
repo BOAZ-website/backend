@@ -62,7 +62,7 @@ import static org.mockito.Mockito.when;
         AdvRosterPolicy.class, SubmissionEvidenceStorage.class, EffectivePermissions.class, ScopeGuard.class,
         MutableClock.Config.class})
 @ActiveProfiles("test")
-@DisplayName("HOST ADV 주차 입력 화면 조회")
+@DisplayName("ATT-68 HOST ADV 주차 입력 화면 조회")
 class AdvLeaderWeekQueryServiceTest extends TestcontainersBase {
 
     private static final OffsetDateTime URL_EXPIRES_AT = OffsetDateTime.parse("2026-08-12T09:05:00+09:00");
