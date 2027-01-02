@@ -87,6 +87,13 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
         }
     }
 
+    /** 부문 입력 주차의 기록. {@link #leaderEntryFrom}을 부르지 않으면 모든 주차가 부문 입력 주차다. */
+    private void trackRecords(Track track, Status status, int... weekNos) {
+        for (int weekNo : weekNos) {
+            fx.advTrackRecord(track, s.week(weekNo), adv, status);
+        }
+    }
+
     private ParallelAbsence absenceOf(MemberEnrollment enrollment) {
         em.flush();
         em.clear();
@@ -103,7 +110,7 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
     @DisplayName("TC-001 ATT-72 예시: 3·4주차 결석, 5주차 휴강, 6·7주차 결석이면 연속 4주다(BASE 병행과 ADV 병행 모두)")
     void specExample() {
         baseRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 3, 4, 6, 7);
-        advRecords(analysis, Status.EXCUSED_ABSENCE, 3, 4, 6, 7);
+        trackRecords(Track.ANALYSIS, Status.EXCUSED_ABSENCE, 3, 4, 6, 7);
 
         for (MemberEnrollment enrollment : List.of(base, adv)) {
             assertThat(absenceOf(enrollment)).isEqualTo(new ParallelAbsence(4, 4));
@@ -127,11 +134,11 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-003 인정결석, 무단지각(3회여도 환산하지 않음), 지각, 조퇴, 비대면은 결석이 아니고 연속을 끊는다")
     void notAbsences() {
-        advRecords(analysis, Status.UNEXCUSED_ABSENCE, 1, 3, 6, 8);
-        advRecords(analysis, Status.APPROVED_ABSENCE, 2);
-        advRecords(analysis, Status.UNEXCUSED_LATE, 4, 7, 9);
-        advRecords(analysis, Status.LATE, 10);
-        advRecords(analysis, Status.REMOTE, 11);
+        trackRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 1, 3, 6, 8);
+        trackRecords(Track.ANALYSIS, Status.APPROVED_ABSENCE, 2);
+        trackRecords(Track.ANALYSIS, Status.UNEXCUSED_LATE, 4, 7, 9);
+        trackRecords(Track.ANALYSIS, Status.LATE, 10);
+        trackRecords(Track.ANALYSIS, Status.REMOTE, 11);
 
         assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(4, 1));
     }
@@ -140,7 +147,7 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
     @DisplayName("TC-004 본래 부문의 결석과 다른 회원의 결석은 세지 않는다. 여러 등록을 한 번에 계산한다")
     void onlyParallelTrack() {
         baseRecords(Track.ENGINEERING, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
-        advRecords(own, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
+        trackRecords(Track.ENGINEERING, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
         baseRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 6);
         em.flush();
         em.clear();
@@ -151,7 +158,7 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-005 ADV 마감 뒤 미제출은 결석으로 센다. 직접 입력 구간의 미기록, 승인 대기 제출, 휴강, 마감 전 주차는 세지 않는다")
+    @DisplayName("TC-005 ADV 마감 뒤 미제출은 결석으로 센다. 부문 입력 주차의 미기록, 승인 대기 제출, 휴강, 마감 전 주차는 세지 않는다")
     void missingSubmission() {
         leaderEntryFrom(6);
         // 휴강을 건너뛴 ADV 6주차는 공통 7주차다. 7~11주차가 리더 입력 구간이고 마감됐다.
@@ -166,7 +173,7 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
     @Test
     @DisplayName("TC-006 휴강 주차: ADV는 공식 기록이 있으면 대상이라 결석을 세고 출석이면 연속을 끊는다. BASE는 기록이 있어도 뺀다")
     void voidWeek() {
-        advRecords(analysis, Status.UNEXCUSED_ABSENCE, 3, 4, 5, 6);
+        trackRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 3, 4, 5, 6);
         baseRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 3, 4, 5, 6);
         assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(4, 4));
         assertThat(absenceOf(base)).isEqualTo(new ParallelAbsence(3, 3));
@@ -174,9 +181,9 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
         MemberEnrollment attended = enroll("휴강출석", SeasonRole.ADV);
         fx.addMember(analysis, attended);
         for (int weekNo : new int[]{3, 4, 6, 7}) {
-            fx.advRecord(analysis, s.week(weekNo), attended, Status.UNEXCUSED_ABSENCE);
+            fx.advTrackRecord(Track.ANALYSIS, s.week(weekNo), attended, Status.UNEXCUSED_ABSENCE);
         }
-        fx.advRecord(analysis, s.week(5), attended, Status.PRESENT);
+        fx.advTrackRecord(Track.ANALYSIS, s.week(5), attended, Status.PRESENT);
         assertThat(absenceOf(attended)).isEqualTo(new ParallelAbsence(4, 2));
     }
 
@@ -196,7 +203,7 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
     void leave() {
         leaderEntryFrom(5);
         baseRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
-        advRecords(analysis, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
+        trackRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 1, 2, 3, 4);
 
         fx.setOnLeave(base, true);
         fx.setOnLeave(adv, true);
@@ -269,5 +276,37 @@ class ParallelAbsenceCalculatorTest extends TestcontainersBase {
 
         // 3주차 기록과 9~11주차 미제출. 그 사이 배정 전 주차는 대상이 아니다.
         assertThat(absenceOf(late)).isEqualTo(new ParallelAbsence(4, 4));
+    }
+
+    @Test
+    @DisplayName("TC-013 ADV 부문 입력 주차의 기록은 팀이 없어도, 늦게 배정되거나 팀을 옮겨도 센다. 팀이 없는 회원의 미기록 주차는 대상이 "
+            + "아니라 연속을 끊지 않는다")
+    void trackRecordsWithoutTeam() {
+        leaderEntryFrom(6);
+        MemberEnrollment noTeam = enroll("팀없음", SeasonRole.ADV);
+        for (int weekNo : new int[]{1, 2, 4, 6}) {
+            fx.advTrackRecord(Track.ANALYSIS, s.week(weekNo), noTeam, Status.UNEXCUSED_ABSENCE);
+        }
+        assertThat(absenceOf(noTeam)).isEqualTo(new ParallelAbsence(4, 4));
+
+        // 10주차에 배정되면 마감된 10·11주차 미제출이 이어진다. 배정 전 7~9주차는 대상이 아니다.
+        fx.addMember(analysis, noTeam, s.week(10).getStartDate());
+        assertThat(absenceOf(noTeam)).isEqualTo(new ParallelAbsence(6, 6));
+    }
+
+    @Test
+    @DisplayName("TC-014 부문 입력 주차의 결석과 팀 입력 주차의 결석을 이어서 센다. 병행을 포기해 "
+            + "팀에서 빠진 회원도 포기일 전 부문 기록을 센다")
+    void trackAndTeamWeeks() {
+        leaderEntryFrom(4);
+        trackRecords(Track.ANALYSIS, Status.UNEXCUSED_ABSENCE, 2, 3);
+        advRecords(analysis, Status.EXCUSED_ABSENCE, 4, 6);
+        advRecords(analysis, Status.PRESENT, 7, 8, 9, 10, 11);
+        assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(4, 4));
+
+        em.getEntityManager().createQuery("DELETE FROM GroupMembership gm WHERE gm.groupId = :id")
+                .setParameter("id", analysis.getId()).executeUpdate();
+        fx.quitParallel(adv, s.week(4).getStartDate(), ParallelQuitType.GIVE_UP);
+        assertThat(absenceOf(adv)).isEqualTo(new ParallelAbsence(2, 2));
     }
 }
