@@ -87,6 +87,8 @@ server:
   tomcat:
     # 업로드 한도를 넘은 요청의 남은 본문을 읽고 버리는 크기. 기본 2MB를 넘게 남으면 400 응답 전에 연결을 끊는다
     max-swallow-size: 50MB
+    # multipart 파트 하나의 헤더 한도. 기본 512B면 긴 한글 파일 이름을 올릴 때 거부된다(#339)
+    max-part-header-size: 8KB
   forward-headers-strategy: native
 
 springdoc:
@@ -136,7 +138,7 @@ logging:
     com.boaz: INFO
   file:
     name: /var/log/boaz/application.log
-  # 파일 로그를 한 줄에 한 건인 JSON(ECS 형식)으로 쓴다. 스택 트레이스도 같은 줄(error.stack_trace)에 들어가고,
+  # 파일 로그를 한 줄에 한 건인 JSON(ECS 형식)으로 쓴다. 스택 트레이스도 같은 줄(error 안의 stack_trace)에 들어가고,
   # MDC의 requestId와 요청 로그 필드(method, path, status, durationMs, user, clientIp)가 JSON 필드로 남는다.
   # 콘솔 출력은 텍스트 그대로다.
   structured:

@@ -88,7 +88,7 @@ class StructuredLogFormatTest {
         String line = encode(appender.list.get(0));
         assertThat(line.strip()).doesNotContain("\n");
         JsonNode json = objectMapper.readTree(line);
-        assertThat(json.get("log.level").asText()).isEqualTo("INFO");
+        assertThat(json.at("/log/level").asText()).isEqualTo("INFO");
         assertThat(json.get("requestId").asText()).isEqualTo("abcDEF123_-==");
         assertThat(json.get("method").asText()).isEqualTo("GET");
         assertThat(json.get("path").asText()).isEqualTo("/api/v1/faqs");
@@ -107,9 +107,9 @@ class StructuredLogFormatTest {
         String line = encode(appender.list.get(0));
         assertThat(line.strip()).doesNotContain("\n");
         JsonNode json = objectMapper.readTree(line);
-        assertThat(json.get("log.level").asText()).isEqualTo("ERROR");
+        assertThat(json.at("/log/level").asText()).isEqualTo("ERROR");
         assertThat(json.get("requestId").asText()).isEqualTo("srv-test");
-        assertThat(json.get("error.type").asText()).isEqualTo(IllegalStateException.class.getName());
-        assertThat(json.get("error.stack_trace").asText()).contains("boom").contains("\n\tat ");
+        assertThat(json.at("/error/type").asText()).isEqualTo(IllegalStateException.class.getName());
+        assertThat(json.at("/error/stack_trace").asText()).contains("boom").contains("\n\tat ");
     }
 }
