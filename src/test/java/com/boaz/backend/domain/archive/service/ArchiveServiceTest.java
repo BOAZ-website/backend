@@ -18,6 +18,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -468,6 +469,76 @@ class ArchiveServiceTest {
                         .isInstanceOf(CustomException.class)
                         .extracting("errorCode").isEqualTo(ErrorCode.INVALID_PAGINATION);
             }
+        }
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // ARC-01 이미지 URL CDN 변환
+    // ──────────────────────────────────────────────────────────────────────────
+    @Nested
+    @DisplayName("ARC-01 이미지 URL CDN 변환")
+    class ImageCdnUrl {
+
+        private static final String S3 = "https://test-archiving-bucket.s3.ap-northeast-2.amazonaws.com/";
+        private static final String CDN = "https://static.bigdataboaz.com";
+
+        private String imageUrlOf(String storedUrl, String cdnUrl) {
+            ReflectionTestUtils.setField(archiveService, "archivingBucket", "test-archiving-bucket");
+            ReflectionTestUtils.setField(archiveService, "region", "ap-northeast-2");
+            ReflectionTestUtils.setField(archiveService, "archivingCdnUrl", cdnUrl);
+            Archive archive = Archive.builder()
+                    .term(26).category(Category.PROJECT).title("제목")
+                    .track(Track.ENGINEERING).imageUrl(storedUrl)
+                    .build();
+            when(archiveRepository.searchArchives(any(), any(), any(), any(), any()))
+                    .thenReturn(new PageImpl<>(List.of(archive), PageRequest.of(0, 6), 1L));
+
+            return archiveService.searchArchives(Category.PROJECT, Track.ALL, null, null, 1, 6)
+                    .getPosts().get(0).getImageUrl();
+        }
+
+        @Test
+        @DisplayName("TC-031 아카이브 버킷 S3 주소 → CDN 주소")
+        void s3_url_to_cdn() {
+            assertThat(imageUrlOf(S3 + "projects/a.png", CDN)).isEqualTo(CDN + "/projects/a.png");
+        }
+
+        @Test
+        @DisplayName("TC-032 CDN 설정값 끝 슬래시 → 겹치지 않음")
+        void cdn_trailing_slash() {
+            assertThat(imageUrlOf(S3 + "projects/a.png", CDN + "/")).isEqualTo(CDN + "/projects/a.png");
+        }
+
+        @Test
+        @DisplayName("TC-033 한글 경로·인코딩된 경로는 그대로 유지")
+        void path_preserved() {
+            assertThat(imageUrlOf(S3 + "projects/한글 이미지.png", CDN))
+                    .isEqualTo(CDN + "/projects/한글 이미지.png");
+            assertThat(imageUrlOf(S3 + "projects/%ED%95%9C%EA%B8%80+a.png", CDN))
+                    .isEqualTo(CDN + "/projects/%ED%95%9C%EA%B8%80+a.png");
+        }
+
+        @Test
+        @DisplayName("TC-034 다른 도메인·다른 버킷 → 그대로")
+        void other_domain() {
+            String otherDomain = "http://img.example.com/test.jpg";
+            String otherBucket = "https://other-bucket.s3.ap-northeast-2.amazonaws.com/a.png";
+
+            assertThat(imageUrlOf(otherDomain, CDN)).isEqualTo(otherDomain);
+            assertThat(imageUrlOf(otherBucket, CDN)).isEqualTo(otherBucket);
+        }
+
+        @Test
+        @DisplayName("TC-035 imageUrl=null → null")
+        void null_url() {
+            assertThat(imageUrlOf(null, CDN)).isNull();
+        }
+
+        @Test
+        @DisplayName("TC-036 CDN 설정 없음(null·빈 값) → 변환하지 않음")
+        void no_cdn_config() {
+            assertThat(imageUrlOf(S3 + "a.png", null)).isEqualTo(S3 + "a.png");
+            assertThat(imageUrlOf(S3 + "a.png", "")).isEqualTo(S3 + "a.png");
         }
     }
 

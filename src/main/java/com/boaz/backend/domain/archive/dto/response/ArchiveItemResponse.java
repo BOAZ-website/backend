@@ -37,7 +37,7 @@ public class ArchiveItemResponse {
     @Schema(description = "트랙", example = "ENGINEERING")
     private Track track;
 
-    @Schema(description = "이미지 URL", example = "https://boaz-archiving.s3.ap-northeast-2.amazonaws.com/projects/sample.png")
+    @Schema(description = "이미지 URL", example = "https://static.bigdataboaz.com/projects/sample.png")
     private String imageUrl;
 
     @Schema(description = "관련 링크(JSON)", example = "{\"slideshare\": \"https://www.slideshare.net/example\"}")
@@ -47,17 +47,25 @@ public class ArchiveItemResponse {
     private LocalDate contentDate;
 
     // DB에서 가져온 Entity 객체를 API 응답용 DTO 객체로 변환 
-    public static ArchiveItemResponse from(Archive archive) {
+    public static ArchiveItemResponse from(Archive archive, String s3UrlPrefix, String cdnUrl) {
         return ArchiveItemResponse.builder()
             .id(archive.getId())
             .term(archive.getTerm())
             .title(archive.getTitle())
             .teamName(archive.getTeamName())
             .track(archive.getTrack())
-            .imageUrl(archive.getImageUrl())
+            .imageUrl(toCdnUrl(archive.getImageUrl(), s3UrlPrefix, cdnUrl))
             .links(parseLinks(archive.getLinks()))
             .contentDate(archive.getContentDate())
             .build();
+    }
+
+    // 아카이브 버킷의 S3 도메인만 CDN 도메인으로 바꾼다. 경로(key)는 인코딩 상태 그대로 둔다.
+    private static String toCdnUrl(String url, String s3UrlPrefix, String cdnUrl) {
+        if (url == null || cdnUrl == null || cdnUrl.isBlank() || !url.startsWith(s3UrlPrefix)) {
+            return url;
+        }
+        return cdnUrl.replaceAll("/+$", "") + "/" + url.substring(s3UrlPrefix.length());
     }
 
     // links JSON 문자열을 JsonNode로 변환

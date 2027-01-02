@@ -14,6 +14,7 @@ import com.boaz.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -27,6 +28,16 @@ public class ArchiveService {
 
     private static final int MAX_PAGE_SIZE = 100; 
     private final ArchiveRepository archiveRepository;
+
+    @Value("${spring.cloud.aws.s3.archiving-bucket}")
+    private String archivingBucket;
+
+    @Value("${spring.cloud.aws.region.static}")
+    private String region;
+
+    // 값이 없는 환경에서는 저장된 이미지 주소를 그대로 내려준다.
+    @Value("${spring.cloud.aws.s3.archiving-cdn-url:}")
+    private String archivingCdnUrl;
 
     // 컨트롤러가 넘겨준 값들을 서비스가 받는 부분 
     public ArchivePageResponse searchArchives(
@@ -61,8 +72,9 @@ public class ArchiveService {
 
         // 조회된 DB 엔티티를 프론트 응답용 DTO로 변환
         // Page.map()을 사용하면 페이지 정보는 유지하면서 content만 변환됨. 
+        String s3UrlPrefix = "https://" + archivingBucket + ".s3." + region + ".amazonaws.com/";
         Page<ArchiveItemResponse> itemPage = 
-            archives.map(ArchiveItemResponse::from);
+            archives.map(archive -> ArchiveItemResponse.from(archive, s3UrlPrefix, archivingCdnUrl));
 
         // 페이지 메타데이터 + 게시글 목록을 포함한 응답 DTO로 변환  
         return ArchivePageResponse.from(itemPage);   
