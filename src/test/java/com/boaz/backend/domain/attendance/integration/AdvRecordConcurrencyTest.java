@@ -7,6 +7,7 @@ import com.boaz.backend.domain.attendance.dto.request.AdvTrackRecordsRequest;
 import com.boaz.backend.domain.attendance.dto.request.BaseRecordsRequest;
 import com.boaz.backend.domain.attendance.dto.request.EnrollmentUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.request.SeasonCreateRequest;
+import com.boaz.backend.domain.attendance.dto.request.SeasonUpdateRequest;
 import com.boaz.backend.domain.attendance.dto.response.AdvRecordsResponse;
 import com.boaz.backend.domain.attendance.dto.response.AdvTrackRecordsResponse;
 import com.boaz.backend.domain.attendance.dto.response.BaseRecordsResponse;
@@ -525,6 +526,28 @@ class AdvRecordConcurrencyTest extends TestcontainersBase {
         assertThat(records(minsu)).isZero();
     }
 
+    @Test
+    @DisplayName("ATT-42 TC-026 [예외] 일정 수정(ATT-04)이 그 주차를 지우는 중에 온 입력은 기다렸다가 404 WEEK_NOT_FOUND다")
+    void weekRemoved() throws Exception {
+        Long minsu = enroll("김민수", null);
+        Long teamId = team("ADV 1팀", minsu);
+
+        List<Outcome> outcomes = removeLastWeekThen(save(22, teamId, minsu, Status.PRESENT));
+
+        assertThat(outcomes.get(0).error()).isNull();
+        assertThat(outcomes.get(1).code()).isEqualTo(ErrorCode.WEEK_NOT_FOUND);
+    }
+
+    /** 학기를 한 주 줄여 마지막 22주차를 지우는 수정이 커밋하기 전에 {@code action}을 보낸다. 일정은 준비 중인 반기만 고칠 수 있다. */
+    private List<Outcome> removeLastWeekThen(Callable<?> action) throws Exception {
+        jdbc.update("UPDATE activity_season SET status = 'DRAFT' WHERE id = ?", seasonId);
+        SeasonUpdateRequest shorter = SeasonRequests.read(Map.of("periods",
+                List.of(SeasonRequests.period("SEMESTER", "2026-08-31", "2026-12-06"))), SeasonUpdateRequest.class);
+        CountDownLatch removed = new CountDownLatch(1);
+        doAnswer(holdingFirstCall(weekRepository, removed)).when(weekRepository).deleteAll(any());
+        return runConcurrently(() -> seasonService.update(seasonId, shorter), after(removed, action));
+    }
+
     // ── ATT-86 ──────────────────────────────────────────────────────
 
     @Test
@@ -599,5 +622,16 @@ class AdvRecordConcurrencyTest extends TestcontainersBase {
         assertThat(onlyTrackResult(updateFirst.get(1))).isEqualTo(Result.INVALID);
         assertThat(onlyTrackResult(saveFirst.get(0))).isEqualTo(Result.CREATED);
         assertThat(saveFirst.get(1).code()).isEqualTo(ErrorCode.ENROLLMENT_IN_USE);
+    }
+
+    @Test
+    @DisplayName("ATT-86 TC-014 [예외] 일정 수정(ATT-04)이 그 주차를 지우는 중에 온 입력은 기다렸다가 404 WEEK_NOT_FOUND다")
+    void trackWeekRemoved() throws Exception {
+        Long minsu = enroll("김민수", null);
+
+        List<Outcome> outcomes = removeLastWeekThen(saveTrack(22, minsu, Status.PRESENT));
+
+        assertThat(outcomes.get(0).error()).isNull();
+        assertThat(outcomes.get(1).code()).isEqualTo(ErrorCode.WEEK_NOT_FOUND);
     }
 }

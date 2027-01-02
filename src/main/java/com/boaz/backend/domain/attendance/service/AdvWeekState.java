@@ -4,6 +4,7 @@ import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
+import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -41,10 +42,14 @@ public record AdvWeekState(EntryMode entryMode, boolean voided, boolean closed) 
                 today.isAfter(week.endDate()));
     }
 
-    /** 저장된 주차 하나의 상태. 쓰기 요청이 반기를 잠근 뒤 읽은 일정으로 부른다. */
+    /**
+     * 저장된 주차 하나의 상태. 쓰기 요청이 반기를 잠근 뒤 읽은 일정으로 부른다. 잠그기 전에 확인한 주차를 일정 수정(ATT-04)이
+     * 지웠으면 404다.
+     */
     static AdvWeekState of(StoredSeasonSchedule stored, Long weekId, LocalDate today) {
         SeasonSchedule.Week week = stored.schedule().weeks().stream()
-                .filter(w -> stored.stored(w.weekNo()).getId().equals(weekId)).findFirst().orElseThrow();
+                .filter(w -> stored.stored(w.weekNo()).getId().equals(weekId)).findFirst()
+                .orElseThrow(() -> new CustomException(ErrorCode.WEEK_NOT_FOUND));
         return of(stored.season(), stored.schedule(), week, today);
     }
 
