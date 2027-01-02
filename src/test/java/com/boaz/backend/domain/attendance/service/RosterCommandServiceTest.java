@@ -131,10 +131,10 @@ class RosterCommandServiceTest extends TestcontainersBase {
                             tuple(jihun.getId(), SeasonRole.ADV, false, Track.ENGINEERING, false, "병행", 0L, false),
                             tuple(yujin.getId(), SeasonRole.COMPLETED, true, null, null, null, 0L, false));
             assertThat(response.enrollments().get(0).enrollment())
-                    .extracting(RosterResponse.Enrollment::baseSessionPresented, RosterResponse.Enrollment::leaveOn,
+                    .extracting(RosterResponse.Enrollment::baseSessionPresented, RosterResponse.Enrollment::isOnLeave,
                             RosterResponse.Enrollment::parallelQuitOn, RosterResponse.Enrollment::parallelQuitType,
                             RosterResponse.Enrollment::parallelQuitReason)
-                    .containsExactly(false, null, null, null, null);
+                    .containsExactly(false, false, null, null, null);
             assertThat(response.enrollments().get(1).enrollment())
                     .extracting(RosterResponse.Enrollment::name, RosterResponse.Enrollment::memberStatus,
                             RosterResponse.Enrollment::groups, RosterResponse.Enrollment::isCancelled)
@@ -149,7 +149,7 @@ class RosterCommandServiceTest extends TestcontainersBase {
             Member jihun = member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE);
             MemberEnrollment old = fx.enroll(jihun, season, SeasonRole.BASE, Track.VISUALIZATION);
             MemberEnrollment managed = em.find(MemberEnrollment.class, old.getId());
-            managed.changeActivity(true, LocalDate.of(2026, 8, 10), LocalDate.of(2026, 8, 3), ParallelQuitType.GIVE_UP,
+            managed.changeActivity(true, true, LocalDate.of(2026, 8, 3), ParallelQuitType.GIVE_UP,
                     "취업으로 참여가 어려움");
             fx.cancel(old);
             long cancelledVersion = reload(old.getId()).getVersion();
@@ -168,10 +168,10 @@ class RosterCommandServiceTest extends TestcontainersBase {
                             MemberEnrollment::getParallelTrack, MemberEnrollment::getNote)
                     .containsExactly(SeasonRole.COMPLETED, true, null, "다시 참여");
             assertThat(saved)
-                    .extracting(MemberEnrollment::getBaseSessionPresented, MemberEnrollment::getLeaveOn,
+                    .extracting(MemberEnrollment::getBaseSessionPresented, MemberEnrollment::getIsOnLeave,
                             MemberEnrollment::getParallelQuitOn, MemberEnrollment::getParallelQuitType,
                             MemberEnrollment::getParallelQuitReason)
-                    .containsExactly(false, null, null, null, null);
+                    .containsExactly(false, false, null, null, null);
             assertThat(countEnrollments()).isEqualTo(1);
         }
 
@@ -600,30 +600,27 @@ class RosterCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-022 leave_on은 반기 기간의 첫날과 마지막 날까지 받고 null이면 지운다. 회원 상태와 소속은 그대로다. "
-                + "[예외] 기간 밖, 수정 뒤 COMPLETED인데 값이 있음 → 400")
-        void leaveOn() {
+        @DisplayName("TC-022 is_on_leave를 true로 바꾸고 false로 되돌린다. 회원 상태와 소속은 그대로다. "
+                + "[예외] null, 수정 뒤 COMPLETED인데 true → 400")
+        void isOnLeave() {
             seasonPeriods();
             ActivityGroup study = fx.generalStudy(em.getEntityManager().createQuery(
                     "SELECT p FROM SeasonPeriod p WHERE p.periodType = 'VACATION'", SeasonPeriod.class)
                     .getSingleResult(), "일반 스터디");
             fx.addMember(study, enrollment);
 
-            assertThat(errorOf(fields(0, "leaveOn", LocalDate.of(2026, 7, 5)))).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
-            assertThat(errorOf(fields(0, "leaveOn", LocalDate.of(2026, 12, 21))))
-                    .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
-            assertThat(errorOf(fields(0, "leaveOn", LocalDate.of(2026, 7, 6)))).isNull();
+            assertThat(errorOf(fields(0, "isOnLeave", null))).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
             RosterResponse.Enrollment response = service.updateEnrollment(enrollment.getId(),
-                    fields(1, "leaveOn", LocalDate.of(2026, 12, 20)));
-            assertThat(response.leaveOn()).isEqualTo(LocalDate.of(2026, 12, 20));
+                    fields(0, "isOnLeave", true));
+            assertThat(response.isOnLeave()).isTrue();
             assertThat(response.memberStatus()).isEqualTo(Member.Status.ACTIVE);
             assertThat(response.groups()).hasSize(1);
 
-            assertThat(errorOf(fields(2, "seasonRole", SeasonRole.COMPLETED, "parallelTrack", null)))
+            assertThat(errorOf(fields(1, "seasonRole", SeasonRole.COMPLETED, "parallelTrack", null)))
                     .isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
-            assertThat(errorOf(fields(2, "seasonRole", SeasonRole.COMPLETED, "parallelTrack", null, "leaveOn", null)))
+            assertThat(errorOf(fields(1, "seasonRole", SeasonRole.COMPLETED, "parallelTrack", null, "isOnLeave", false)))
                     .isNull();
-            assertThat(reload(enrollment.getId()).getLeaveOn()).isNull();
+            assertThat(reload(enrollment.getId()).getIsOnLeave()).isFalse();
         }
 
         @Test

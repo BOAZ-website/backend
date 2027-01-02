@@ -19,6 +19,7 @@ import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
+import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
@@ -54,6 +55,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.doThrow;
 
 /** 그룹 생성·수정·삭제(ATT-26·27·28). 실제 MySQL에 반기·기간·회원·등록을 저장해 확인한다. 동시 요청은 {@code GroupConcurrencyTest}가 본다. */
@@ -69,6 +71,7 @@ class GroupCommandServiceTest extends TestcontainersBase {
     @Autowired TestEntityManager em;
     @Autowired GroupCommandService service;
     @Autowired GroupQueryService queryService;
+    @Autowired MutableClock clock;
     @MockitoSpyBean SeasonWriteGuard seasonWriteGuard;
 
     private AttendanceFixtures fx;
@@ -83,6 +86,7 @@ class GroupCommandServiceTest extends TestcontainersBase {
         season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
         schedule = fx.schedule(season, LocalDate.of(2026, 7, 6), LocalDate.of(2026, 8, 30),
                 LocalDate.of(2026, 8, 31), LocalDate.of(2026, 12, 20));
+        clock.setToday(LocalDate.of(2026, 9, 1));
     }
 
     private Long vacation() {
@@ -239,6 +243,24 @@ class GroupCommandServiceTest extends TestcontainersBase {
             assertThat(count("group_membership", advTeam.id())).isEqualTo(2);
             assertThat(count("group_membership", mm.id())).isEqualTo(2);
             assertThat(count("admin_group_leader", study.id())).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("TC-032 그룹장을 포함한 구성원 모두의 배정일은 그룹을 만든 날(Asia/Seoul)이다")
+        void assignedOn() {
+            Long leader = enroll("박지훈", Track.ENGINEERING).getId();
+            Long member = enroll("이서연", Track.ENGINEERING).getId();
+            clock.setNow(LocalDateTime.of(2026, 9, 14, 0, 0));
+
+            Long groupId = service.create(season.getId(), adv("ADV 1팀", leader, member)).id();
+
+            em.clear();
+            assertThat(em.getEntityManager().createQuery(
+                            "SELECT gm FROM GroupMembership gm WHERE gm.groupId = :groupId", GroupMembership.class)
+                    .setParameter("groupId", groupId).getResultList())
+                    .extracting(GroupMembership::getEnrollmentId, GroupMembership::getAssignedOn)
+                    .containsExactlyInAnyOrder(tuple(leader, LocalDate.of(2026, 9, 14)),
+                            tuple(member, LocalDate.of(2026, 9, 14)));
         }
 
         @Test

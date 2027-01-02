@@ -26,7 +26,7 @@ public class AdvLeaderSubmissionRequest extends BaseRequest {
 
     @NotNull(message = "items는 필수입니다.")
     @Valid
-    @Schema(description = "팀 현재 구성원 전원의 항목. 같은 등록 중복 불가")
+    @Schema(description = "그 주차 출결 대상 팀원 전원의 항목. 같은 등록 중복 불가")
     private List<@NotNull(message = "items에 null 항목을 넣을 수 없습니다.") Item> items;
 
     @Getter

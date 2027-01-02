@@ -72,6 +72,9 @@ public record BaseSheetResponse(
             @Schema(description = "동명이인 표시값", nullable = true) String nameSuffix,
             @Schema(description = "기수", example = "28") Integer term,
             @Schema(description = "병행으로 이 부문 명단에 들어온 회원인지") boolean isParallel,
+            @Schema(description = "휴동 여부") Boolean isOnLeave,
+            @Schema(description = "병행 포기일. 병행 행에만 주고, 포기하지 않았으면 null", nullable = true)
+            LocalDate parallelQuitOn,
             @Schema(description = "주차별 칸. weeks와 같은 순서·길이") List<Cell> cells
     ) {
     }

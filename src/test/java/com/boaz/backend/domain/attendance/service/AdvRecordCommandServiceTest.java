@@ -15,6 +15,7 @@ import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.Result;
+import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
@@ -40,6 +41,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * ADV 출결 직접 입력(ATT-42). 실제 MySQL로 확인한다. 셀 판정의 세부(사유 글자 수 등)는 {@code AttendanceRecordServiceTest}가 보고,
@@ -359,5 +361,44 @@ class AdvRecordCommandServiceTest extends TestcontainersBase {
         assertThat(save(3, create(jihun, Status.PRESENT)).results().get(0).result()).isEqualTo(Result.CREATED);
         assertError(() -> service.save(request(s.week(3).getId(), analysis.getId(), create(jihun, Status.PRESENT)),
                 adminId), ErrorCode.SUBMISSION_PENDING);
+    }
+
+    @Test
+    @DisplayName("TC-020 휴동 회원의 셀은 새 입력도 정정도 INVALID(INVALID_INPUT_VALUE)이고 기록은 그대로다. 다른 셀은 저장한다")
+    void onLeaveMember() {
+        AttendanceRecord recorded = fx.advRecord(team, s.week(3), jihun, Status.LATE);
+        fx.setOnLeave(jihun, true);
+
+        AdvRecordsResponse response = save(3, correct(recorded, Status.PRESENT), create(seoyeon, Status.PRESENT));
+
+        assertThat(response.results()).extracting(BaseRecordsResponse.Result::result,
+                        BaseRecordsResponse.Result::errorCode)
+                .containsExactly(tuple(Result.INVALID, "INVALID_INPUT_VALUE"), tuple(Result.CREATED, null));
+        assertThat(em.find(AttendanceRecord.class, recorded.getId()).getStatus()).isEqualTo(Status.LATE);
+        assertThat(response.summary().totalCount()).isEqualTo(2);
+        assertThat(save(4, create(jihun, Status.PRESENT)).results().get(0).result()).isEqualTo(Result.INVALID);
+    }
+
+    @Test
+    @DisplayName("TC-021 배정 전 주차도 입력할 수 있지만 그 회원의 비대면은 응답의 팀 비대면에 세지 않는다. 배정한 주차부터 센다")
+    void remoteBeforeAssignment() {
+        MemberEnrollment haneul = fx.enroll(fx.member("정하늘"), season);
+        fx.addMember(team, haneul, s.week(4).getEndDate());
+
+        AdvRecordsResponse before = save(3, create(haneul, Status.REMOTE));
+        assertThat(before.results().get(0).result()).isEqualTo(Result.CREATED);
+        assertThat(before.isTeamRemote()).isFalse();
+        assertThat(save(4, create(haneul, Status.REMOTE)).isTeamRemote()).isTrue();
+    }
+
+    @Test
+    @DisplayName("TC-022 병행을 포기한 회원의 포기 뒤 주차도 운영진은 입력할 수 있다")
+    void parallelQuitMember() {
+        MemberEnrollment haneul = fx.enroll(fx.member("정하늘", null, 27, Track.ANALYSIS, Member.Status.ACTIVE), season,
+                MemberEnrollment.SeasonRole.ADV, Track.ENGINEERING);
+        fx.addMember(team, haneul);
+        fx.quitParallel(haneul, s.week(2).getStartDate(), MemberEnrollment.ParallelQuitType.GIVE_UP);
+
+        assertThat(save(3, create(haneul, Status.PRESENT)).results().get(0).result()).isEqualTo(Result.CREATED);
     }
 }

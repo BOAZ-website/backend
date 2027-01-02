@@ -21,6 +21,7 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -328,14 +329,33 @@ class AttendanceSchemaTest extends TestcontainersBase {
 
     @Test
     @DisplayName("TC-019 [예외] 병행 포기 종류에 GIVE_UP·FORCE_MAJEURE 밖의 값(SQL) → ck_member_enrollment_parallel_quit_type 위반. "
-            + "발표 여부의 DB 기본값은 FALSE다")
+            + "발표 여부와 휴동 여부의 DB 기본값은 FALSE다")
     void parallelQuitTypeCheck() {
         MemberEnrollment enrollment = fx.enroll(chulsu, season);
-        assertThat(nativeValue("SELECT base_session_presented + 0 FROM member_enrollment WHERE id = "
+        assertThat(nativeValue("SELECT base_session_presented + is_on_leave FROM member_enrollment WHERE id = "
                 + enrollment.getId())).hasToString("0");
 
         assertThatThrownBy(() -> insertBySql("UPDATE member_enrollment SET parallel_quit_type = 'LEAVE' WHERE id = "
                 + enrollment.getId()))
                 .rootCause().hasMessageContaining("ck_member_enrollment_parallel_quit_type");
+    }
+
+    @Test
+    @DisplayName("TC-020 구성원의 배정일은 넣은 날짜 그대로 저장되고, 배정일 없이 넣은 행(SQL)은 NULL이다")
+    void membershipAssignedOn() {
+        ActivityGroup group = fx.advTeam(season, "ADV A");
+        MemberEnrollment dated = fx.enroll(chulsu, season);
+        MemberEnrollment undated = fx.enroll(fx.member("영희"), season);
+
+        GroupMembership saved = em.persistFlushFind(GroupMembership.builder()
+                .groupId(group.getId()).enrollmentId(dated.getId()).activitySeasonId(season.getId())
+                .assignedOn(LocalDate.of(2026, 9, 14))
+                .build());
+        insertBySql("INSERT INTO group_membership (group_id, enrollment_id, activity_season_id) VALUES (%d, %d, %d)"
+                .formatted(group.getId(), undated.getId(), season.getId()));
+
+        assertThat(saved.getAssignedOn()).isEqualTo(LocalDate.of(2026, 9, 14));
+        assertThat(nativeValue("SELECT assigned_on FROM group_membership WHERE enrollment_id = " + undated.getId()))
+                .isNull();
     }
 }

@@ -11,6 +11,7 @@ import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
+import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.TeamMemberRow;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
 import com.boaz.backend.domain.attendance.service.AttendanceRecordService.WriteContext;
 import com.boaz.backend.global.exception.CustomException;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,7 +37,7 @@ import java.util.stream.Collectors;
  * {@code direct_edit_blocked_reason}과 같은 {@link AdvWeekState}로 막는다. 미래 주차와 휴강 주차는 막지 않으므로 휴강 변경(ATT-09)과
  * 겹쳐도 어느 쪽이 먼저든 저장한다.
  *
- * <p><b>잠금 순서.</b> 반기 S → 그룹 X({@link GroupWriteGuard}) → 셀의 반기 등록 S(id 오름차순) → 출석부(없으면 INSERT) →
+ * <p><b>잠금 순서.</b> 반기 S → 그룹 X({@link GroupWriteGuard}) → 팀원과 셀의 반기 등록 S(id 오름차순) → 출석부(없으면 INSERT) →
  * 기록. 그룹 X라 같은 팀의 직접 입력, 그룹 수정·삭제(ATT-27·28), 구성원 변경(ATT-29·30)과 한 줄로 선다. 잠금을 기다리는
  * 동안 커밋된 제출·소속을 일반 읽기로 보려고 READ COMMITTED로 실행한다. 격리 수준은 새 트랜잭션에서만 적용되므로 다른
  * 트랜잭션 안에서 부르지 않는다.
@@ -77,19 +79,21 @@ public class AdvRecordCommandService {
             throw new CustomException(blocked);
         }
 
-        Set<Long> members = rosterPolicy.lockMembers(groupId,
+        List<TeamMemberRow> roster = rosterPolicy.lockTeam(groupId,
                 cells.stream().map(BaseRecordsRequest.Cell::getEnrollmentId).toList());
+        // 휴동 회원의 셀만 거부한다. 배정 전 주차와 병행 포기 뒤 주차는 운영진이 입력할 수 있다.
+        Set<Long> editable = roster.stream().filter(row -> !row.getIsOnLeave())
+                .map(TeamMemberRow::getEnrollmentId).collect(Collectors.toSet());
         AttendanceSession session = sessionService.getOrCreate(
                 AttendanceSession.adv(group.getActivitySeasonId(), weekId, groupId));
         List<BaseRecordsResponse.Result> results =
-                BaseRecordCommandService.write(recordService, session, WriteContext.direct(adminId), members, cells);
+                BaseRecordCommandService.write(recordService, session, WriteContext.direct(adminId), editable, cells);
 
+        LocalDate weekEndDate = weekRepository.findById(weekId).orElseThrow().getEndDate();
         Map<Long, AttendanceRecord> records = recordRepository.findBySessionId(session.getId()).stream()
                 .collect(Collectors.toMap(AttendanceRecord::getEnrollmentId, Function.identity()));
         return new AdvRecordsResponse(new AdvWeekSheetResponse.Session(session.getId(), null),
-                AdvSheetQueryService.isTeamRemote(records.values()),
-                AdvSheetQueryService.summary(records,
-                        rosterPolicy.membersOf(List.of(groupId)).getOrDefault(groupId, List.of())),
-                results);
+                AdvSheetQueryService.isTeamRemote(records, roster, weekEndDate),
+                AdvSheetQueryService.summary(records, roster), results);
     }
 }

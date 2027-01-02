@@ -93,11 +93,13 @@ public class LeaderAttendanceController {
 
     @Operation(summary = "ADV 주차 출결 제출 (ATT-69)",
             description = "multipart: data(JSON), photo(첫 제출 필수, jpg·jpeg·png·webp), pdf(선택). 재제출 때 파일 파트를 보내면 같은 "
-                    + "종류의 현재 파일을 교체하고, 생략하면 유지한다. 첫 제출은 version null, 재제출은 조회한 version. items는 팀 "
-                    + "현재 구성원 전원이고 상태는 ADV 8종에서 인정결석을 뺀 7종이다. 마감 뒤 제출은 막지 않는다(지각 제출). "
+                    + "종류의 현재 파일을 교체하고, 생략하면 유지한다. 첫 제출은 version null, 재제출은 조회한 version. items는 그 "
+                    + "주차 출결 대상 팀원 전원이고(휴동, 병행 포기, 배정 전 팀원 제외) 상태는 ADV "
+                    + "8종에서 인정결석을 뺀 7종이다. 마감 뒤 제출은 막지 않는다(지각 제출). "
                     + "409: LEADER_ENTRY_NOT_OPEN, WEEK_NOT_STARTED, SUBMISSION_ALREADY_CONFIRMED, OPTIMISTIC_LOCK_CONFLICT. "
                     + "400: SUBMISSION_ITEM_NOT_MEMBER, SUBMISSION_EVIDENCE_REQUIRED, INVALID_FILE_TYPE, FILE_SIZE_EXCEEDED, "
-                    + "INVALID_INPUT_VALUE(팀원 누락, 같은 회원 중복, version 누락, 같은 종류 파일 2개), MISSING_PARAMETER(data 없음). "
+                    + "INVALID_INPUT_VALUE(대상 팀원 누락, 대상이 아닌 팀원 포함, 같은 회원 중복, version 누락, 같은 종류 파일 "
+                    + "2개), MISSING_PARAMETER(data 없음). "
                     + "담당 팀이 아니거나 반기가 ACTIVE가 아니면 403, 주차가 없거나 다른 반기 주차면 404 WEEK_NOT_FOUND.")
     @RequestBody(content = @Content(
             mediaType = MediaType.MULTIPART_FORM_DATA_VALUE,

@@ -144,7 +144,7 @@ class BaseSheetQueryServiceTest extends TestcontainersBase {
             assertThat(sheet.rows()).extracting(BaseSheetResponse.Row::enrollmentId)
                     .containsExactly(minsu.getId(), haneul.getId());
             assertThat(sheet.rows().get(0)).isEqualTo(new BaseSheetResponse.Row(minsu.getId(), minsu.getMemberId(),
-                    "김민수", null, 28, false, List.of(new BaseSheetResponse.Cell(s.week(3).getId(),
+                    "김민수", null, 28, false, false, null, List.of(new BaseSheetResponse.Cell(s.week(3).getId(),
                     new BaseSheetResponse.Record(late.getId(), AttendanceRecord.Status.LATE,
                             AttendanceRecord.Source.DIRECT, 0L)))));
             assertThat(sheet.rows().get(1).cells()).containsExactly(new BaseSheetResponse.Cell(s.week(3).getId(),
@@ -223,6 +223,33 @@ class BaseSheetQueryServiceTest extends TestcontainersBase {
                             tuple(jihun.getId(), "박지훈", null, false),
                             tuple(corrected.getId(), "가나다", null, true),
                             tuple(parallel.getId(), "이서연", null, true));
+        }
+
+        @Test
+        @DisplayName("TC-021 휴동·포기한 회원도 명단과 집계에 남기고 이미 있는 기록을 준다. 포기일은 병행으로 들어온 행에만 주고, 본래 "
+                + "부문 명단에서는 null이다")
+        void inactiveMembers() {
+            MemberEnrollment parallel = enroll("이서연", null, 28, Track.VISUALIZATION, SeasonRole.BASE,
+                    Track.ENGINEERING);
+            fx.quitParallel(parallel, LocalDate.of(2026, 7, 22), MemberEnrollment.ParallelQuitType.GIVE_UP);
+            record(session(s.week(3), LocalDate.of(2026, 7, 22)), minsu, AttendanceRecord.Status.LATE);
+            fx.setOnLeave(minsu, true);
+
+            BaseSheetResponse sheet = sheet(s.week(3).getId());
+
+            assertThat(sheet.rows()).extracting(BaseSheetResponse.Row::enrollmentId, BaseSheetResponse.Row::isOnLeave,
+                            BaseSheetResponse.Row::parallelQuitOn)
+                    .containsExactly(tuple(minsu.getId(), true, null), tuple(haneul.getId(), false, null),
+                            tuple(parallel.getId(), false, LocalDate.of(2026, 7, 22)));
+            assertThat(sheet.rows().get(0).cells().get(0).record().status()).isEqualTo(AttendanceRecord.Status.LATE);
+            assertThat(sheet.weeks().get(0).summary().totalCount()).isEqualTo(3);
+            assertThat(sheet.weeks().get(0).summary().recordedCount()).isEqualTo(1);
+
+            BaseSheetResponse own = service.getSheet(null, s.week(3).getId(), Track.VISUALIZATION);
+            assertThat(own.rows()).singleElement().satisfies(row -> {
+                assertThat(row.enrollmentId()).isEqualTo(parallel.getId());
+                assertThat(row.parallelQuitOn()).isNull();
+            });
         }
 
         @Test

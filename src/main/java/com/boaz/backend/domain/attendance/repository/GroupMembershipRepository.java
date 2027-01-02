@@ -105,7 +105,7 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
      */
     @Query("""
             SELECT gm.enrollmentId AS enrollmentId, g.id AS groupId, g.name AS name, g.groupType AS groupType,
-                   g.studyKind AS studyKind, g.track AS track
+                   g.studyKind AS studyKind, g.track AS track, gm.assignedOn AS assignedOn
             FROM GroupMembership gm
             JOIN ActivityGroup g ON g.id = gm.groupId AND g.deletedAt IS NULL
             WHERE gm.enrollmentId IN :enrollmentIds
@@ -124,6 +124,9 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
         ActivityGroup.StudyKind getStudyKind();
 
         Track getTrack();
+
+        /** 배정일. 컬럼을 추가하기 전에 배정했으면 null. */
+        LocalDate getAssignedOn();
     }
 
     /** 그룹 구성원과 회원 이름·기수·구분(ATT-25). 정렬은 호출하는 쪽이 한다. */
@@ -137,12 +140,17 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
             """)
     List<MemberRow> findMembers(@Param("groupId") Long groupId);
 
-    /** {@link #findMembers}를 여러 그룹에 한 번에 한다(ATT-41·42, {@code AdvRosterPolicy}). */
+    /**
+     * {@link #findMembers}를 여러 그룹에 한 번에 한다({@code AdvRosterPolicy}). 병행 포기일은 그룹 부문이 등록의 병행 부문일 때만
+     * 준다. 같은 회원이 본래 부문 팀에도 있으면 그 행은 null이다.
+     */
     @Query("""
             SELECT gm.groupId AS groupId, gm.id AS membershipId, e.id AS enrollmentId, m.id AS memberId,
                    m.name AS name, m.nameSuffix AS nameSuffix, m.term AS term, e.seasonRole AS seasonRole,
-                   e.leaveOn AS leaveOn
+                   gm.assignedOn AS assignedOn, e.isOnLeave AS isOnLeave,
+                   CASE WHEN g.track = e.parallelTrack THEN e.parallelQuitOn ELSE NULL END AS parallelQuitOn
             FROM GroupMembership gm
+            JOIN ActivityGroup g ON g.id = gm.groupId
             JOIN MemberEnrollment e ON e.id = gm.enrollmentId
             JOIN Member m ON m.id = e.memberId
             WHERE gm.groupId IN :groupIds
@@ -152,8 +160,13 @@ public interface GroupMembershipRepository extends JpaRepository<GroupMembership
     interface TeamMemberRow extends MemberRow {
         Long getGroupId();
 
-        /** 휴동 시작일. 휴동하지 않았으면 null. */
-        LocalDate getLeaveOn();
+        /** 배정일. 컬럼을 추가하기 전에 배정했으면 null. */
+        LocalDate getAssignedOn();
+
+        Boolean getIsOnLeave();
+
+        /** 병행 부문 그룹의 병행 포기일. 포기하지 않았거나 본래 부문 그룹이면 null. */
+        LocalDate getParallelQuitOn();
     }
 
     interface MemberRow {

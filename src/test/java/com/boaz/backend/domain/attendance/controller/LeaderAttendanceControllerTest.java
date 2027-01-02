@@ -170,8 +170,9 @@ class LeaderAttendanceControllerTest {
                     new AdvLeaderWeekResponse.Submission(701L, AttendanceSubmission.Status.PENDING, 1L,
                             OffsetDateTime.parse("2026-08-01T21:10:00+09:00"), false),
                     List.of(new AdvLeaderWeekResponse.Member(203L, 3L, "이서연", null, 27,
+                                    LocalDate.of(2026, 7, 27), false, LocalDate.of(2026, 8, 5),
                                     new AdvLeaderWeekResponse.Item(AttendanceRecord.Status.PRESENT)),
-                            new AdvLeaderWeekResponse.Member(204L, 4L, "박지훈", null, 27, null)),
+                            new AdvLeaderWeekResponse.Member(204L, 4L, "박지훈", null, 27, null, true, null, null)),
                     new AdvLeaderWeekResponse.Evidences(
                             new AdvLeaderWeekResponse.Evidence(901L, "image/png", 2097152L,
                                     "https://s3.example.com/evidence/901?signature=abc", expiresAt),
@@ -193,9 +194,11 @@ class LeaderAttendanceControllerTest {
                                 "submitted_at": "2026-08-01T21:10:00+09:00", "is_late": false},
                               "members": [
                                 {"enrollment_id": 203, "member_id": 3, "name": "이서연", "name_suffix": null,
-                                 "term": 27, "item": {"status": "PRESENT"}},
+                                 "term": 27, "assigned_on": "2026-07-27", "is_on_leave": false,
+                                 "parallel_quit_on": "2026-08-05", "item": {"status": "PRESENT"}},
                                 {"enrollment_id": 204, "member_id": 4, "name": "박지훈", "name_suffix": null,
-                                 "term": 27, "item": null}],
+                                 "term": 27, "assigned_on": null, "is_on_leave": true, "parallel_quit_on": null,
+                                 "item": null}],
                               "evidences": {
                                 "photo": {"evidence_id": 901, "content_type": "image/png", "file_size": 2097152,
                                   "url": "https://s3.example.com/evidence/901?signature=abc",

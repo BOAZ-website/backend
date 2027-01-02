@@ -10,6 +10,7 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
+import com.boaz.backend.domain.attendance.entity.GroupMembership;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.ParallelQuitType;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment.SeasonRole;
@@ -53,6 +54,7 @@ class GroupMembershipServiceTest extends TestcontainersBase {
     @Autowired TestEntityManager em;
     @Autowired GroupMembershipService service;
     @Autowired GroupLeaderService leaderService;
+    @Autowired MutableClock clock;
 
     private AttendanceFixtures fx;
     private ActivitySeason season;
@@ -64,6 +66,7 @@ class GroupMembershipServiceTest extends TestcontainersBase {
         season = fx.season(2026, ActivitySeason.Half.H2, ActivitySeason.Status.ACTIVE);
         schedule = fx.schedule(season, LocalDate.of(2026, 7, 6), LocalDate.of(2026, 8, 30),
                 LocalDate.of(2026, 8, 31), LocalDate.of(2026, 12, 20));
+        clock.setToday(LocalDate.of(2026, 9, 1));
     }
 
     private MemberEnrollment enroll(String name, int term, Track track) {
@@ -108,6 +111,15 @@ class GroupMembershipServiceTest extends TestcontainersBase {
         em.clear();
     }
 
+    private LocalDate storedAssignedOn(ActivityGroup group, MemberEnrollment enrollment) {
+        em.clear();
+        return em.getEntityManager().createQuery(
+                        "SELECT gm FROM GroupMembership gm WHERE gm.groupId = :groupId AND gm.enrollmentId = :enrollmentId",
+                        GroupMembership.class)
+                .setParameter("groupId", group.getId()).setParameter("enrollmentId", enrollment.getId())
+                .getSingleResult().getAssignedOn();
+    }
+
     private ActivityGroup vacationMenmen(String name, Track track) {
         return fx.menmen(schedule.period(SeasonPeriod.Type.VACATION), name, track);
     }
@@ -134,6 +146,41 @@ class GroupMembershipServiceTest extends TestcontainersBase {
             assertThat(response.version()).isEqualTo(1L);
             em.clear();
             assertThat(em.find(ActivityGroup.class, adv.getId()).getVersion()).isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("TC-025 배정일에 배정한 날(Asia/Seoul)을 넣는다: 자정 직전과 직후는 날짜가 다르고, 이미 있던 구성원의 "
+                + "배정일(NULL 포함)은 바뀌지 않는다")
+        void assignedOn() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment undated = enroll("박지훈", 26, Track.ENGINEERING);
+            fx.addMember(adv, undated);
+            MemberEnrollment beforeMidnight = enroll("이서연", 27, Track.ENGINEERING);
+            MemberEnrollment afterMidnight = enroll("김민수", 27, Track.ENGINEERING);
+
+            clock.setNow(LocalDateTime.of(2026, 9, 13, 23, 59, 59));
+            service.assign(adv.getId(), request(beforeMidnight.getId(), 0L));
+            clock.setNow(LocalDateTime.of(2026, 9, 14, 0, 0));
+            service.assign(adv.getId(), request(afterMidnight.getId(), 1L));
+
+            assertThat(storedAssignedOn(adv, undated)).isNull();
+            assertThat(storedAssignedOn(adv, beforeMidnight)).isEqualTo(LocalDate.of(2026, 9, 13));
+            assertThat(storedAssignedOn(adv, afterMidnight)).isEqualTo(LocalDate.of(2026, 9, 14));
+        }
+
+        @Test
+        @DisplayName("TC-026 해제했다가 같은 그룹에 다시 배정하면 배정일은 다시 배정한 날이다")
+        void reassignedOn() {
+            ActivityGroup adv = fx.advTeam(season, "ADV 1팀");
+            MemberEnrollment member = enroll("이서연", 27, Track.ENGINEERING);
+            clock.setToday(LocalDate.of(2026, 9, 14));
+            service.assign(adv.getId(), request(member.getId(), 0L));
+            service.release(adv.getId(), request(member.getId(), 1L));
+
+            clock.setToday(LocalDate.of(2026, 10, 5));
+            service.assign(adv.getId(), request(member.getId(), 2L));
+
+            assertThat(storedAssignedOn(adv, member)).isEqualTo(LocalDate.of(2026, 10, 5));
         }
 
         @Test

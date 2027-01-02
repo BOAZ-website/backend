@@ -31,6 +31,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
@@ -298,6 +299,7 @@ public class GroupCommandService {
      * 되므로, 여기서 내보내고 제약 이름으로 409를 고른다.
      */
     private ActivityGroup insert(Long seasonId, GroupCreateRequest request, SortedSet<Long> enrollmentIds) {
+        LocalDate today = LocalDate.now(clock);
         try {
             ActivityGroup group = groupRepository.saveAndFlush(ActivityGroup.builder()
                     .activitySeasonId(seasonId).seasonPeriodId(request.getSeasonPeriodId())
@@ -306,7 +308,8 @@ public class GroupCommandService {
                     .build());
             membershipRepository.saveAllAndFlush(enrollmentIds.stream()
                     .map(id -> GroupMembership.builder()
-                            .groupId(group.getId()).enrollmentId(id).activitySeasonId(seasonId).build())
+                            .groupId(group.getId()).enrollmentId(id).activitySeasonId(seasonId)
+                            .assignedOn(today).build())
                     .toList());
             groupLeaderService.assign(group, request.getLeaderEnrollmentId());
             return group;

@@ -257,13 +257,13 @@ class StudyBoardTest extends StudyServiceTestBase {
     }
 
     @Test
-    @DisplayName("TC-012 운영 기간 마지막 날까지 휴동한 구성원은 모두 출석했거나 최소 횟수가 모자라도 NOT_EVALUATED다. 끝난 뒤 휴동하면 판정이 "
-            + "그대로다. 다른 구성원의 판정과 출석 횟수는 바뀌지 않는다")
+    @DisplayName("TC-012 휴동한 구성원은 운영 기간이 끝났거나 모두 출석했거나 최소 횟수가 모자라도 NOT_EVALUATED다. 휴동을 풀면 "
+            + "다시 판정한다. 다른 구성원의 판정과 출석 횟수는 바뀌지 않는다")
     void leave() {
         for (int no = 1; no <= 10; no++) {
             direct(no, LocalDate.of(2026, 7, 19).plusDays(no), PRESENT);
         }
-        leaveOn(jihun, LocalDate.of(2026, 9, 6));
+        fx.setOnLeave(jihun, true);
         assertThat(board(general).studyResult(jihun.getId())).isEqualTo(StudyResult.NOT_EVALUATED);
 
         clock.setToday(LocalDate.of(2026, 9, 7));
@@ -274,14 +274,8 @@ class StudyBoardTest extends StudyServiceTestBase {
         assertThat(board(menmen).studyResult(jihun.getId())).isEqualTo(StudyResult.NOT_EVALUATED);
         assertThat(board(menmen).studyResult(seoyeon.getId())).isEqualTo(StudyResult.FAIL);
 
-        leaveOn(jihun, LocalDate.of(2026, 9, 7));
+        fx.setOnLeave(jihun, false);
         assertThat(board(general).studyResult(jihun.getId())).isEqualTo(StudyResult.PERFECT);
-    }
-
-    private void leaveOn(MemberEnrollment enrollment, LocalDate date) {
-        em.flush();
-        em.getEntityManager().createQuery("UPDATE MemberEnrollment e SET e.leaveOn = :date WHERE e.id = :id")
-                .setParameter("date", date).setParameter("id", enrollment.getId()).executeUpdate();
     }
 
     /** 이서연은 출석인 멘멘 직접 입력 회차. 진행일은 지금 순번 주차의 활동 날짜다. */

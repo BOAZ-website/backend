@@ -97,7 +97,8 @@ public class AdvLeaderWeekQueryService {
 
     private static AdvLeaderWeekResponse.Member toMember(TeamMemberRow row, AttendanceRecord.Status itemStatus) {
         return new AdvLeaderWeekResponse.Member(row.getEnrollmentId(), row.getMemberId(), row.getName(),
-                row.getNameSuffix(), row.getTerm(), itemStatus == null ? null : new AdvLeaderWeekResponse.Item(itemStatus));
+                row.getNameSuffix(), row.getTerm(), row.getAssignedOn(), row.getIsOnLeave(), row.getParallelQuitOn(),
+                itemStatus == null ? null : new AdvLeaderWeekResponse.Item(itemStatus));
     }
 
     /** 저장된 시각은 Asia/Seoul 기준이다. 오프셋을 붙여 준다. */

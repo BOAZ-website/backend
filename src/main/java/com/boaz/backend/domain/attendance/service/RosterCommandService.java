@@ -45,7 +45,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * 반기 명단 쓰기(ATT-19 추가, ATT-21 수정, ATT-22 취소).
@@ -173,7 +172,7 @@ public class RosterCommandService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RosterResponse.Enrollment updateEnrollment(Long enrollmentId, EnrollmentUpdateRequest request) {
         if (isExplicitNull(request.getSeasonRole()) || isExplicitNull(request.getMenmenJoined())
-                || isExplicitNull(request.getBaseSessionPresented())) {
+                || isExplicitNull(request.getBaseSessionPresented()) || isExplicitNull(request.getIsOnLeave())) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         EnrollmentKey key = enrollmentRepository.findLiveKey(enrollmentId)
@@ -188,16 +187,16 @@ public class RosterCommandService {
         Track parallelTrack = valueOr(request.getParallelTrack(), enrollment.getParallelTrack());
         String note = valueOr(request.getNote(), enrollment.getNote());
         Boolean presented = valueOr(request.getBaseSessionPresented(), enrollment.getBaseSessionPresented());
-        LocalDate leaveOn = valueOr(request.getLeaveOn(), enrollment.getLeaveOn());
+        Boolean onLeave = valueOr(request.getIsOnLeave(), enrollment.getIsOnLeave());
         LocalDate quitOn = valueOr(request.getParallelQuitOn(), enrollment.getParallelQuitOn());
         ParallelQuitType quitType = valueOr(request.getParallelQuitType(), enrollment.getParallelQuitType());
         String quitReason = valueOr(request.getParallelQuitReason(), enrollment.getParallelQuitReason());
         checkParallelTrack(role, parallelTrack, member);
-        if (presented && role != SeasonRole.ADV || leaveOn != null && role == SeasonRole.COMPLETED) {
+        if (presented && role != SeasonRole.ADV || onLeave && role == SeasonRole.COMPLETED) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         checkParallelQuit(parallelTrack, quitOn, quitType, quitReason);
-        checkInSeason(key.getActivitySeasonId(), request.getLeaveOn(), request.getParallelQuitOn());
+        checkInSeason(key.getActivitySeasonId(), request.getParallelQuitOn());
 
         if (role != enrollment.getSeasonRole() && hasAttendance(enrollmentId)) {
             throw new CustomException(ErrorCode.ENROLLMENT_IN_USE);
@@ -220,7 +219,7 @@ public class RosterCommandService {
             throw new CustomException(ErrorCode.PARALLEL_NOT_ALLOWED);
         }
         enrollment.change(role, menmenJoined, parallelTrack, note);
-        enrollment.changeActivity(presented, leaveOn, quitOn, quitType, quitReason == null ? null : quitReason.strip());
+        enrollment.changeActivity(presented, onLeave, quitOn, quitType, quitReason == null ? null : quitReason.strip());
         enrollmentRepository.flush();
         return rosterAssembler.toResponse(new RosterRow(enrollment, member));
     }
@@ -312,16 +311,14 @@ public class RosterCommandService {
     }
 
     /** 요청에 온 날짜가 반기 기간(방학 시작일~학기 종료일) 안인지. 저장돼 있던 날짜는 다시 보지 않는다. */
-    @SafeVarargs
-    private void checkInSeason(Long seasonId, JsonNullable<LocalDate>... requested) {
-        List<LocalDate> dates = Stream.of(requested).filter(JsonNullable::isPresent).map(JsonNullable::get)
-                .filter(Objects::nonNull).toList();
-        if (dates.isEmpty()) {
+    private void checkInSeason(Long seasonId, JsonNullable<LocalDate> requested) {
+        if (!requested.isPresent() || requested.get() == null) {
             return;
         }
+        LocalDate date = requested.get();
         List<SeasonPeriod> periods = periodRepository.findByActivitySeasonIdOrderByStartDateAsc(seasonId);
-        if (periods.isEmpty() || dates.stream().anyMatch(date -> date.isBefore(periods.get(0).getStartDate())
-                || date.isAfter(periods.get(periods.size() - 1).getEndDate()))) {
+        if (periods.isEmpty() || date.isBefore(periods.get(0).getStartDate())
+                || date.isAfter(periods.get(periods.size() - 1).getEndDate())) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
     }

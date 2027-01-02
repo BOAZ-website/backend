@@ -5,6 +5,7 @@ import com.boaz.backend.domain.attendance.AttendanceFixtures;
 import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
+import com.boaz.backend.domain.attendance.entity.SeasonWeek;
 import com.boaz.backend.domain.member.entity.Member;
 import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.security.JwtProvider;
@@ -76,10 +77,13 @@ class SubmissionIntegrationTest extends TestcontainersBase {
     private MemberEnrollment seoyeon;
     private Admin host;
     private String leaderPath;
+    private ActivityGroup team;
+    private SeasonWeek week;
+    private AttendanceFixtures fx;
 
     @BeforeEach
     void setUp() {
-        AttendanceFixtures fx = new AttendanceFixtures(em);
+        fx = new AttendanceFixtures(em);
         ActivitySeason season = fx.season(ActivitySeason.builder()
                 .name("26-2").baseTerm(28).advTerm(27)
                 .baseStartOn(LocalDate.of(2026, 7, 6)).advStartOn(LocalDate.of(2026, 7, 13))
@@ -89,15 +93,16 @@ class SubmissionIntegrationTest extends TestcontainersBase {
                 .build());
         AttendanceFixtures.Schedule s = fx.schedule(season, LocalDate.of(2026, 7, 6), LocalDate.of(2026, 8, 23),
                 LocalDate.of(2026, 8, 31), LocalDate.of(2026, 12, 13), 5);
-        ActivityGroup team = fx.advTeam(season, "ADV 1팀");
+        team = fx.advTeam(season, "ADV 1팀");
         Member jihunMember = fx.member("박지훈");
         jihun = fx.enroll(jihunMember, season);
         seoyeon = fx.enroll(fx.member("이서연"), season);
         fx.addMember(team, jihun);
         fx.addMember(team, seoyeon);
         fx.assignLeader(team, jihun);
+        week = s.week(6);
         host = admin("sub_it_host", Admin.Role.HOST, Admin.TeamName.그룹리더, jihunMember.getId());
-        leaderPath = "/api/v1/admin/attendance/leader/groups/" + team.getId() + "/weeks/" + s.week(6).getId()
+        leaderPath = "/api/v1/admin/attendance/leader/groups/" + team.getId() + "/weeks/" + week.getId()
                 + "/submission";
         when(s3Service.createPresignedGetUrl(any(), any(), any(), any())).thenAnswer(call ->
                 new S3Service.PresignedUrl("https://s3.example.com/" + call.getArgument(1),
@@ -119,9 +124,12 @@ class SubmissionIntegrationTest extends TestcontainersBase {
     }
 
     private ResultActions submit(String version, String jihunStatus, String seoyeonStatus) throws Exception {
-        String data = """
+        return submit("""
                 {"version": %s, "items": [{"enrollment_id": %d, "status": "%s"}, {"enrollment_id": %d, "status": "%s"}]}
-                """.formatted(version, jihun.getId(), jihunStatus, seoyeon.getId(), seoyeonStatus);
+                """.formatted(version, jihun.getId(), jihunStatus, seoyeon.getId(), seoyeonStatus));
+    }
+
+    private ResultActions submit(String data) throws Exception {
         return perform(multipart(HttpMethod.PUT, leaderPath)
                 .file(new MockMultipartFile("data", "", MediaType.APPLICATION_JSON_VALUE, data.getBytes()))
                 .file(new MockMultipartFile("photo", "evidence.png", "image/png", PNG))
@@ -190,6 +198,46 @@ class SubmissionIntegrationTest extends TestcontainersBase {
                 .andExpect(jsonPath("$.data.can_submit").value(false))
                 .andExpect(jsonPath("$.data.blocked_reason").value("SUBMISSION_ALREADY_CONFIRMED"));
         assertThat(records()).isEqualTo(List.of("PRESENT/SUBMISSION", "REMOTE/SUBMISSION"));
+    }
+
+    @Test
+    @DisplayName("ATT-69 TC-050 제출 뒤 휴동 처리(ATT-21) → HOST 조회 → 재제출 → 승인 → 출석부 조회까지 실제 요청으로 잇는다. 휴동 회원을 넣은 "
+            + "재제출은 400이고, 늦게 배정된 회원은 그 주차 항목에 넣지 않는다. 둘 다 출석부에서 미제출 결석이 아니다")
+    void inactiveMembers() throws Exception {
+        Admin operator = admin("sub_it_oper", Admin.Role.TEAM, Admin.TeamName.운영지원팀, null);
+        MemberEnrollment haneul = fx.enroll(fx.member("정하늘"), em.find(ActivitySeason.class,
+                team.getActivitySeasonId()));
+        fx.addMember(team, haneul, week.getEndDate().plusDays(1));
+        long submissionId = data(submit("null", "PRESENT", "PRESENT").andExpect(status().isOk()), objectMapper)
+                .get("submission_id").asLong();
+
+        perform(withToken(patch("/api/v1/admin/attendance/enrollments/" + seoyeon.getId()), operator)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\": " + seoyeon.getVersion() + ", \"is_on_leave\": true}"))
+                .andExpect(status().isOk());
+
+        perform(get(leaderPath).with(authentication(AuthFixtures.adminAuth(host,
+                Set.of(Permission.ATTENDANCE_ADV_ENTRY_OWN_GROUP_READ))))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.members.length()").value(3))
+                .andExpect(jsonPath("$.data.members[1].enrollment_id").value(seoyeon.getId()))
+                .andExpect(jsonPath("$.data.members[1].is_on_leave").value(true))
+                .andExpect(jsonPath("$.data.members[1].item.status").value("PRESENT"))
+                .andExpect(jsonPath("$.data.members[2].assigned_on").value("2026-08-17"));
+
+        submit("0", "PRESENT", "PRESENT").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error_code").value("INVALID_INPUT_VALUE"));
+        submit("{\"version\": 0, \"items\": [{\"enrollment_id\": " + jihun.getId() + ", \"status\": \"REMOTE\"}]}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.item_count").value(1));
+        approve(operator, submissionId, 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.applied_record_count").value(1));
+
+        assertThat(records()).isEqualTo(List.of("REMOTE/SUBMISSION"));
+        JsonNode sheet = data(perform(withToken(get("/api/v1/admin/attendance/adv/sheet")
+                .param("week_id", String.valueOf(week.getId())), operator)).andExpect(status().isOk()), objectMapper)
+                .at("/teams/0");
+        assertThat(sheet.at("/summary/total_count").asInt()).isEqualTo(3);
+        assertThat(sheet.at("/summary/missing_submission_count").asInt()).isZero();
+        assertThat(sheet.at("/is_team_remote").asBoolean()).isTrue();
     }
 
     @Test

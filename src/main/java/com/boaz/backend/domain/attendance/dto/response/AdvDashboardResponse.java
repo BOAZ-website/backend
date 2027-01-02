@@ -40,6 +40,9 @@ public record AdvDashboardResponse(
             @Schema(description = "이름", example = "박지훈") String name,
             @Schema(description = "동명이인 표시값", nullable = true) String nameSuffix,
             @Schema(description = "기수", example = "27") Integer term,
+            @Schema(description = "휴동 여부") Boolean isOnLeave,
+            @Schema(description = "병행 포기일. 병행 부문 팀에서만 주고, 포기하지 않았으면 null", nullable = true)
+            LocalDate parallelQuitOn,
             @Schema(description = "소속 ADV 팀 id", example = "20") Long groupId,
             @Schema(description = "소속 팀 이름", example = "ADV 1팀") String groupName,
             @Schema(description = "팀 부문", example = "ENGINEERING") Track track,

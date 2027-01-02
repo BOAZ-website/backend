@@ -15,6 +15,7 @@ import com.boaz.backend.domain.attendance.entity.SeasonPeriod;
 import com.boaz.backend.domain.attendance.entity.SubmissionEvidence;
 import com.boaz.backend.domain.attendance.entity.SubmissionItem;
 import com.boaz.backend.domain.member.entity.Member;
+import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.config.JpaConfig;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
@@ -469,6 +470,99 @@ class AdvLeaderSubmissionServiceTest extends TestcontainersBase {
         ArgumentCaptor<String> uploaded = ArgumentCaptor.forClass(String.class);
         verify(s3Service, times(2)).uploadFile(eq(BUCKET), uploaded.capture(), any(), anyString());
         uploaded.getAllValues().forEach(key -> verify(s3Service).deleteFile(BUCKET, key));
+    }
+
+    private MemberEnrollment join(String name, Track track, Track parallelTrack, LocalDate assignedOn) {
+        MemberEnrollment enrollment = fx.enroll(fx.member(name, null, 27, track, Member.Status.ACTIVE), season,
+                MemberEnrollment.SeasonRole.ADV, parallelTrack);
+        fx.addMember(team, enrollment, assignedOn);
+        return enrollment;
+    }
+
+    /** {@code member}가 그 주차의 대상이면 항목이 있어야 하고, 아니면 없어야 한다. */
+    private void assertTarget(int weekNo, MemberEnrollment member, boolean target) {
+        AdvLeaderSubmissionRequest with = request(JsonNullable.of(null), jihun, Status.PRESENT, seoyeon,
+                Status.PRESENT, member, Status.PRESENT);
+        AdvLeaderSubmissionRequest without = both(null, Status.PRESENT, Status.PRESENT);
+        assertError(() -> submit(weekNo, target ? without : with, photo(), null), ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(submit(weekNo, target ? with : without, photo(), null).itemCount()).as("%d주차", weekNo)
+                .isEqualTo(target ? 3 : 2);
+    }
+
+    @Test
+    @DisplayName("TC-042 휴동 회원은 모든 주차의 항목에서 빠진다. 넣으면 400 INVALID_INPUT_VALUE")
+    void onLeaveMember() {
+        MemberEnrollment haneul = join("정하늘", Track.ENGINEERING, null, null);
+        fx.setOnLeave(haneul, true);
+
+        assertTarget(4, haneul, false);
+        assertTarget(6, haneul, false);
+    }
+
+    @Test
+    @DisplayName("TC-043 배정일이 든 주차(7주차)와 그 뒤 주차는 항목이 있어야 하고, 그 앞 주차는 넣으면 400 INVALID_INPUT_VALUE. 배정일이 "
+            + "없는 기존 회원은 모든 주차에 항목이 있어야 한다")
+    void assignedMember() {
+        clock.setToday(LocalDate.of(2026, 9, 2));
+        MemberEnrollment haneul = join("정하늘", Track.ENGINEERING, null, LocalDate.of(2026, 8, 20));
+
+        assertTarget(6, haneul, false);
+        assertTarget(7, haneul, true);
+        assertTarget(8, haneul, true);
+    }
+
+    @Test
+    @DisplayName("TC-044 병행 부문 팀에서는 포기일이 든 주차(7주차)부터 항목에서 빠지고 그 앞 주차는 있어야 한다. 본래 부문 팀에서는 포기와 "
+            + "관계없이 항목이 있어야 한다")
+    void parallelQuitMember() {
+        clock.setToday(LocalDate.of(2026, 9, 2));
+        MemberEnrollment haneul = join("정하늘", Track.ANALYSIS, Track.ENGINEERING, null);
+        fx.quitParallel(haneul, LocalDate.of(2026, 8, 20), MemberEnrollment.ParallelQuitType.GIVE_UP);
+
+        assertTarget(6, haneul, true);
+        assertTarget(7, haneul, false);
+        assertTarget(8, haneul, false);
+
+        ActivityGroup own = fx.advTeam(season, "ADV 분석 1팀", Track.ANALYSIS);
+        fx.addMember(own, haneul);
+        Member ownLeader = fx.member("한지수");
+        MemberEnrollment jisu = fx.enroll(ownLeader, season);
+        fx.addMember(own, jisu);
+        fx.assignLeader(own, jisu);
+        Admin ownAdmin = fx.admin(ownLeader);
+        assertError(() -> submit(ownAdmin, own, 8, request(JsonNullable.of(null), jisu, Status.PRESENT), photo(), null),
+                ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(submit(ownAdmin, own, 8, request(JsonNullable.of(null), jisu, Status.PRESENT, haneul,
+                Status.PRESENT), photo(), null).itemCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("TC-045 제출한 뒤 팀원이 휴동하거나 새 팀원이 배정되면 재제출 항목은 지금 대상에 맞춰야 한다. 빠진 회원의 옛 항목은 지운다")
+    void resubmitAfterRosterChange() {
+        // 승인 대기 제출이 있으면 배정 API(ATT-29)는 409라서, 새 팀원은 DB에 직접 넣어 만든다.
+        AdvLeaderSubmissionResponse first = submit(6, both(null, Status.PRESENT, Status.LATE), photo(), null);
+        fx.setOnLeave(seoyeon, true);
+        MemberEnrollment haneul = join("정하늘", Track.ENGINEERING, null, LocalDate.of(2026, 8, 12));
+
+        assertError(() -> submit(6, both(0L, Status.PRESENT, Status.LATE), null, null), ErrorCode.INVALID_INPUT_VALUE);
+        assertThat(items(first.submissionId())).hasSize(2);
+
+        submit(6, request(JsonNullable.of(0L), jihun, Status.REMOTE, haneul, Status.PRESENT), null, null);
+        assertThat(items(first.submissionId())).extracting(SubmissionItem::getEnrollmentId, SubmissionItem::getStatus)
+                .containsExactly(tuple(jihun.getId(), Status.REMOTE), tuple(haneul.getId(), Status.PRESENT));
+    }
+
+    @Test
+    @DisplayName("TC-046 [예외] 사전 검사 뒤 파일을 올리는 사이 팀원이 휴동하면 잠근 뒤 다시 보고 400 INVALID_INPUT_VALUE. 올린 파일을 지운다")
+    void leaveDuringUpload() {
+        doAnswer(call -> {
+            fx.setOnLeave(seoyeon, true);
+            return null;
+        }).when(s3Service).uploadFile(eq(BUCKET), anyString(), any(), anyString());
+
+        assertError(() -> submit(6, both(null, Status.PRESENT, Status.PRESENT), photo(), null),
+                ErrorCode.INVALID_INPUT_VALUE);
+        verify(s3Service).deleteFile(eq(BUCKET), anyString());
     }
 
     /** 인증 때 계산하는 유효 권한(리더십 파생 포함). 담당 그룹 판정은 {@code ScopeGuard#checkGroupEntry}가 이 권한으로 한다. */

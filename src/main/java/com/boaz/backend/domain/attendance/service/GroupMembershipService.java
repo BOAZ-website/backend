@@ -24,6 +24,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -60,9 +62,11 @@ public class GroupMembershipService {
     private final AttendanceSubmissionRepository submissionRepository;
     private final AdminGroupLeaderRepository leaderRepository;
     private final GroupAssembler groupAssembler;
+    private final Clock clock;
 
     /**
-     * ATT-29. 한 명을 배정하고 version을 1 올린다. 판정 순서는 이 그룹 구성원 409가 다른 그룹 소속 409보다 먼저다.
+     * ATT-29. 한 명을 오늘({@link Clock}, Asia/Seoul) 배정한 것으로 저장하고 version을 1 올린다. 판정 순서는 이 그룹
+     * 구성원 409가 다른 그룹 소속 409보다 먼저다.
      *
      * <p>그룹에 승인 대기 제출이 있으면 409 {@code GROUP_HAS_PENDING_SUBMISSIONS}(배정 문구)로 거부한다. 새 구성원은 그 제출에 없어
      * 승인해도 그 칸이 비기 때문이다(출결 담당 결정 2026-12-27). 제출(ATT-69)과 승인(ATT-46)도 그룹을 먼저 배타 잠금하므로 그룹 잠금
@@ -108,6 +112,7 @@ public class GroupMembershipService {
         try {
             membershipRepository.saveAndFlush(GroupMembership.builder()
                     .groupId(groupId).enrollmentId(enrollmentId).activitySeasonId(group.getActivitySeasonId())
+                    .assignedOn(LocalDate.now(clock))
                     .build());
         } catch (DataIntegrityViolationException e) {
             if (Objects.toString(e.getMostSpecificCause().getMessage()).contains(UK_MEMBERSHIP)) {

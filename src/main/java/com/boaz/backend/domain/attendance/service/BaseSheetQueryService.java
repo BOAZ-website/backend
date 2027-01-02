@@ -153,8 +153,10 @@ public class BaseSheetQueryService {
             return new BaseSheetResponse.Cell(weekId, record == null ? null : new BaseSheetResponse.Record(
                     record.getId(), record.getStatus(), record.getSource(), record.getVersion()));
         }).toList();
+        boolean parallel = isParallel(row, track);
         return new BaseSheetResponse.Row(enrollmentId, row.member().getId(), row.member().getName(),
-                row.member().getNameSuffix(), row.member().getTerm(), isParallel(row, track), cells);
+                row.member().getNameSuffix(), row.member().getTerm(), parallel, row.enrollment().getIsOnLeave(),
+                parallel ? row.enrollment().getParallelQuitOn() : null, cells);
     }
 
     /** 병행 부문이 이 부문인 행. 회원 부문을 나중에 고쳐 두 부문이 같아져도 병행으로 본다. */

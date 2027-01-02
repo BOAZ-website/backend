@@ -14,9 +14,9 @@ import org.openapitools.jackson.nullable.JsonNullable;
 import java.time.LocalDate;
 
 /**
- * 반기 등록 수정(ATT-21). 생략한 필드는 유지한다. 선택 항목({@code leave_on}, {@code parallel_track},
- * 병행 포기 세 값, {@code note})에 null을 보내면 지운다. 필수 항목({@code season_role}, {@code menmen_joined},
- * {@code base_session_presented})에 보낸 null은 서비스에서 거부한다.
+ * 반기 등록 수정(ATT-21). 생략한 필드는 유지한다. 선택 항목({@code parallel_track}, 병행 포기
+ * 세 값, {@code note})에 null을 보내면 지운다. 필수 항목({@code season_role}, {@code menmen_joined},
+ * {@code base_session_presented}, {@code is_on_leave})에 보낸 null은 서비스에서 거부한다.
  */
 @Getter
 public class EnrollmentUpdateRequest extends BaseRequest {
@@ -39,9 +39,8 @@ public class EnrollmentUpdateRequest extends BaseRequest {
     private JsonNullable<Boolean> baseSessionPresented = JsonNullable.undefined();
 
     @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
-    @Schema(description = "휴동 시작일. 반기 기간 안. COMPLETED는 안 됨. 생략=유지, null=지움", example = "2026-08-10",
-            nullable = true)
-    private JsonNullable<LocalDate> leaveOn = JsonNullable.undefined();
+    @Schema(description = "휴동 여부. COMPLETED는 true 안 됨. 생략=유지, null 불가", example = "true")
+    private JsonNullable<Boolean> isOnLeave = JsonNullable.undefined();
 
     @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
     @Schema(description = "병행 부문 하나. 생략=유지, null=지움", nullable = true,

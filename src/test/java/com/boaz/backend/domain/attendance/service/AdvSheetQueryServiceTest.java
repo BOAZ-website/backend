@@ -34,6 +34,7 @@ import org.springframework.test.context.ActiveProfiles;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -444,5 +445,91 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
         assertThat(dashboard().weeks()).hasSize(22);
         assertThat(dashboard().rows()).isEmpty();
         assertThat(sheet(4).teams()).isEmpty();
+    }
+
+    // ── 휴동·병행 포기·배정 전 ──────────────────────────────────────
+
+    /** 주차 조회와 대시보드에서 {@code member}가 미제출 결석인 공통 주차(4, 6, 7, 8주차 가운데). 두 조회가 같은지도 본다. */
+    private List<Integer> missingWeeks(ActivityGroup group, MemberEnrollment member) {
+        AdvDashboardResponse.Row row = dashboard().rows().stream()
+                .filter(r -> r.groupId().equals(group.getId()) && r.enrollmentId().equals(member.getId()))
+                .findFirst().orElseThrow();
+        return Stream.of(4, 6, 7, 8).filter(no -> {
+            AdvWeekSheetResponse.Team result = teamAt(no, group);
+            AdvWeekSheetResponse.Member cell = memberOf(result, member);
+            assertThat(cell.effectiveStatus()).isEqualTo(cell.isMissingSubmission() ? Status.UNEXCUSED_ABSENCE : null);
+            assertThat(row.cells().get(no - 1)).extracting(AdvDashboardResponse.Cell::isMissingSubmission,
+                            AdvDashboardResponse.Cell::effectiveStatus)
+                    .containsExactly(cell.isMissingSubmission(), cell.effectiveStatus());
+            return cell.isMissingSubmission();
+        }).toList();
+    }
+
+    @Test
+    @DisplayName("TC-018 휴동 회원은 모든 주차의 미제출 결석에서 빠진다. 명단과 집계 인원에는 남고 이미 있는 기록은 그대로 준다")
+    void onLeaveMember() {
+        clock.setToday(LocalDate.of(2026, 9, 9));
+        fx.advRecord(team, s.week(3), jihun, Status.LATE);
+        assertThat(missingWeeks(team, jihun)).containsExactly(4, 6, 7, 8);
+
+        fx.setOnLeave(jihun, true);
+
+        assertThat(missingWeeks(team, jihun)).isEmpty();
+        assertThat(missingWeeks(team, seoyeon)).containsExactly(4, 6, 7, 8);
+        AdvWeekSheetResponse.Team recorded = teamAt(3);
+        assertThat(memberOf(recorded, jihun).isOnLeave()).isTrue();
+        assertThat(memberOf(recorded, jihun).effectiveStatus()).isEqualTo(Status.LATE);
+        assertThat(teamAt(4).summary()).extracting(AdvWeekSheetResponse.Summary::totalCount,
+                AdvWeekSheetResponse.Summary::missingSubmissionCount).containsExactly(2, 1);
+    }
+
+    @Test
+    @DisplayName("TC-019 병행 부문 팀에서는 포기일이 든 주차(7주차)부터 미제출 결석에서 빠진다. 본래 부문 팀에서는 빠지지 않고 포기일도 "
+            + "주지 않는다")
+    void parallelQuitMember() {
+        clock.setToday(LocalDate.of(2026, 9, 9));
+        MemberEnrollment haneul = fx.enroll(fx.member("정하늘", null, 27, Track.ENGINEERING, Member.Status.ACTIVE),
+                season, SeasonRole.ADV, Track.ANALYSIS);
+        ActivityGroup analysis = fx.advTeam(season, "ADV 분석 1팀", Track.ANALYSIS);
+        fx.addMember(team, haneul);
+        fx.addMember(analysis, haneul);
+        fx.quitParallel(haneul, LocalDate.of(2026, 8, 20), MemberEnrollment.ParallelQuitType.GIVE_UP);
+
+        assertThat(missingWeeks(analysis, haneul)).containsExactly(4, 6);
+        assertThat(missingWeeks(team, haneul)).containsExactly(4, 6, 7, 8);
+        assertThat(memberOf(teamAt(4, analysis), haneul).parallelQuitOn()).isEqualTo(LocalDate.of(2026, 8, 20));
+        assertThat(memberOf(teamAt(4, team), haneul).parallelQuitOn()).isNull();
+        assertThat(dashboard().rows()).filteredOn(r -> r.enrollmentId().equals(haneul.getId()))
+                .extracting(AdvDashboardResponse.Row::groupId, AdvDashboardResponse.Row::parallelQuitOn)
+                .containsExactlyInAnyOrder(tuple(analysis.getId(), LocalDate.of(2026, 8, 20)),
+                        tuple(team.getId(), null));
+    }
+
+    @Test
+    @DisplayName("TC-020 배정일이 든 주차(7주차)보다 앞 주차는 미제출 결석이 아니다. 배정일이 없는 기존 회원은 모든 주차를 본다")
+    void assignedMember() {
+        clock.setToday(LocalDate.of(2026, 9, 9));
+        MemberEnrollment haneul = fx.enroll(fx.member("정하늘"), season);
+        fx.addMember(team, haneul, LocalDate.of(2026, 8, 20));
+
+        assertThat(missingWeeks(team, haneul)).containsExactly(7, 8);
+        assertThat(missingWeeks(team, jihun)).containsExactly(4, 6, 7, 8);
+    }
+
+    @Test
+    @DisplayName("TC-021 배정 전 주차에 적은 비대면 기록은 팀 비대면과 누적 횟수에 세지 않고 그 회원의 상태만 그대로 준다. 배정한 주차부터는 "
+            + "세고, 같은 주차에 다른 팀원의 비대면이 있으면 센다")
+    void remoteBeforeAssignment() {
+        MemberEnrollment haneul = fx.enroll(fx.member("정하늘"), season);
+        fx.addMember(team, haneul, LocalDate.of(2026, 7, 29));
+        for (int weekNo : List.of(2, 3, 4, 5)) {
+            fx.advRecord(team, s.week(weekNo), haneul, Status.REMOTE);
+        }
+        fx.advRecord(team, s.week(3), jihun, Status.REMOTE);
+
+        assertThat(Stream.of(2, 3, 4, 5).map(this::teamAt)).extracting(AdvWeekSheetResponse.Team::isTeamRemote,
+                        AdvWeekSheetResponse.Team::teamRemoteCount)
+                .containsExactly(tuple(false, 0), tuple(true, 1), tuple(true, 2), tuple(true, 3));
+        assertThat(memberOf(teamAt(2), haneul).effectiveStatus()).isEqualTo(Status.REMOTE);
     }
 }

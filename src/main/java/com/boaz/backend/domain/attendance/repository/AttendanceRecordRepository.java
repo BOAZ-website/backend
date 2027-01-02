@@ -116,14 +116,17 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
 
     /**
      * 팀들이 비대면({@code REMOTE} 기록이 한 명 이상)이었던 주차(ATT-41 {@code team_remote_count}). 지금은 팀원이 아닌
-     * 회원의 기록도 그 주차의 팀 활동이므로 센다.
+     * 회원의 기록도 그 주차의 팀 활동이므로 센다. 배정일이 든 주차보다 앞 주차에 적은 그 팀원의 기록은 세지 않는다.
      */
     @Query("""
             SELECT DISTINCT s.groupId AS groupId, s.weekId AS weekId
             FROM AttendanceRecord r
             JOIN AttendanceSession s ON s.id = r.sessionId
+            JOIN SeasonWeek w ON w.id = s.weekId
+            LEFT JOIN GroupMembership gm ON gm.groupId = s.groupId AND gm.enrollmentId = r.enrollmentId
             WHERE s.groupId IN :groupIds
               AND r.status = com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status.REMOTE
+              AND (gm.assignedOn IS NULL OR gm.assignedOn <= w.endDate)
             """)
     List<TeamWeek> findRemoteTeamWeeks(@Param("groupIds") Collection<Long> groupIds);
 

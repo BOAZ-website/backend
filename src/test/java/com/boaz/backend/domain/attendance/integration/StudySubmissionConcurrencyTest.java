@@ -369,12 +369,12 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
         };
     }
 
-    /** 명단 수정(ATT-21)으로 휴동 시작일을 넣는다. */
-    private Callable<?> leave(String leaveOn) {
+    /** 명단 수정(ATT-21)으로 휴동 여부를 바꾼다. */
+    private Callable<?> leave(boolean onLeave) {
         return () -> {
             Map<String, Object> body = new HashMap<>();
             body.put("version", longOf("SELECT version FROM member_enrollment WHERE id = ?", enrollmentId));
-            body.put("leave_on", leaveOn);
+            body.put("is_on_leave", onLeave);
             return rosterService.updateEnrollment(enrollmentId,
                     SeasonRequests.read(body, EnrollmentUpdateRequest.class));
         };
@@ -544,14 +544,15 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
             + "둘 다 성공한다")
     void approveAndLeave() throws Exception {
         Long first = submit(1, null, "2026-07-22", PRESENT).call().submissionId();
-        assertThat(inOrder(approve(first, 0, false, REASON), leave("2026-08-10"))).containsExactly(null, null);
+        assertThat(inOrder(approve(first, 0, false, REASON), leave(true))).containsExactly(null, null);
+        leave(false).call();
 
         Long second = submit(2, null, "2026-07-29", PRESENT).call().submissionId();
-        assertThat(beforeCommit(leave("2026-08-11"), approve(second, 0, false, REASON))).containsExactly(null, null);
+        assertThat(beforeCommit(leave(true), approve(second, 0, false, REASON))).containsExactly(null, null);
 
         assertThat(records()).containsExactly("1/2026-07-22/PRESENT/SUBMISSION", "2/2026-07-29/PRESENT/SUBMISSION");
-        assertThat(jdbc.queryForObject("SELECT leave_on FROM member_enrollment WHERE id = ?", String.class,
-                enrollmentId)).isEqualTo("2026-08-11");
+        assertThat(jdbc.queryForObject("SELECT is_on_leave FROM member_enrollment WHERE id = ?", Boolean.class,
+                enrollmentId)).isTrue();
     }
 
     @Test
@@ -614,7 +615,7 @@ class StudySubmissionConcurrencyTest extends TestcontainersBase {
             Callable<?> resubmit = submit(no, 0L, heldOn, ABSENT);
 
             List<ErrorCode> outcomes = atOnce(List.of(approve, resubmit, direct(no, heldOn, ABSENT),
-                    leave("2026-08-" + (10 + no)), plan(7 + no), approve, resubmit));
+                    leave(no % 2 == 1), plan(7 + no), approve, resubmit));
 
             assertThat(List.of(0, 1, 5, 6).stream().filter(i -> outcomes.get(i) == null)).as("%d회차", no).hasSize(1);
             assertThat(List.of(outcomes.get(3) == null, outcomes.get(4) == null)).containsOnly(true);
