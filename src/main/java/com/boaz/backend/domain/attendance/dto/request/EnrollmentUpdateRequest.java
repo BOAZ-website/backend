@@ -16,7 +16,7 @@ import java.time.LocalDate;
 /**
  * 반기 등록 수정(ATT-21). 생략한 필드는 유지한다. 선택 항목({@code parallel_track}, 병행 포기
  * 세 값, {@code note})에 null을 보내면 지운다. 필수 항목({@code season_role}, {@code menmen_joined},
- * {@code base_session_presented}, {@code is_on_leave})에 보낸 null은 서비스에서 거부한다.
+ * {@code is_on_leave})에 보낸 null은 서비스에서 거부한다.
  */
 @Getter
 public class EnrollmentUpdateRequest extends BaseRequest {
@@ -33,10 +33,6 @@ public class EnrollmentUpdateRequest extends BaseRequest {
     @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
     @Schema(description = "멘멘 참여 속성. 생략=유지, null 불가", example = "true")
     private JsonNullable<Boolean> menmenJoined = JsonNullable.undefined();
-
-    @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
-    @Schema(description = "BASE 세션 발표 여부. ADV만 true. 생략=유지, null 불가", example = "true")
-    private JsonNullable<Boolean> baseSessionPresented = JsonNullable.undefined();
 
     @JsonDeserialize(using = AttendanceRequestValueDeserializer.class)
     @Schema(description = "휴동 여부. COMPLETED는 true 안 됨. 생략=유지, null 불가", example = "true")

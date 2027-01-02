@@ -172,7 +172,7 @@ public class RosterCommandService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RosterResponse.Enrollment updateEnrollment(Long enrollmentId, EnrollmentUpdateRequest request) {
         if (isExplicitNull(request.getSeasonRole()) || isExplicitNull(request.getMenmenJoined())
-                || isExplicitNull(request.getBaseSessionPresented()) || isExplicitNull(request.getIsOnLeave())) {
+                || isExplicitNull(request.getIsOnLeave())) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         EnrollmentKey key = enrollmentRepository.findLiveKey(enrollmentId)
@@ -186,13 +186,12 @@ public class RosterCommandService {
         Boolean menmenJoined = valueOr(request.getMenmenJoined(), enrollment.getMenmenJoined());
         Track parallelTrack = valueOr(request.getParallelTrack(), enrollment.getParallelTrack());
         String note = valueOr(request.getNote(), enrollment.getNote());
-        Boolean presented = valueOr(request.getBaseSessionPresented(), enrollment.getBaseSessionPresented());
         Boolean onLeave = valueOr(request.getIsOnLeave(), enrollment.getIsOnLeave());
         LocalDate quitOn = valueOr(request.getParallelQuitOn(), enrollment.getParallelQuitOn());
         ParallelQuitType quitType = valueOr(request.getParallelQuitType(), enrollment.getParallelQuitType());
         String quitReason = valueOr(request.getParallelQuitReason(), enrollment.getParallelQuitReason());
         checkParallelTrack(role, parallelTrack, member);
-        if (presented && role != SeasonRole.ADV || onLeave && role == SeasonRole.COMPLETED) {
+        if (onLeave && role == SeasonRole.COMPLETED) {
             throw new CustomException(ErrorCode.INVALID_INPUT_VALUE);
         }
         checkParallelQuit(parallelTrack, quitOn, quitType, quitReason);
@@ -219,7 +218,7 @@ public class RosterCommandService {
             throw new CustomException(ErrorCode.PARALLEL_NOT_ALLOWED);
         }
         enrollment.change(role, menmenJoined, parallelTrack, note);
-        enrollment.changeActivity(presented, onLeave, quitOn, quitType, quitReason == null ? null : quitReason.strip());
+        enrollment.changeActivity(onLeave, quitOn, quitType, quitReason == null ? null : quitReason.strip());
         enrollmentRepository.flush();
         return rosterAssembler.toResponse(new RosterRow(enrollment, member));
     }

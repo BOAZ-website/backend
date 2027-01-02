@@ -27,7 +27,6 @@ public record RosterResponse(
             @Schema(description = "회원 상태", example = "ACTIVE") Member.Status memberStatus,
             @Schema(description = "이번 반기 구분", example = "BASE") MemberEnrollment.SeasonRole seasonRole,
             @Schema(description = "멘멘 참여 속성") Boolean menmenJoined,
-            @Schema(description = "ADV가 방학에 BASE 세션에서 발표했는지. ADV가 아니면 항상 false") Boolean baseSessionPresented,
             @Schema(description = "휴동 여부") Boolean isOnLeave,
             @Schema(description = "병행 부문. 병행하지 않으면 null", nullable = true) Track parallelTrack,
             @Schema(description = "병행을 포기한 날. 포기하지 않았으면 null", example = "2026-09-14", nullable = true)

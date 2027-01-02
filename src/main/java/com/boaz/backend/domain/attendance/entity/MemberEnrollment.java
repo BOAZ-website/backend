@@ -59,10 +59,6 @@ public class MemberEnrollment {
     @Column(nullable = false)
     private Boolean menmenJoined;
 
-    /** ADV가 방학에 BASE 세션에서 발표했는지. ADV 등록만 true가 된다. */
-    @Column(nullable = false)
-    private Boolean baseSessionPresented;
-
     /** 휴동 여부. COMPLETED 등록은 true가 되지 않는다. */
     @Column(nullable = false)
     private Boolean isOnLeave;
@@ -98,17 +94,16 @@ public class MemberEnrollment {
         this.activitySeasonId = activitySeasonId;
         this.seasonRole = seasonRole;
         this.menmenJoined = menmenJoined;
-        this.baseSessionPresented = false;
         this.isOnLeave = false;
         this.parallelTrack = parallelTrack;
         this.note = note;
     }
 
-    /** 등록 취소한 행을 되살리고 요청 값으로 덮어쓴다(ATT-19 재참여). 발표·휴동·병행 포기 정보는 새 등록처럼 비운다. */
+    /** 등록 취소한 행을 되살리고 요청 값으로 덮어쓴다(ATT-19 재참여). 휴동·병행 포기 정보는 새 등록처럼 비운다. */
     public void rejoin(SeasonRole seasonRole, Boolean menmenJoined, Track parallelTrack, String note) {
         this.deletedAt = null;
         change(seasonRole, menmenJoined, parallelTrack, note);
-        changeActivity(false, false, null, null, null);
+        changeActivity(false, null, null, null);
     }
 
     /** 구분·참여 속성을 고친다(ATT-21). 값 검사는 서비스가 한다. */
@@ -119,10 +114,9 @@ public class MemberEnrollment {
         this.note = note;
     }
 
-    /** 발표·휴동·병행 포기 정보를 고친다(ATT-21). 값 검사는 서비스가 한다. */
-    public void changeActivity(Boolean baseSessionPresented, Boolean isOnLeave, LocalDate parallelQuitOn,
-                               ParallelQuitType parallelQuitType, String parallelQuitReason) {
-        this.baseSessionPresented = baseSessionPresented;
+    /** 휴동·병행 포기 정보를 고친다(ATT-21). 값 검사는 서비스가 한다. */
+    public void changeActivity(Boolean isOnLeave, LocalDate parallelQuitOn, ParallelQuitType parallelQuitType,
+                               String parallelQuitReason) {
         this.isOnLeave = isOnLeave;
         this.parallelQuitOn = parallelQuitOn;
         this.parallelQuitType = parallelQuitType;

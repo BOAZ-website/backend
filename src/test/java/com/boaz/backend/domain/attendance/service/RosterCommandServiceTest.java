@@ -131,10 +131,10 @@ class RosterCommandServiceTest extends TestcontainersBase {
                             tuple(jihun.getId(), SeasonRole.ADV, false, Track.ENGINEERING, false, "병행", 0L, false),
                             tuple(yujin.getId(), SeasonRole.COMPLETED, true, null, null, null, 0L, false));
             assertThat(response.enrollments().get(0).enrollment())
-                    .extracting(RosterResponse.Enrollment::baseSessionPresented, RosterResponse.Enrollment::isOnLeave,
-                            RosterResponse.Enrollment::parallelQuitOn, RosterResponse.Enrollment::parallelQuitType,
+                    .extracting(RosterResponse.Enrollment::isOnLeave, RosterResponse.Enrollment::parallelQuitOn,
+                            RosterResponse.Enrollment::parallelQuitType,
                             RosterResponse.Enrollment::parallelQuitReason)
-                    .containsExactly(false, false, null, null, null);
+                    .containsExactly(false, null, null, null);
             assertThat(response.enrollments().get(1).enrollment())
                     .extracting(RosterResponse.Enrollment::name, RosterResponse.Enrollment::memberStatus,
                             RosterResponse.Enrollment::groups, RosterResponse.Enrollment::isCancelled)
@@ -143,13 +143,13 @@ class RosterCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-002 취소한 등록이 있으면 같은 행을 되살려 요청 값으로 덮어쓴다. 발표·휴동·병행 포기 정보는 비운다. version +1, "
+        @DisplayName("TC-002 취소한 등록이 있으면 같은 행을 되살려 요청 값으로 덮어쓴다. 휴동·병행 포기 정보는 비운다. version +1, "
                 + "is_rejoined=true")
         void rejoin() {
             Member jihun = member("박지훈", Track.ANALYSIS, Member.Status.ACTIVE);
             MemberEnrollment old = fx.enroll(jihun, season, SeasonRole.BASE, Track.VISUALIZATION);
             MemberEnrollment managed = em.find(MemberEnrollment.class, old.getId());
-            managed.changeActivity(true, true, LocalDate.of(2026, 8, 3), ParallelQuitType.GIVE_UP,
+            managed.changeActivity(true, LocalDate.of(2026, 8, 3), ParallelQuitType.GIVE_UP,
                     "취업으로 참여가 어려움");
             fx.cancel(old);
             long cancelledVersion = reload(old.getId()).getVersion();
@@ -168,10 +168,9 @@ class RosterCommandServiceTest extends TestcontainersBase {
                             MemberEnrollment::getParallelTrack, MemberEnrollment::getNote)
                     .containsExactly(SeasonRole.COMPLETED, true, null, "다시 참여");
             assertThat(saved)
-                    .extracting(MemberEnrollment::getBaseSessionPresented, MemberEnrollment::getIsOnLeave,
-                            MemberEnrollment::getParallelQuitOn, MemberEnrollment::getParallelQuitType,
-                            MemberEnrollment::getParallelQuitReason)
-                    .containsExactly(false, false, null, null, null);
+                    .extracting(MemberEnrollment::getIsOnLeave, MemberEnrollment::getParallelQuitOn,
+                            MemberEnrollment::getParallelQuitType, MemberEnrollment::getParallelQuitReason)
+                    .containsExactly(false, null, null, null);
             assertThat(countEnrollments()).isEqualTo(1);
         }
 
@@ -565,7 +564,7 @@ class RosterCommandServiceTest extends TestcontainersBase {
             assertThat(service.updateEnrollment(enrollment.getId(), parallel(null)).parallelTrack()).isNull();
         }
 
-        // ── 발표·휴동·병행 포기 ───────────────────────────────────────
+        // ── 휴동·병행 포기 ───────────────────────────────────────
 
         /** 이 반기의 기간: 방학 2026-07-06~08-30, 학기 2026-08-31~12-20. */
         private void seasonPeriods() {
@@ -579,24 +578,6 @@ class RosterCommandServiceTest extends TestcontainersBase {
                 ReflectionTestUtils.setField(request, (String) nameValues[i], JsonNullable.of(nameValues[i + 1]));
             }
             return request;
-        }
-
-        @Test
-        @DisplayName("TC-021 base_session_presented는 ADV만 true로 바꾸고 false로 되돌린다. [예외] null, 수정 뒤 ADV가 아닌데 true → 400")
-        void baseSessionPresented() {
-            MemberEnrollment adv = fx.enroll(member("김민수", Track.ENGINEERING, Member.Status.ACTIVE), season,
-                    SeasonRole.ADV, null);
-
-            assertThat(service.updateEnrollment(adv.getId(), fields(0, "baseSessionPresented", true))
-                    .baseSessionPresented()).isTrue();
-            assertThat(reload(adv.getId()).getBaseSessionPresented()).isTrue();
-            assertThatThrownBy(() -> service.updateEnrollment(adv.getId(), fields(1, "seasonRole", SeasonRole.BASE)))
-                    .extracting(e -> ((CustomException) e).getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
-            assertThat(service.updateEnrollment(adv.getId(), fields(1, "seasonRole", SeasonRole.BASE,
-                    "baseSessionPresented", false)).baseSessionPresented()).isFalse();
-
-            assertThat(errorOf(fields(0, "baseSessionPresented", true))).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
-            assertThat(errorOf(fields(0, "baseSessionPresented", null))).isEqualTo(ErrorCode.INVALID_INPUT_VALUE);
         }
 
         @Test

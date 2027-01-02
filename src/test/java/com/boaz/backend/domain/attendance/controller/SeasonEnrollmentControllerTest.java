@@ -79,7 +79,7 @@ class SeasonEnrollmentControllerTest {
     private static RosterResponse roster() {
         return new RosterResponse(List.of(new RosterCountResponse(28, SeasonRole.BASE, 1)), 1, List.of(
                 new RosterResponse.Enrollment(201L, 1L, "김민수", null, 28, Track.ENGINEERING, Member.Status.ACTIVE,
-                        SeasonRole.BASE, true, false, false, Track.ANALYSIS, LocalDate.of(2026, 9, 14),
+                        SeasonRole.BASE, true, false, Track.ANALYSIS, LocalDate.of(2026, 9, 14),
                         ParallelQuitType.GIVE_UP, "취업으로 분석 세션 참여가 어려움", false, null, List.of(), false, 0L)));
     }
 
@@ -105,7 +105,7 @@ class SeasonEnrollmentControllerTest {
                     .andExpect(jsonPath("$.data.enrollments[0].member_status").value("ACTIVE"))
                     .andExpect(jsonPath("$.data.enrollments[0].menmen_joined").value(true))
                     .andExpect(jsonPath("$.data.enrollments[0].parallel_track").value("ANALYSIS"))
-                    .andExpect(jsonPath("$.data.enrollments[0].base_session_presented").value(false))
+                    .andExpect(jsonPath("$.data.enrollments[0].base_session_presented").doesNotExist())
                     .andExpect(jsonPath("$.data.enrollments[0].is_on_leave").value(false))
                     .andExpect(jsonPath("$.data.enrollments[0].parallel_quit_on").value("2026-09-14"))
                     .andExpect(jsonPath("$.data.enrollments[0].parallel_quit_type").value("GIVE_UP"))
@@ -162,7 +162,7 @@ class SeasonEnrollmentControllerTest {
         @DisplayName("TC-011 소속 그룹 groups[]를 group_id·name·group_type·study_kind(ADV 팀이면 null) snake_case로 돌려준다")
         void groups() throws Exception {
             RosterResponse.Enrollment enrollment = new RosterResponse.Enrollment(201L, 1L, "김민수", null, 28,
-                    Track.ENGINEERING, Member.Status.ACTIVE, SeasonRole.ADV, true, true,
+                    Track.ENGINEERING, Member.Status.ACTIVE, SeasonRole.ADV, true,
                     true, null, null, null, null, null, null,
                     List.of(new RosterResponse.Group(20L, "ADV 1팀", ActivityGroup.GroupType.ADV_TEAM, null),
                             new RosterResponse.Group(21L, "멘멘 스터디 A", ActivityGroup.GroupType.STUDY,
@@ -173,7 +173,6 @@ class SeasonEnrollmentControllerTest {
 
             mockMvc.perform(get(ROSTER).with(authentication(auth())))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.enrollments[0].base_session_presented").value(true))
                     .andExpect(jsonPath("$.data.enrollments[0].is_on_leave").value(true))
                     .andExpect(jsonPath("$.data.enrollments[0].groups[0].group_id").value(20))
                     .andExpect(jsonPath("$.data.enrollments[0].groups[0].name").value("ADV 1팀"))
@@ -188,7 +187,7 @@ class SeasonEnrollmentControllerTest {
 
     private static RosterResponse.Enrollment row(String note, long version) {
         return new RosterResponse.Enrollment(205L, 5L, "최유진", null, 26, Track.ENGINEERING, Member.Status.ACTIVE,
-                SeasonRole.COMPLETED, true, false, false, null, null, null, null, null, note, List.of(), false, version);
+                SeasonRole.COMPLETED, true, false, null, null, null, null, null, note, List.of(), false, version);
     }
 
     @Nested
@@ -234,7 +233,6 @@ class SeasonEnrollmentControllerTest {
                     "{\"enrollments\": [{\"member_id\": 5}]}",
                     "{\"enrollments\": [{\"member_id\": \"5\", \"season_role\": \"BASE\"}]}",
                     "{\"enrollments\": [{\"member_id\": 5, \"season_role\": \"BASE\", \"chinba\": true}]}",
-                    "{\"enrollments\": [{\"member_id\": 5, \"season_role\": \"ADV\", \"base_session_presented\": true}]}",
                     "{\"enrollments\": [{\"member_id\": 5, \"season_role\": \"ADV\", \"is_on_leave\": true}]}",
                     "{\"enrollments\": [{\"member_id\": 5, \"season_role\": \"ADV\", \"parallel_quit_on\": \"2026-08-10\"}]}",
                     "{\"enrollments\": [{\"member_id\": 5, \"season_role\": \"BASE\", \"note\": \" \"}]}",
@@ -275,7 +273,7 @@ class SeasonEnrollmentControllerTest {
             mockMvc.perform(patch(ENROLLMENT).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"season_role": "COMPLETED", "parallel_track": null, "note": "스터디장으로만 참여",
-                                     "base_session_presented": false, "is_on_leave": true,
+                                     "is_on_leave": true,
                                      "parallel_quit_type": "GIVE_UP", "parallel_quit_reason": null, "version": 0}
                                     """))
                     .andExpect(status().isOk())
@@ -291,7 +289,6 @@ class SeasonEnrollmentControllerTest {
             assertThat(value.getMenmenJoined()).isEqualTo(JsonNullable.undefined());
             assertThat(value.getParallelTrack()).isEqualTo(JsonNullable.of(null));
             assertThat(value.getNote()).isEqualTo(JsonNullable.of("스터디장으로만 참여"));
-            assertThat(value.getBaseSessionPresented()).isEqualTo(JsonNullable.of(false));
             assertThat(value.getIsOnLeave()).isEqualTo(JsonNullable.of(true));
             assertThat(value.getParallelQuitOn()).isEqualTo(JsonNullable.undefined());
             assertThat(value.getParallelQuitType()).isEqualTo(JsonNullable.of(ParallelQuitType.GIVE_UP));
@@ -299,8 +296,8 @@ class SeasonEnrollmentControllerTest {
         }
 
         @Test
-        @DisplayName("TC-011 [예외] version 누락, 빈 note, 빈 parallel_track, 문자열 menmen_joined, member_id(없는 필드), 형식이 "
-                + "틀린 is_on_leave·parallel_quit_type·base_session_presented → 400")
+        @DisplayName("TC-011 [예외] version 누락, 빈 note, 빈 parallel_track, 문자열 menmen_joined, 없는 필드(member_id, 제거한 "
+                + "leave_on·base_session_presented), 형식이 틀린 is_on_leave·parallel_quit_type → 400")
         void invalidBody() throws Exception {
             for (String body : List.of(
                     "{\"note\": \"비고\"}",
@@ -310,7 +307,7 @@ class SeasonEnrollmentControllerTest {
                     "{\"version\": 0, \"is_on_leave\": \"true\"}",
                     "{\"version\": 0, \"leave_on\": \"2026-08-10\"}",
                     "{\"version\": 0, \"parallel_quit_type\": \"LEAVE\"}",
-                    "{\"version\": 0, \"base_session_presented\": 1}",
+                    "{\"version\": 0, \"base_session_presented\": true}",
                     "{\"version\": 0, \"member_id\": 3}")) {
                 mockMvc.perform(patch(ENROLLMENT).with(authentication(auth())).contentType(MediaType.APPLICATION_JSON)
                                 .content(body))
