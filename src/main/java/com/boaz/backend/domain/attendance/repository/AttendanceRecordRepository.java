@@ -104,7 +104,8 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     List<Long> lockAnyByEnrollmentForShare(@Param("enrollmentId") Long enrollmentId);
 
     /**
-     * 등록에 그 부문의 출결 기록(BASE는 출석부 부문, ADV는 팀 부문)이 있는지 잠금 읽기로 본다(ATT-21 병행 부문 변경).
+     * 등록에 그 부문의 출결 기록(BASE와 ADV 부문 출석부는 출석부 부문, ADV 팀 출석부는 팀 부문)이 있는지 잠금 읽기로 본다
+     * (ATT-21 병행 부문 변경).
      * 출석부와 그룹은 일반 읽기이므로 호출하는 쪽은 READ COMMITTED로 등록 행을 먼저 배타 잠금한다.
      */
     @Query(value = "SELECT r.id FROM attendance_record r JOIN attendance_session s ON s.id = r.session_id"
@@ -130,6 +131,24 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
             """)
     List<TeamWeek> findRemoteTeamWeeks(@Param("groupIds") Collection<Long> groupIds);
 
+    /**
+     * {@link #findRemoteTeamWeeks}를 부문 출석부에서 한다. 부문 출석부에는 다른 팀과 팀이 없는 회원의 기록도 있어 지금 팀원의
+     * 기록만 본다. 배정일이 든 주차보다 앞 주차의 기록은 같은 이유로 세지 않는다.
+     */
+    @Query("""
+            SELECT DISTINCT gm.groupId AS groupId, s.weekId AS weekId
+            FROM AttendanceRecord r
+            JOIN AttendanceSession s ON s.id = r.sessionId
+            JOIN SeasonWeek w ON w.id = s.weekId
+            JOIN GroupMembership gm ON gm.enrollmentId = r.enrollmentId
+            JOIN ActivityGroup g ON g.id = gm.groupId
+            WHERE g.id IN :groupIds AND s.groupId IS NULL AND s.track = g.track
+              AND s.activityType = com.boaz.backend.domain.attendance.entity.AttendanceSession.ActivityType.ADV
+              AND r.status = com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status.REMOTE
+              AND (gm.assignedOn IS NULL OR gm.assignedOn <= w.endDate)
+            """)
+    List<TeamWeek> findRemoteTeamWeeksInTrackSessions(@Param("groupIds") Collection<Long> groupIds);
+
     interface TeamWeek {
         Long getGroupId();
 
@@ -137,8 +156,8 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     }
 
     /**
-     * 등록들의 병행 부문 공식 기록({@code ParallelAbsenceCalculator}). BASE는 출석부 부문, ADV는 팀 부문이 등록의 병행 부문과
-     * 같은 기록이다. 스터디·행사 출석부에는 부문과 그룹이 없어 들어오지 않는다. 소속을 해제한 팀의 기록도 준다.
+     * 등록들의 병행 부문 공식 기록({@code ParallelAbsenceCalculator}). BASE와 ADV 부문 출석부는 출석부 부문, ADV 팀 출석부는 팀
+     * 부문이 등록의 병행 부문과 같은 기록이다. 스터디·행사 출석부에는 부문과 그룹이 없어 들어오지 않는다. 소속을 해제한 팀의 기록도 준다.
      */
     @Query("""
             SELECT r.enrollmentId AS enrollmentId, s.groupId AS groupId, s.weekId AS weekId, s.heldOn AS heldOn,
@@ -154,7 +173,7 @@ public interface AttendanceRecordRepository extends JpaRepository<AttendanceReco
     interface ParallelRecord {
         Long getEnrollmentId();
 
-        /** BASE면 null. */
+        /** ADV 팀 출석부의 팀. BASE와 ADV 부문 출석부면 null. */
         Long getGroupId();
 
         Long getWeekId();

@@ -22,6 +22,11 @@ public interface AttendanceSessionRepository extends JpaRepository<AttendanceSes
     List<AttendanceSession> findByActivityTypeAndTrackAndWeekIdIn(AttendanceSession.ActivityType activityType,
                                                                    Track track, Collection<Long> weekIds);
 
+    /** ADV 조회(ATT-41·85)가 부문 출석부를 한 번에 찾는다. ADV 팀 출석부에는 부문이 없어 들어오지 않는다. */
+    List<AttendanceSession> findByActivityTypeAndTrackInAndWeekIdIn(AttendanceSession.ActivityType activityType,
+                                                                     Collection<Track> tracks,
+                                                                     Collection<Long> weekIds);
+
     /** ADV 출석부 조회(ATT-41)가 팀들의 출석부를 한 번에 찾는다. {@code group_id}는 ADV 출석부에만 있다. */
     List<AttendanceSession> findByGroupIdInAndWeekIdIn(Collection<Long> groupIds, Collection<Long> weekIds);
 

@@ -49,11 +49,13 @@ public record AdvWeekSheetResponse(
             @Schema(description = "팀 이름", example = "ADV 1팀") String name,
             @Schema(description = "팀 부문", example = "ENGINEERING") Track track,
             @Schema(description = "ADV 실질 주차 번호. ADV 1주차 전·휴강 주차면 null", nullable = true) Integer activityWeekNo,
-            @Schema(description = "팀·주차 출석부") Session session,
+            @Schema(description = "팀·주차 출석부. 부문 입력 주차의 기록은 부문 출석부에 있다") Session session,
             @Schema(description = "팀장 제출. 미제출이면 하위 필드가 모두 null") Submission submission,
-            @Schema(description = "운영지원팀이 직접 입력할 수 있는지. 반기 ACTIVE, 승인 대기 제출 없음. 미래·휴강 주차도 같다")
+            @Schema(description = "운영지원팀이 팀 화면에서 직접 입력할 수 있는지. 반기 ACTIVE, 팀 입력 주차, 승인 대기 제출 없음. "
+                    + "미래·휴강 주차도 같다")
             boolean canDirectEdit,
-            @Schema(description = "직접 입력할 수 없는 이유. SEASON_ARCHIVED, SEASON_NOT_ACTIVE, SUBMISSION_PENDING. "
+            @Schema(description = "직접 입력할 수 없는 이유. SEASON_ARCHIVED, SEASON_NOT_ACTIVE, ADV_TRACK_ENTRY_WEEK, "
+                    + "SUBMISSION_PENDING. "
                     + "입력할 수 있으면 null", nullable = true) String directEditBlockedReason,
             @Schema(description = "이 주차가 팀 비대면인지(REMOTE 기록이 한 명 이상)") boolean isTeamRemote,
             @Schema(description = "반기 처음부터 이 주차까지 팀 비대면 횟수") int teamRemoteCount,
@@ -63,7 +65,7 @@ public record AdvWeekSheetResponse(
     }
 
     public record Session(
-            @Schema(description = "출석부 id. 아직 없으면 null", nullable = true) Long sessionId,
+            @Schema(description = "팀 출석부 id. 아직 없거나 부문 입력 주차면 null", nullable = true) Long sessionId,
             @Schema(description = "진행일. ADV는 주차 단위라 항상 null", nullable = true) LocalDate heldOn
     ) {
     }

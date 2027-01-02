@@ -3,6 +3,8 @@ package com.boaz.backend.domain.attendance.controller;
 import com.boaz.backend.domain.admin.entity.Admin;
 import com.boaz.backend.domain.attendance.service.AdvRecordCommandService;
 import com.boaz.backend.domain.attendance.service.AdvSheetQueryService;
+import com.boaz.backend.domain.attendance.service.AdvTrackRecordCommandService;
+import com.boaz.backend.domain.attendance.service.AdvTrackSheetQueryService;
 import com.boaz.backend.domain.attendance.service.BaseRecordCommandService;
 import com.boaz.backend.domain.attendance.service.BaseSheetQueryService;
 import com.boaz.backend.domain.attendance.service.GroupCommandService;
@@ -77,6 +79,8 @@ class GroupPermissionGridTest {
     @MockitoBean BaseRecordCommandService baseRecordCommandService;
     @MockitoBean AdvSheetQueryService advSheetQueryService;
     @MockitoBean AdvRecordCommandService advRecordCommandService;
+    @MockitoBean AdvTrackSheetQueryService advTrackSheetQueryService;
+    @MockitoBean AdvTrackRecordCommandService advTrackRecordCommandService;
 
     private record Subject(String label, Admin.Role role, Admin.TeamName team) {
 
@@ -136,20 +140,26 @@ class GroupPermissionGridTest {
             new Endpoint("ATT-42 PUT /adv/records", () -> put(BASE + "/adv/records")
                     .contentType(MediaType.APPLICATION_JSON).content("{\"week_id\": 104, \"group_id\": 20, "
                             + "\"cells\": [{\"enrollment_id\": 203, \"status\": \"PRESENT\", \"record_id\": null, "
+                            + "\"version\": null}]}")),
+            new Endpoint("ATT-85 GET /adv/track-sheet", () -> get(BASE + "/adv/track-sheet")
+                    .param("season_id", "1").param("track", "ENGINEERING")),
+            new Endpoint("ATT-86 PUT /adv/track-records", () -> put(BASE + "/adv/track-records")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"week_id\": 101, \"track\": \"ENGINEERING\", "
+                            + "\"cells\": [{\"enrollment_id\": 203, \"status\": \"PRESENT\", \"record_id\": null, "
                             + "\"version\": null}]}"))
     );
 
     /** O = 2층 통과, X = 403. */
     private static final String[] GRID = {
-            //                       24    25    26    27    28    29    30    31    32    37    38    41    42
-            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O     O     O     O     O",
-            "(SUPER,대표진)            O     O     X     X     X     X     X     X     X     O     X     O     X",
-            "(SUPER,차기대표진)         O     O     X     X     X     X     X     X     X     O     X     O     X",
-            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X     X     X     X     X",
-            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O     O     O     O     O",
-            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X     X     X     X     X",
-            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X     X     X     X     X",
-            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X     X     X     X     X",
+            //                       24    25    26    27    28    29    30    31    32    37    38    41    42    85    86
+            "(MASTER,서비스운영팀)      O     O     O     O     O     O     O     O     O     O     O     O     O     O     O",
+            "(SUPER,대표진)            O     O     X     X     X     X     X     X     X     O     X     O     X     O     X",
+            "(SUPER,차기대표진)         O     O     X     X     X     X     X     X     X     O     X     O     X     O     X",
+            "(TEAM,서비스운영팀)        X     X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(TEAM,운영지원팀)          O     O     O     O     O     O     O     O     O     O     O     O     O     O     O",
+            "(TEAM,기획팀)폴백          X     X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(HOST,그룹리더)           X     X     X     X     X     X     X     X     X     X     X     X     X     X     X",
+            "(SUPER,그룹리더)권한0      X     X     X     X     X     X     X     X     X     X     X     X     X     X     X",
     };
 
     static Stream<Arguments> grid() {
@@ -182,7 +192,8 @@ class GroupPermissionGridTest {
 
     private void verifyNoServiceCalls() {
         verifyNoInteractions(groupQueryService, groupCommandService, groupMembershipService, groupLeaderService,
-                baseSheetQueryService, baseRecordCommandService, advSheetQueryService, advRecordCommandService);
+                baseSheetQueryService, baseRecordCommandService, advSheetQueryService, advRecordCommandService,
+                advTrackSheetQueryService, advTrackRecordCommandService);
     }
 
     @ParameterizedTest(name = "{0}, {1}: {2}")
@@ -202,7 +213,7 @@ class GroupPermissionGridTest {
 
     @Test
     @DisplayName("TC-002 권한 하나만 가진 계정: 그룹 관리는 그룹 조회·쓰기만, 스터디 조회는 그룹 조회만, ADV 조회는 "
-            + "그룹 조회와 ADV 출석부 조회만, BASE 조회는 BASE 출석부 조회만, BASE·ADV 입력은 각 출결 입력만 통과한다(입력 권한만으로 출석부 조회는 못 함)")
+            + "그룹 조회와 ADV 출석부·부문 출석 현황 조회만, BASE 조회는 BASE 출석부 조회만, BASE·ADV 입력은 각 출결 입력만 통과한다(입력 권한만으로 출석부 조회는 못 함)")
     void singlePermission() throws Exception {
         Admin admin = AuthFixtures.admin(1L, Admin.Role.TEAM, Admin.TeamName.운영지원팀);
         UsernamePasswordAuthenticationToken groupWrite =
@@ -223,8 +234,8 @@ class GroupPermissionGridTest {
             boolean isGroup = endpoint.label().matches("ATT-(2[4-9]|3[0-2]) .*");
             boolean isSheet = endpoint.label().startsWith("ATT-37");
             boolean isRecords = endpoint.label().startsWith("ATT-38");
-            boolean isAdvSheet = endpoint.label().startsWith("ATT-41");
-            boolean isAdvRecords = endpoint.label().startsWith("ATT-42");
+            boolean isAdvSheet = endpoint.label().matches("ATT-(41|85) .*");
+            boolean isAdvRecords = endpoint.label().matches("ATT-(42|86) .*");
             assertThat(outcomeOf(endpoint, groupWrite)).as("그룹 관리 %s", endpoint).isEqualTo(expected(isGroup));
             assertThat(outcomeOf(endpoint, advRead)).as("ADV 조회 %s", endpoint)
                     .isEqualTo(expected(isGroupRead || isAdvSheet));

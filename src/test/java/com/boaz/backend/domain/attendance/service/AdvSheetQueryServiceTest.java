@@ -48,10 +48,10 @@ import static org.assertj.core.api.Assertions.tuple;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({JpaConfig.class, AdvSheetQueryService.class, AdvRosterPolicy.class, SeasonQueryService.class,
+@Import({JpaConfig.class, AdvSheetQueryService.class, AdvSheetLoader.class, AdvRosterPolicy.class, SeasonQueryService.class,
         MutableClock.Config.class})
 @ActiveProfiles("test")
-@DisplayName("ADV 출석부 조회")
+@DisplayName("ATT-41 ADV 출석부 조회")
 class AdvSheetQueryServiceTest extends TestcontainersBase {
 
     @Autowired TestEntityManager em;
@@ -233,7 +233,7 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-005 직접 입력 구간, 휴강 주차, 마감 전 주차의 빈 칸은 미제출 결석이 아니다. 마감은 종료일 다음 날부터다")
+    @DisplayName("TC-005 부문 입력 주차, 휴강 주차, 마감 전 주차의 빈 칸은 미제출 결석이 아니다. 마감은 종료일 다음 날부터다")
     void notMissing() {
         for (int weekNo : List.of(1, 3, 5, 6)) {
             assertThat(teamAt(weekNo).summary().missingSubmissionCount()).as("%d주차", weekNo).isZero();
@@ -249,7 +249,7 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-006 직접 입력 가능 여부: 진행 중 반기면 미래·휴강·마감 주차도 true. 승인 대기 제출 SUBMISSION_PENDING, DRAFT "
+    @DisplayName("TC-006 직접 입력 가능 여부: 진행 중 반기의 팀 입력 주차면 미래·휴강·마감 주차도 true. 승인 대기 제출 SUBMISSION_PENDING, DRAFT "
             + "SEASON_NOT_ACTIVE, ARCHIVED SEASON_ARCHIVED(반기 상태가 먼저). 승인한 제출은 막지 않는다")
     void canDirectEdit() {
         for (int weekNo : List.of(4, 5, 6, 22)) {
@@ -293,13 +293,13 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
     void teamRemote() {
         ActivityGroup other = fx.advTeam(season, "ADV 2팀");
         MemberEnrollment haneul = join(other, "정하늘", null, 27);
-        fx.advRecord(team, s.week(2), seoyeon, Status.REMOTE);
-        fx.advRecord(team, s.week(2), jihun, Status.REMOTE);
-        fx.advRecord(team, s.week(3), seoyeon, Status.PRESENT);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(2), seoyeon, Status.REMOTE);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(2), jihun, Status.REMOTE);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(3), seoyeon, Status.PRESENT);
         fx.advRecord(team, s.week(4), seoyeon, Status.REMOTE);
         fx.advRecord(team, s.week(4), jihun, Status.PRESENT);
         fx.advRecord(team, s.week(7), seoyeon, Status.REMOTE);
-        fx.advRecord(other, s.week(3), haneul, Status.REMOTE);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(3), haneul, Status.REMOTE);
 
         assertThat(teamAt(1)).extracting(AdvWeekSheetResponse.Team::isTeamRemote,
                 AdvWeekSheetResponse.Team::teamRemoteCount).containsExactly(false, 0);
@@ -312,16 +312,16 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-009 집계는 지금 팀원 기준이고 상태별 인원은 허용 상태 순서로 0명을 뺀다. 팀에서 뺀 회원의 기록은 세지 않지만 팀 비대면에는 "
-            + "들어간다")
+    @DisplayName("TC-009 집계는 지금 팀원 기준이고 상태별 인원은 허용 상태 순서로 0명을 뺀다. 팀에서 뺀 회원의 팀 출석부 기록은 세지 않지만 팀 "
+            + "비대면에는 들어간다")
     void summary() {
         MemberEnrollment haneul = join(team, "정하늘", null, 27);
         MemberEnrollment left = fx.enroll(fx.member("한지민"), season);
-        fx.advRecord(team, s.week(3), seoyeon, Status.UNEXCUSED_LATE);
-        fx.advRecord(team, s.week(3), jihun, Status.PRESENT);
-        fx.advRecord(team, s.week(3), left, Status.REMOTE);
+        fx.advRecord(team, s.week(6), seoyeon, Status.UNEXCUSED_LATE);
+        fx.advRecord(team, s.week(6), jihun, Status.PRESENT);
+        fx.advRecord(team, s.week(6), left, Status.REMOTE);
 
-        AdvWeekSheetResponse.Team result = teamAt(3);
+        AdvWeekSheetResponse.Team result = teamAt(6);
 
         assertThat(result.summary()).isEqualTo(new AdvWeekSheetResponse.Summary(3, 2, 1, 0, List.of(
                 new BaseSheetResponse.StatusCount(Status.PRESENT, 1),
@@ -369,8 +369,8 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
     @DisplayName("TC-012 칸은 열과 같은 순서·길이이고 기록 상태, 미제출 결석, 제출 상태를 준다. 미래 주차 기록도 보이고, ADV 1주차 전 칸은 "
             + "기록이 있어도 null·false다")
     void dashboardCells() {
-        fx.advRecord(team, s.week(1), jihun, Status.PRESENT);
-        fx.advRecord(team, s.week(2), jihun, Status.REMOTE);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(1), jihun, Status.PRESENT);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(2), jihun, Status.REMOTE);
         fx.advRecord(team, s.week(7), jihun, Status.LATE);
         fx.advSubmission(team, s.week(6), AttendanceSubmission.Status.PENDING, jihun);
 
@@ -397,11 +397,11 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-013 두 팀에 속한 병행 회원은 팀마다 한 행이고 칸은 그 팀 기록만 본다. 삭제한 팀의 팀원과 팀이 없는 ADV 회원은 행이 없다")
+    @DisplayName("TC-013 두 팀에 속한 병행 회원은 팀마다 한 행이고 칸은 그 팀(부문 입력 주차는 그 팀 부문) 기록만 본다. 삭제한 팀의 팀원과 팀이 없는 ADV 회원은 행이 없다")
     void dashboardRows() {
         ActivityGroup analysis = fx.advTeam(season, "ADV 1팀", Track.ANALYSIS);
         fx.addMember(analysis, jihun);
-        fx.advRecord(analysis, s.week(2), jihun, Status.LATE);
+        fx.advTrackRecord(Track.ANALYSIS, s.week(2), jihun, Status.LATE);
         ActivityGroup deleted = fx.advTeam(season, "ADV 2팀");
         join(deleted, "정하늘", null, 27);
         em.getEntityManager().createNativeQuery("UPDATE activity_group SET deleted_at = NOW() WHERE id = :id")
@@ -469,7 +469,7 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
     @DisplayName("TC-018 휴동 회원은 모든 주차의 미제출 결석에서 빠진다. 명단과 집계 인원에는 남고 이미 있는 기록은 그대로 준다")
     void onLeaveMember() {
         clock.setToday(LocalDate.of(2026, 9, 9));
-        fx.advRecord(team, s.week(3), jihun, Status.LATE);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(3), jihun, Status.LATE);
         assertThat(missingWeeks(team, jihun)).containsExactly(4, 6, 7, 8);
 
         fx.setOnLeave(jihun, true);
@@ -522,14 +522,65 @@ class AdvSheetQueryServiceTest extends TestcontainersBase {
     void remoteBeforeAssignment() {
         MemberEnrollment haneul = fx.enroll(fx.member("정하늘"), season);
         fx.addMember(team, haneul, LocalDate.of(2026, 7, 29));
-        for (int weekNo : List.of(2, 3, 4, 5)) {
+        for (int weekNo : List.of(2, 3)) {
+            fx.advTrackRecord(Track.ENGINEERING, s.week(weekNo), haneul, Status.REMOTE);
+        }
+        for (int weekNo : List.of(4, 5)) {
             fx.advRecord(team, s.week(weekNo), haneul, Status.REMOTE);
         }
-        fx.advRecord(team, s.week(3), jihun, Status.REMOTE);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(3), jihun, Status.REMOTE);
 
         assertThat(Stream.of(2, 3, 4, 5).map(this::teamAt)).extracting(AdvWeekSheetResponse.Team::isTeamRemote,
                         AdvWeekSheetResponse.Team::teamRemoteCount)
                 .containsExactly(tuple(false, 0), tuple(true, 1), tuple(true, 2), tuple(true, 3));
         assertThat(memberOf(teamAt(2), haneul).effectiveStatus()).isEqualTo(Status.REMOTE);
+    }
+
+    // ── 부문 입력 주차 ─────────────────────────────────────────────
+
+    @Test
+    @DisplayName("TC-022 부문 입력 주차는 팀 부문의 부문 출석부 기록을 보여 주기만 한다. 출석부 id는 null, 직접 입력은 ADV_TRACK_ENTRY_WEEK로 "
+            + "막는다(반기 상태가 먼저, 승인 대기 제출보다 먼저). 팀을 옮겨도 기록은 그대로 보인다")
+    void trackEntryWeek() {
+        AttendanceRecord record = fx.advTrackRecord(Track.ENGINEERING, s.week(3), jihun, Status.LATE);
+        fx.advTrackRecord(Track.ANALYSIS, s.week(3), seoyeon, Status.PRESENT);
+        fx.advSubmission(team, s.week(3), AttendanceSubmission.Status.PENDING, seoyeon);
+
+        AdvWeekSheetResponse.Team result = teamAt(3);
+
+        assertThat(memberOf(result, jihun).record()).isEqualTo(new BaseSheetResponse.Record(record.getId(),
+                Status.LATE, AttendanceRecord.Source.DIRECT, 0L));
+        assertThat(memberOf(result, seoyeon).record()).isNull();
+        assertThat(result.session().sessionId()).isNull();
+        assertThat(result.summary()).extracting(AdvWeekSheetResponse.Summary::totalCount,
+                AdvWeekSheetResponse.Summary::recordedCount).containsExactly(2, 1);
+        for (int weekNo : List.of(1, 2, 3)) {
+            assertThat(teamAt(weekNo).canDirectEdit()).as("%d주차", weekNo).isFalse();
+            assertThat(teamAt(weekNo).directEditBlockedReason()).isEqualTo("ADV_TRACK_ENTRY_WEEK");
+        }
+        updateSeason("status", ActivitySeason.Status.DRAFT);
+        assertThat(teamAt(3).directEditBlockedReason()).isEqualTo("SEASON_NOT_ACTIVE");
+
+        ActivityGroup moved = fx.advTeam(season, "ADV 2팀");
+        em.getEntityManager().createQuery("UPDATE GroupMembership gm SET gm.groupId = :to WHERE gm.enrollmentId = :id")
+                .setParameter("to", moved.getId()).setParameter("id", jihun.getId()).executeUpdate();
+        assertThat(memberOf(teamAt(3, moved), jihun).effectiveStatus()).isEqualTo(Status.LATE);
+        assertThat(dashboard().rows()).filteredOn(r -> r.enrollmentId().equals(jihun.getId())).singleElement()
+                .satisfies(r -> assertThat(r.cells().get(2).status()).isEqualTo(Status.LATE));
+    }
+
+    @Test
+    @DisplayName("TC-023 부문 입력 주차의 팀 비대면은 지금 그 팀 팀원의 기록으로만 센다. 같은 부문의 다른 팀이나 팀이 없는 회원의 비대면은 세지 "
+            + "않는다")
+    void trackEntryRemote() {
+        MemberEnrollment noTeam = fx.enroll(fx.member("정하늘"), season);
+        MemberEnrollment otherTeam = join(fx.advTeam(season, "ADV 2팀"), "최유진", null, 27);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(2), noTeam, Status.REMOTE);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(2), otherTeam, Status.REMOTE);
+        fx.advTrackRecord(Track.ENGINEERING, s.week(3), jihun, Status.REMOTE);
+
+        assertThat(Stream.of(1, 2, 3, 4).map(this::teamAt)).extracting(AdvWeekSheetResponse.Team::isTeamRemote,
+                        AdvWeekSheetResponse.Team::teamRemoteCount)
+                .containsExactly(tuple(false, 0), tuple(false, 0), tuple(true, 1), tuple(false, 1));
     }
 }

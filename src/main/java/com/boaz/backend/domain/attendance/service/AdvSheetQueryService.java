@@ -10,14 +10,14 @@ import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.SeasonWeek;
-import com.boaz.backend.domain.attendance.repository.ActivityGroupRepository;
 import com.boaz.backend.domain.attendance.repository.AttendanceRecordRepository;
-import com.boaz.backend.domain.attendance.repository.AttendanceSessionRepository;
-import com.boaz.backend.domain.attendance.repository.AttendanceSubmissionRepository;
 import com.boaz.backend.domain.attendance.repository.GroupMembershipRepository.TeamMemberRow;
 import com.boaz.backend.domain.attendance.repository.SeasonWeekRepository;
+import com.boaz.backend.domain.attendance.service.AdvSheetLoader.Sheet;
+import com.boaz.backend.domain.attendance.service.AdvSheetLoader.TeamWeekKey;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Activity;
 import com.boaz.backend.domain.attendance.service.SeasonSchedule.Week;
+import com.boaz.backend.global.common.enums.Track;
 import com.boaz.backend.global.exception.CustomException;
 import com.boaz.backend.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -28,16 +28,16 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * ADV 출석부 조회(ATT-41). 조회만으로 출석부나 기록을 만들지 않는다. 입력 구간, 마감 뒤 미제출 결석, 직접 입력 가능 여부는
- * {@link AdvWeekState}, 팀원은 {@link AdvRosterPolicy}가 정한다.
+ * {@link AdvWeekState}, 팀원은 {@link AdvRosterPolicy}가 정한다. 부문 입력 주차는 팀 부문의 부문 출석부 기록을 보여 주기만 하고,
+ * 입력은 ATT-86이 한다({@link AdvSheetLoader}).
  *
  * <p>날짜 판정(이번 주, 마감, 미래)은 {@link Clock}(Asia/Seoul)의 오늘로 한다.
  */
@@ -46,17 +46,10 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class AdvSheetQueryService {
 
-    /** 부문(enum 선언 순서) → 이름. 이름은 같은 반기·부문 안에서 겹치지 않는다. */
-    private static final Comparator<ActivityGroup> TEAM_ORDER = Comparator
-            .comparing(ActivityGroup::getTrack).thenComparing(ActivityGroup::getName);
-
     private final SeasonQueryService seasonQueryService;
     private final SeasonWeekRepository weekRepository;
-    private final ActivityGroupRepository groupRepository;
-    private final AttendanceSessionRepository sessionRepository;
     private final AttendanceRecordRepository recordRepository;
-    private final AttendanceSubmissionRepository submissionRepository;
-    private final AdvRosterPolicy rosterPolicy;
+    private final AdvSheetLoader sheetLoader;
     private final Clock clock;
 
     /** {@code weekId}가 있으면 그 주차 하나({@code seasonId}는 보지 않음), 없으면 {@code seasonId} 반기의 전체 주차를 준다. */
@@ -83,9 +76,9 @@ public class AdvSheetQueryService {
         LocalDate today = LocalDate.now(clock);
         AdvWeekState state = AdvWeekState.of(season, schedule, week, today);
 
-        List<ActivityGroup> teams = teamsOf(season.getId());
-        Sheet sheet = load(teams, List.of(weekId));
-        Map<Long, Integer> remoteCounts = remoteCounts(stored, teams, week.weekNo());
+        List<ActivityGroup> teams = sheetLoader.teamsOf(season.getId());
+        Sheet sheet = sheetLoader.load(teams, tracksOf(teams), Map.of(weekId, state));
+        Map<Long, Integer> remoteCounts = remoteCounts(stored, teams, week.weekNo(), today);
         Integer activityWeekNo = schedule.activityWeekNos(week.weekNo()).adv();
 
         return new AdvWeekSheetResponse(new BaseSheetResponse.Season(season.getId(), season.getStatus()),
@@ -121,7 +114,7 @@ public class AdvSheetQueryService {
         }).toList();
         BaseSheetResponse.Summary summary = summary(records, roster);
         int missing = (int) members.stream().filter(AdvWeekSheetResponse.Member::isMissingSubmission).count();
-        ErrorCode blocked = AdvWeekState.directEditBlockedReason(season.getStatus(),
+        ErrorCode blocked = state.directEditBlockedReason(season.getStatus(),
                 submissionStatus == AttendanceSubmission.Status.PENDING);
 
         return new AdvWeekSheetResponse.Team(team.getId(), team.getName(), team.getTrack(), activityWeekNo,
@@ -146,15 +139,26 @@ public class AdvSheetQueryService {
         return dateTime == null ? null : dateTime.atZone(clock.getZone()).toOffsetDateTime();
     }
 
-    /** 팀 id → 반기 처음부터 {@code untilWeekNo} 주차까지 팀 비대면 횟수. 없는 팀은 결과에 없다. */
-    private Map<Long, Integer> remoteCounts(StoredSeasonSchedule stored, List<ActivityGroup> teams, int untilWeekNo) {
+    /**
+     * 팀 id → 반기 처음부터 {@code untilWeekNo} 주차까지 팀 비대면 횟수. 없는 팀은 결과에 없다. 부문 입력 주차는 부문 출석부,
+     * 팀 입력 주차는 팀 출석부의 기록만 센다.
+     */
+    private Map<Long, Integer> remoteCounts(StoredSeasonSchedule stored, List<ActivityGroup> teams, int untilWeekNo,
+                                            LocalDate today) {
         if (teams.isEmpty()) {
             return Map.of();
         }
-        Set<Long> weekIds = stored.weeks().stream().filter(w -> w.getWeekNo() <= untilWeekNo).map(SeasonWeek::getId)
-                .collect(Collectors.toSet());
-        return recordRepository.findRemoteTeamWeeks(idsOf(teams)).stream()
-                .filter(remote -> weekIds.contains(remote.getWeekId()))
+        Map<Boolean, Set<Long>> weekIds = stored.schedule().weeks().stream()
+                .filter(w -> w.weekNo() <= untilWeekNo)
+                .collect(Collectors.partitioningBy(
+                        w -> AdvWeekState.of(stored.season(), stored.schedule(), w, today).isTrackEntry(),
+                        Collectors.mapping(w -> stored.stored(w.weekNo()).getId(), Collectors.toSet())));
+        List<Long> groupIds = AdvSheetLoader.idsOf(teams);
+        return Stream.concat(
+                        recordRepository.findRemoteTeamWeeks(groupIds).stream()
+                                .filter(remote -> weekIds.get(false).contains(remote.getWeekId())),
+                        recordRepository.findRemoteTeamWeeksInTrackSessions(groupIds).stream()
+                                .filter(remote -> weekIds.get(true).contains(remote.getWeekId())))
                 .collect(Collectors.toMap(AttendanceRecordRepository.TeamWeek::getGroupId, remote -> 1, Integer::sum));
     }
 
@@ -170,8 +174,9 @@ public class AdvSheetQueryService {
                         AdvWeekState.of(season, schedule, week, today), isBeforeAdvStart(schedule, week)))
                 .toList();
 
-        List<ActivityGroup> teams = teamsOf(seasonId);
-        Sheet sheet = load(teams, columns.stream().map(Column::weekId).toList());
+        List<ActivityGroup> teams = sheetLoader.teamsOf(seasonId);
+        Sheet sheet = sheetLoader.load(teams, tracksOf(teams),
+                columns.stream().collect(Collectors.toMap(Column::weekId, Column::state)));
         // 행 정렬은 backend-docs#37에서 정한다. 그 전까지 주차 조회와 같은 순서(팀 → 팀원)로 준다.
         List<AdvDashboardResponse.Row> rows = teams.stream()
                 .flatMap(team -> sheet.members().getOrDefault(team.getId(), List.of()).stream()
@@ -220,50 +225,8 @@ public class AdvSheetQueryService {
 
     // ── 공통 ──────────────────────────────────────────────────────
 
-    private record TeamWeekKey(Long groupId, Long weekId) {
-    }
-
-    /**
-     * 팀들의 주차별 출석부·기록·제출과 팀원.
-     *
-     * @param records 팀·주차 → 등록 id → 기록
-     */
-    private record Sheet(Map<Long, List<TeamMemberRow>> members, Map<TeamWeekKey, AttendanceSession> sessions,
-                         Map<TeamWeekKey, Map<Long, AttendanceRecord>> records,
-                         Map<TeamWeekKey, AttendanceSubmission> submissions) {
-
-        Map<Long, AttendanceRecord> recordsOf(TeamWeekKey key) {
-            return records.getOrDefault(key, Map.of());
-        }
-    }
-
-    private Sheet load(List<ActivityGroup> teams, List<Long> weekIds) {
-        if (teams.isEmpty()) {
-            return new Sheet(Map.of(), Map.of(), Map.of(), Map.of());
-        }
-        List<Long> groupIds = idsOf(teams);
-        Map<TeamWeekKey, AttendanceSession> sessions = sessionRepository
-                .findByGroupIdInAndWeekIdIn(groupIds, weekIds).stream()
-                .collect(Collectors.toMap(s -> new TeamWeekKey(s.getGroupId(), s.getWeekId()), Function.identity()));
-        Map<Long, TeamWeekKey> keyBySession = sessions.entrySet().stream()
-                .collect(Collectors.toMap(e -> e.getValue().getId(), Map.Entry::getKey));
-        Map<TeamWeekKey, Map<Long, AttendanceRecord>> records = keyBySession.isEmpty() ? Map.of()
-                : recordRepository.findBySessionIdIn(keyBySession.keySet()).stream()
-                .collect(Collectors.groupingBy(r -> keyBySession.get(r.getSessionId()),
-                        Collectors.toMap(AttendanceRecord::getEnrollmentId, Function.identity())));
-        Map<TeamWeekKey, AttendanceSubmission> submissions = submissionRepository
-                .findByGroupIdInAndWeekIdInAndRoundNoIsNull(groupIds, weekIds).stream()
-                .collect(Collectors.toMap(s -> new TeamWeekKey(s.getGroupId(), s.getWeekId()), Function.identity()));
-        return new Sheet(rosterPolicy.membersOf(groupIds), sessions, records, submissions);
-    }
-
-    private List<ActivityGroup> teamsOf(Long seasonId) {
-        return groupRepository.findLiveBySeason(seasonId).stream()
-                .filter(group -> group.getGroupType() == ActivityGroup.GroupType.ADV_TEAM).sorted(TEAM_ORDER).toList();
-    }
-
-    private static List<Long> idsOf(List<ActivityGroup> teams) {
-        return teams.stream().map(ActivityGroup::getId).toList();
+    private static Set<Track> tracksOf(List<ActivityGroup> teams) {
+        return teams.stream().map(ActivityGroup::getTrack).collect(Collectors.toSet());
     }
 
     /**
