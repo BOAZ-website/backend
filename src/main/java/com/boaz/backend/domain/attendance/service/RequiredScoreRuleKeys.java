@@ -31,14 +31,14 @@ public final class RequiredScoreRuleKeys {
     private static Map<Scope, List<String>> byScope() {
         Map<Scope, List<String>> keys = new EnumMap<>(Scope.class);
         keys.put(Scope.SESSION, List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE", "APPROVED_ABSENCE",
-                "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE", "FIRST_JOIN_BONUS", "ADV_DUTY_UNMET",
+                "REMOTE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE", "FIRST_JOIN_BONUS",
                 "PARALLEL_COMPLETE", "PARALLEL_QUIT", "PARALLEL_ABSENCE"));
         keys.put(Scope.EVENT_GENERAL, List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE", "APPROVED_ABSENCE",
                 "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE"));
         keys.put(Scope.EVENT_NEWBIE, List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE", "APPROVED_ABSENCE",
                 "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE", "EXCUSED", "FORCE_MAJEURE", "FIRST_ONLY", "SECOND_ONLY"));
-        keys.put(Scope.EVENT_CHECK, List.of("PRESENT", "LATE", "EARLY_LEAVE", "EXCUSED_ABSENCE", "APPROVED_ABSENCE",
-                "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE"));
+        keys.put(Scope.EVENT_CHECK, List.of("PRESENT_FIRST", "PRESENT_SECOND", "LATE", "EARLY_LEAVE",
+                "EXCUSED_ABSENCE", "APPROVED_ABSENCE", "UNEXCUSED_LATE", "UNEXCUSED_ABSENCE"));
         keys.put(Scope.STUDY, List.of("STUDY_PERFECT", "STUDY_COMPLETE", "STUDY_FAIL", "STUDY_NONE_COMPLETED",
                 "STUDY_LEADER", "STUDY_CHINBA_PRESENT"));
         return Collections.unmodifiableMap(keys);

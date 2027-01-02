@@ -623,11 +623,11 @@ class SeasonCommandServiceTest extends TestcontainersBase {
         }
 
         @Test
-        @DisplayName("TC-015 ADV 방학 의무·병행 키가 없던 때 만든 점수 규칙 버전을 쓰는 반기도 그대로 수정한다: 버전을 생략하거나 같은 값을 "
+        @DisplayName("TC-015 병행 키가 없던 때 만든 점수 규칙 버전을 쓰는 반기도 그대로 수정한다: 버전을 생략하거나 같은 값을 "
                 + "보내면 검사하지 않는다. 새 버전으로 바꾸는 것도 된다")
         void seasonWithOlderScoreRuleSet() {
             Long older = fx.scoreRuleSet("이전 버전", RequiredScoreRuleKeys.ALL.stream()
-                    .filter(key -> !key.ruleKey().startsWith("PARALLEL_") && !key.ruleKey().equals("ADV_DUTY_UNMET"))
+                    .filter(key -> !key.ruleKey().startsWith("PARALLEL_"))
                     .toList()).getId();
             em.getEntityManager().createQuery("UPDATE ActivitySeason s SET s.scoreRuleSetId = :r WHERE s.id = :id")
                     .setParameter("r", older).setParameter("id", seasonId).executeUpdate();
