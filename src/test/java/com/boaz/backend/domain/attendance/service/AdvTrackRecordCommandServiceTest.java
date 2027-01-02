@@ -10,6 +10,7 @@ import com.boaz.backend.domain.attendance.entity.ActivityGroup;
 import com.boaz.backend.domain.attendance.entity.ActivitySeason;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord;
 import com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status;
+import com.boaz.backend.domain.attendance.entity.AttendanceRecordHistory;
 import com.boaz.backend.domain.attendance.entity.AttendanceSession;
 import com.boaz.backend.domain.attendance.entity.AttendanceSubmission;
 import com.boaz.backend.domain.attendance.entity.MemberEnrollment;
@@ -128,6 +129,14 @@ class AdvTrackRecordCommandServiceTest extends TestcontainersBase {
                 .getSingleResult();
     }
 
+    /** 이력에는 FK가 없어 커밋하는 다른 테스트가 남긴 행이 있을 수 있다. 전체가 아니라 기록 하나의 이력만 센다. */
+    private long createHistoryCount(Long recordId) {
+        return em.getEntityManager().createQuery("SELECT COUNT(h) FROM AttendanceRecordHistory h"
+                        + " WHERE h.recordId = :id AND h.action = :action", Long.class)
+                .setParameter("id", recordId).setParameter("action", AttendanceRecordHistory.Action.CREATE)
+                .getSingleResult();
+    }
+
     private static void assertError(ThrowingCallable call, ErrorCode code) {
         assertThatThrownBy(call).isInstanceOfSatisfying(CustomException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(code));
@@ -153,9 +162,9 @@ class AdvTrackRecordCommandServiceTest extends TestcontainersBase {
         assertThat(response.results()).allSatisfy(r -> {
             assertThat(r.result()).isEqualTo(Result.CREATED);
             assertThat(r.record().source()).isEqualTo(AttendanceRecord.Source.DIRECT);
+            assertThat(createHistoryCount(r.record().recordId())).isEqualTo(1);
         });
         assertThat(count("AttendanceSubmission")).isZero();
-        assertThat(count("AttendanceRecordHistory")).isEqualTo(2);
     }
 
     @Test
