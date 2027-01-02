@@ -183,7 +183,7 @@ public class AttendanceFixtures {
     /** 휴동 여부 변경(ATT-21). version도 1 오른다. */
     public void setOnLeave(MemberEnrollment enrollment, boolean onLeave) {
         MemberEnrollment managed = em.find(MemberEnrollment.class, enrollment.getId());
-        managed.changeActivity(managed.getBaseSessionPresented(), onLeave, managed.getParallelQuitOn(),
+        managed.changeActivity(onLeave, managed.getParallelQuitOn(),
                 managed.getParallelQuitType(), managed.getParallelQuitReason());
         em.flush();
         em.clear();
@@ -192,7 +192,7 @@ public class AttendanceFixtures {
     /** 병행 포기 정보 입력(ATT-21). version도 1 오른다. */
     public void quitParallel(MemberEnrollment enrollment, LocalDate quitOn, MemberEnrollment.ParallelQuitType type) {
         MemberEnrollment managed = em.find(MemberEnrollment.class, enrollment.getId());
-        managed.changeActivity(managed.getBaseSessionPresented(), managed.getIsOnLeave(), quitOn, type,
+        managed.changeActivity(managed.getIsOnLeave(), quitOn, type,
                 "취업으로 세션 참여가 어려움");
         em.flush();
         em.clear();
