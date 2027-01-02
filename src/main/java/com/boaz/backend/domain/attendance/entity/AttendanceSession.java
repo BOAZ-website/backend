@@ -17,7 +17,7 @@ import static com.boaz.backend.domain.attendance.entity.AttendanceRecord.Status.
 
 /**
  * 출석부. 출결 화면마다 하나씩 있다({@code V2.5.6__create_attendance_session.sql}).
- * BASE는 주차·부문, ADV는 주차·팀, 스터디는 회차·출결 행, 행사는 출결 열마다 하나다.
+ * BASE는 주차·부문, ADV는 주차·팀(부문 입력 주차는 주차·부문), 스터디는 회차·출결 행, 행사는 출결 열마다 하나다.
  *
  * <p>{@link #sessionKey}는 DB가 만드는 생성 컬럼이라 읽기만 한다. 같은 키를 Java에서 만들 때는 {@link #key()}를 쓴다.
  * 출석부는 {@code AttendanceSessionService#getOrCreate}로만 만든다. 동시에 같은 출석부를 만들어도 한 행만 남는다.
@@ -80,7 +80,7 @@ public class AttendanceSession {
     /** {@code season_week.id}. BASE·ADV. FK는 출결-03(#281)에서 건다. */
     private Long weekId;
 
-    /** {@code activity_group.id}. ADV 팀. */
+    /** {@code activity_group.id}. ADV 팀 출석부. ADV 부문 출석부면 null이다. */
     private Long groupId;
 
     /** {@code event.id}. 행사. FK는 행사 이슈에서 건다. */
@@ -92,7 +92,7 @@ public class AttendanceSession {
     /** {@code study_round.id}. 스터디. */
     private Long studyRoundId;
 
-    /** BASE 부문. {@link Track#ALL}은 쓰지 않는다. */
+    /** BASE 출석부와 ADV 부문 출석부의 부문. ADV 팀 출석부면 null이다. {@link Track#ALL}은 쓰지 않는다. */
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     private Track track;
@@ -105,14 +105,14 @@ public class AttendanceSession {
     private LocalDate heldOn;
 
     /**
-     * DB가 만드는 생성 컬럼. 생성식은 {@code V2.5.6}과 같다. local 프로필은 Flyway 없이 Hibernate가 테이블을 만들므로
+     * DB가 만드는 생성 컬럼. 생성식은 {@code V2.5.26}과 같다. local 프로필은 Flyway 없이 Hibernate가 테이블을 만들므로
      * 여기에도 생성식을 적어 둔다. 적지 않으면 기본값 없는 일반 NOT NULL 컬럼이 되어 출석부를 넣을 수 없다.
      */
     @Column(nullable = false, insertable = false, updatable = false, columnDefinition = """
             varchar(100) GENERATED ALWAYS AS (
               CASE `activity_type`
                 WHEN 'BASE' THEN CONCAT('BASE:', `week_id`, ':', `track`)
-                WHEN 'ADV' THEN CONCAT('ADV:', `week_id`, ':', `group_id`)
+                WHEN 'ADV' THEN CONCAT('ADV:', `week_id`, ':', IFNULL(`group_id`, `track`))
                 WHEN 'STUDY' THEN CONCAT('STUDY:', `study_round_id`, ':', `study_row`)
                 WHEN 'EVENT' THEN CONCAT('EVENT:', `event_id`, ':', `event_column_id`)
               END) STORED""")
@@ -134,16 +134,27 @@ public class AttendanceSession {
     }
 
     public static AttendanceSession base(Long seasonId, Long weekId, Track track, LocalDate heldOn) {
-        if (track == null || track == Track.ALL) {
-            throw new IllegalArgumentException("BASE 출석부의 부문은 ALL이 아닌 한 부문이어야 한다: " + track);
-        }
         return new AttendanceSession(seasonId, ActivityType.BASE, Objects.requireNonNull(weekId), null, null, null,
-                null, track, null, Objects.requireNonNull(heldOn));
+                null, requireOneTrack(track), null, Objects.requireNonNull(heldOn));
     }
 
+    /** ADV 팀 출석부(팀 입력 주차). */
     public static AttendanceSession adv(Long seasonId, Long weekId, Long groupId) {
         return new AttendanceSession(seasonId, ActivityType.ADV, Objects.requireNonNull(weekId),
                 Objects.requireNonNull(groupId), null, null, null, null, null, null);
+    }
+
+    /** ADV 부문 출석부(부문 입력 주차, ATT-86). 팀 정보를 저장하지 않는다. */
+    public static AttendanceSession advTrack(Long seasonId, Long weekId, Track track) {
+        return new AttendanceSession(seasonId, ActivityType.ADV, Objects.requireNonNull(weekId), null, null, null,
+                null, requireOneTrack(track), null, null);
+    }
+
+    private static Track requireOneTrack(Track track) {
+        if (track == null || track == Track.ALL) {
+            throw new IllegalArgumentException("출석부의 부문은 ALL이 아닌 한 부문이어야 한다: " + track);
+        }
+        return track;
     }
 
     public static AttendanceSession study(Long seasonId, Long studyRoundId, StudyRow studyRow) {
@@ -160,7 +171,7 @@ public class AttendanceSession {
     public String key() {
         return switch (activityType) {
             case BASE -> "BASE:" + weekId + ":" + track.name();
-            case ADV -> "ADV:" + weekId + ":" + groupId;
+            case ADV -> "ADV:" + weekId + ":" + (groupId == null ? track.name() : groupId);
             case STUDY -> "STUDY:" + studyRoundId + ":" + studyRow.name();
             case EVENT -> "EVENT:" + eventId + ":" + eventColumnId;
         };

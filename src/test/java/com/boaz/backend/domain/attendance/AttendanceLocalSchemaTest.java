@@ -92,6 +92,9 @@ class AttendanceLocalSchemaTest {
         assertThat(again.getId()).isEqualTo(session.getId());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_session", Long.class)).isEqualTo(1L);
 
+        assertThat(sessionService.getOrCreate(AttendanceSession.advTrack(season.getId(), 3L, Track.ANALYSIS))
+                .getSessionKey()).as("ADV 부문 출석부").isEqualTo("ADV:3:ANALYSIS");
+
         Member member = fx.member("김로컬");
         MemberEnrollment enrollment = fx.enroll(member, season);
         Admin operator = fx.admin(member);

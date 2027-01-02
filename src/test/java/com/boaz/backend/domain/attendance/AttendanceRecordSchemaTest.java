@@ -83,17 +83,19 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-019 session_key 생성 컬럼: BASE:{주차}:{부문}, ADV:{주차}:{팀}, STUDY:{회차}:{행}, EVENT:{행사}:{열}")
+    @DisplayName("TC-019 session_key 생성 컬럼: BASE:{주차}:{부문}, ADV:{주차}:{팀}(부문 출석부는 ADV:{주차}:{부문}), STUDY:{회차}:{행}, EVENT:{행사}:{열}")
     void sessionKey() {
         ActivityGroup team = fx.advTeam(season, "ADV A");
 
         Long base = insertSession("BASE", week, null, null, null, null, "ANALYSIS", null, "2026-07-18");
         Long adv = insertSession("ADV", week, team.getId().toString(), null, null, null, null, null, null);
+        Long advTrack = insertSession("ADV", week, null, null, null, null, "ANALYSIS", null, null);
         Long study = insertSession("STUDY", null, null, null, null, round, null, "CHINBA", null);
         Long event = insertSession("EVENT", null, null, "8", "9", null, null, null, null);
 
         assertThat(keyOf(base)).isEqualTo("BASE:" + week + ":ANALYSIS");
         assertThat(keyOf(adv)).isEqualTo("ADV:" + week + ":" + team.getId());
+        assertThat(keyOf(advTrack)).isEqualTo("ADV:" + week + ":ANALYSIS");
         assertThat(keyOf(study)).isEqualTo("STUDY:" + round + ":CHINBA");
         assertThat(keyOf(event)).isEqualTo("EVENT:8:9");
     }
@@ -110,8 +112,8 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
     }
 
     @Test
-    @DisplayName("TC-021 [예외] 활동별 칸: 진행일 없는 BASE, 부문이 있는 ADV·STUDY → ck_attendance_session_columns_by_type 위반."
-            + " 키 칸이 빠진 STUDY는 session_key가 NULL이라 NOT NULL에서 먼저 막힌다")
+    @DisplayName("TC-021 [예외] 활동별 칸: 진행일 없는 BASE, 팀과 부문을 모두 채운 ADV, 부문이 있는 STUDY → ck_attendance_session_columns_by_type 위반."
+            + " 키 칸이 빠진 STUDY와 팀·부문이 모두 빠진 ADV는 session_key가 NULL이라 NOT NULL에서 먼저 막힌다")
     void sessionColumnsByType() {
         ActivityGroup team = fx.advTeam(season, "ADV A");
 
@@ -123,6 +125,8 @@ class AttendanceRecordSchemaTest extends TestcontainersBase {
         assertThatThrownBy(() -> insertSession("STUDY", null, null, null, null, round, "ANALYSIS", "GENERAL", null))
                 .hasMessageContaining("ck_attendance_session_columns_by_type");
         assertThatThrownBy(() -> insertSession("STUDY", null, null, null, null, round, null, null, null))
+                .hasMessageContaining("session_key");
+        assertThatThrownBy(() -> insertSession("ADV", week, null, null, null, null, null, null, null))
                 .hasMessageContaining("session_key");
     }
 
