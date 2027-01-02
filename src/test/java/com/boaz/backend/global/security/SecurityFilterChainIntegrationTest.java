@@ -19,24 +19,36 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -56,6 +68,7 @@ class SecurityFilterChainIntegrationTest extends TestcontainersBase {
     @Autowired AdminRepository adminRepository;
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired JwtProvider jwtProvider;
+    @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping handlerMapping;
 
     private void saveAdmin(String username, String rawPassword, Admin.Role role) {
         adminRepository.save(Admin.builder()
@@ -235,6 +248,112 @@ class SecurityFilterChainIntegrationTest extends TestcontainersBase {
             mockMvc.perform(get("/api/v1/recruitment/9999"))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.error_code").value("RECRUITMENT_NOT_FOUND"));
+        }
+    }
+
+    /** 컨트롤러 테스트는 SecurityConfig를 옮겨 적은 테스트 설정을 쓰므로, 실제 설정의 역할 구분은 여기서 본다. */
+    @Nested
+    @DisplayName("실제 필터체인 - 로그인이 필요한 API의 역할 구분")
+    class LoginRequiredGate {
+
+        @ParameterizedTest(name = "{0} {1} → 401")
+        @CsvSource({
+                "POST, /api/v1/auth/user/logout",
+                "POST, /api/v1/recruitment/1/applications",
+                "PUT, /api/v1/recruitment/1/applications/draft",
+                "GET, /api/v1/recruitment/1/applications/me",
+                "GET, /api/v1/users/me",
+                "POST, /api/v1/auth/admin/logout"
+        })
+        @DisplayName("TC-013 토큰 없이 호출 → 401 TOKEN_NOT_FOUND")
+        void no_token_rejected(String method, String path) throws Exception {
+            mockMvc.perform(request(HttpMethod.valueOf(method), path))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.error_code").value("TOKEN_NOT_FOUND"));
+        }
+
+        @ParameterizedTest(name = "{0} {1} → 403")
+        @CsvSource({
+                "POST, /api/v1/auth/user/logout",
+                "POST, /api/v1/recruitment/1/applications",
+                "PUT, /api/v1/recruitment/1/applications/draft",
+                "GET, /api/v1/recruitment/1/applications/me",
+                "GET, /api/v1/users/me"
+        })
+        @DisplayName("TC-014 관리자 토큰으로 사용자 API 호출 → 403 ACCESS_DENIED")
+        void admin_token_rejected_on_user_api(String method, String path) throws Exception {
+            saveAdmin("userapi_admin", "Boaz1234!", Admin.Role.TEAM);
+            String accessToken = loginAndGetAccessToken("userapi_admin", "Boaz1234!");
+
+            mockMvc.perform(request(HttpMethod.valueOf(method), path)
+                            .header("Authorization", "Bearer " + accessToken))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
+        }
+
+        @Test
+        @DisplayName("TC-015 USER 토큰으로 관리자 로그아웃 호출 → 403 ACCESS_DENIED")
+        void user_token_rejected_on_admin_logout() throws Exception {
+            mockMvc.perform(post("/api/v1/auth/admin/logout")
+                            .header("Authorization", "Bearer " + jwtProvider.generateUserAccessToken(999L)))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.error_code").value("ACCESS_DENIED"));
+        }
+    }
+
+    /** 권한 격자 테스트는 API를 손으로 적으므로 새 API가 빠져도 통과한다. 실제 등록된 API와 비교해 빠진 것을 찾는다. */
+    @Nested
+    @DisplayName("등록된 API 전체 - 권한 테스트 누락 방지")
+    class EndpointInventory {
+
+        /** 로그인한 관리자면 누구나 쓰는 API. 컨트롤러 주석에 이유가 있다. */
+        private static final List<String> WITHOUT_PRE_AUTHORIZE = List.of(
+                "GET /api/v1/admin/accounts/me",
+                "GET /api/v1/admin/teams",
+                "GET /api/v1/admin/permissions/defaults");
+
+        private Map<String, HandlerMethod> registeredEndpoints() {
+            Map<String, HandlerMethod> endpoints = new TreeMap<>();
+            handlerMapping.getHandlerMethods().forEach((info, handler) -> {
+                // HTTP 메서드를 지정하지 않은 매핑은 모든 메서드를 받으므로 "[]"로 남겨 목록과 어긋나게 한다.
+                List<String> methods = info.getMethodsCondition().getMethods().isEmpty()
+                        ? List.of("[]")
+                        : info.getMethodsCondition().getMethods().stream().map(Enum::name).toList();
+                for (String path : info.getPatternValues()) {
+                    if (path.startsWith("/api/v1/")) {
+                        methods.forEach(method -> endpoints.put(method + " " + path, handler));
+                    }
+                }
+            });
+            return endpoints;
+        }
+
+        @Test
+        @DisplayName("TC-016 등록된 API가 api-endpoints.txt와 같다")
+        void registered_endpoints_match_list() throws IOException {
+            List<String> listed = new ClassPathResource("security/api-endpoints.txt")
+                    .getContentAsString(StandardCharsets.UTF_8).lines()
+                    .filter(line -> !line.isBlank() && !line.startsWith("#"))
+                    .toList();
+
+            assertThat(registeredEndpoints().keySet())
+                    .as("API를 추가했으면 권한 테스트를 작성한 뒤 src/test/resources/security/api-endpoints.txt에 적고, "
+                            + "없앴으면 목록에서 지운다")
+                    .containsExactlyInAnyOrderElementsOf(listed);
+        }
+
+        @Test
+        @DisplayName("TC-017 관리자 API에는 예외 3개를 빼고 @PreAuthorize가 있다")
+        void admin_endpoints_have_pre_authorize() {
+            List<String> missing = registeredEndpoints().entrySet().stream()
+                    .filter(e -> e.getKey().contains(" /api/v1/admin/"))
+                    .filter(e -> !e.getValue().hasMethodAnnotation(PreAuthorize.class))
+                    .map(Map.Entry::getKey)
+                    .toList();
+
+            assertThat(missing)
+                    .as("@PreAuthorize가 없는 관리자 API는 로그인한 관리자면 누구나 쓸 수 있다")
+                    .containsExactlyInAnyOrderElementsOf(WITHOUT_PRE_AUTHORIZE);
         }
     }
 
